@@ -234,6 +234,18 @@ void test_import(const fs::path& root) {
     write(out / "kzm" / "left_over.bin", "x");
     r = import(file, out);
     CHECK(r.code == 0 && !fs::exists(out / "kzm" / "left_over.bin"));
+    // its improved models, a folder deeper than any other file of a pack
+    Fighter sharper = k;
+    for (const char* name : {"kzm.nud", "kzm.nut", "parts/model/900.nud", "parts/texture/900.nut"})
+        sharper.files[std::string("improved/") + name] = std::string("sharper ") + name;
+    sharper.files["improved/kzm.nud"].clear(); // (the plain one again: improved.py)
+    write(root / "sharper.fighters", fighter_file({sharper}, 2));
+    r = import(root / "sharper.fighters", out);
+    CHECK(r.code == 0 && read(out / "kzm" / "improved/parts/model/900.nud") == "sharper parts/model/900.nud");
+    CHECK(fs::is_regular_file(out / "kzm" / "improved/kzm.nud") && fs::is_empty(out / "kzm" / "improved/kzm.nud"));
+    CHECK(fighters::packs::has_improved(out / "kzm", "kzm"));
+    r = import(file, out);
+    CHECK(r.code == 0 && !fighters::packs::has_improved(out / "kzm", "kzm"));
     // another fighter in the same place: refused, with why
     Fighter c = made_up("chloe", 0);
     write(root / "two.fighters", fighter_file({c}));
@@ -277,13 +289,17 @@ void test_refused(const fs::path& root) {
                                   "no end). Copy it again, or export it again.");
     why = refusal("not a zip at all", &kind);
     CHECK(kind == "not_ours");
-    why = refusal(fighter_file({k}, 2), &kind);
+    why = refusal(fighter_file({k}, 3), &kind);
     CHECK(kind == "newer");
     why = refusal(fighter_file({k}, 1, 0), &kind);
     CHECK(kind == "older");
     Fighter extra = k;
     extra.files["../evil"] = "x";
     why = refusal(fighter_file({extra}), &kind);
+    CHECK(kind == "bad" && why.find("(kzm: a file name no pack has)") != std::string::npos);
+    Fighter deep = k;
+    deep.files["parts/model/more/900.nud"] = "x";
+    why = refusal(fighter_file({deep}), &kind);
     CHECK(kind == "bad" && why.find("(kzm: a file name no pack has)") != std::string::npos);
     Fighter missing = k;
     missing.files.erase("kzm.nut");

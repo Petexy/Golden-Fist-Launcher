@@ -200,6 +200,18 @@ target_compile_features(fighter_detail_test PRIVATE cxx_std_20)
 target_link_libraries(fighter_detail_test PRIVATE m)
 add_test(NAME fighter_detail_test COMMAND fighter_detail_test)
 
+# Their improved models (runtime/src/title/improved_models.h): which files of a made-up pack they are, and the choice.
+add_executable(improved_models_test improved_models_test.cpp
+    ${CMAKE_SOURCE_DIR}/runtime/src/title/improved_models.cpp
+    ${CMAKE_SOURCE_DIR}/runtime/src/title/fighter_detail.cpp
+    ${CMAKE_SOURCE_DIR}/runtime/src/host/display_settings.cpp
+    ${CMAKE_SOURCE_DIR}/tools/characters/ttt2char/convert/decimate.c)
+target_include_directories(improved_models_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(improved_models_test PRIVATE cxx_std_20)
+target_compile_options(improved_models_test PRIVATE -Wall -Wextra)
+target_link_libraries(improved_models_test PRIVATE m)
+add_test(NAME improved_models_test COMMAND improved_models_test ${CMAKE_CURRENT_BINARY_DIR}/improved_models_test.d)
+
 add_executable(display_settings_test display_settings_test.cpp
     ${CMAKE_SOURCE_DIR}/runtime/src/host/display_settings.cpp)
 target_include_directories(display_settings_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

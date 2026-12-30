@@ -37,6 +37,7 @@ struct Facts {
     host::get_fsr4::State getting;
     enum class Gets : uint8_t { kLauncher, kLauncherUpdate, kHere } gets_fsr4 = Gets::kLauncher; // kHere: choosing FSR 4 starts it
     bool generated_lacks = false; // generated extra frames cannot run here
+    bool improved_now = false;    // added fighters are drawn from their improved models since the start, or not at all
     std::vector<std::pair<Row, std::string>> variables; // the environment's that count in place of a row's setting
     // ... and what they set, where other rows go by it.
     std::optional<host::display::Upscaler> upscaler;

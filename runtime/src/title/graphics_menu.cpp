@@ -6,6 +6,7 @@
 #include "host/display_settings.h"
 #include "host/get_fsr4.h"
 #include "host/window.h"
+#include "title/fighter_detail.h"
 #include "title/graphics_rows.h"
 #include "title/menudata.h"
 #include "title/roster.h"
@@ -98,6 +99,7 @@ graphics::Facts facts() {
     f.gets_fsr4 = f.fsr4 == gpu::Fsr4::kMissing && !host::get_fsr4::launcher().empty() ? Gets::kHere : Gets::kLauncher;
 #endif
     f.generated_lacks = gpu::generated_lacks();
+    f.improved_now = fighter_detail::improved();
     constexpr std::pair<Row, const char*> kVariables[] = {
         {Row::kResolution, "TTT2_SCALE"},          {Row::kPicture, "TTT2_PICTURE"},
         {Row::kUpscaler, "TTT2_UPSCALER"},         {Row::kUpscaleTo, "TTT2_UPSCALE_TO"},

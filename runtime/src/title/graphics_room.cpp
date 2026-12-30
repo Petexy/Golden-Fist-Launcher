@@ -10,9 +10,16 @@
 #include "cafe/ppc_ops.h"
 #include "cafe/runtime.h"
 #include "os/kernel.h"
+#include "title/fighter_detail.h"
 #include "title/roster.h"
 
 #include <cstdio>
+
+namespace cafe::title::graphics_room {
+
+bool improved() { return fighter_detail::improved(); }
+
+} // namespace cafe::title::graphics_room
 
 PPC_FUNC(sub_08982284_orig);
 PPC_FUNC(sub_08982284) {
@@ -27,7 +34,7 @@ PPC_FUNC(sub_08982284) {
         ctx = saved;
         std::fprintf(stderr, "ttt2: added fighters: %u MiB of graphics memory for the title (its own: %u)\n", size / room::kMiB,
                      room::kTitleHeap / room::kMiB);
-        if (size < room::kTitleHeap + room::kNeeded) {
+        if (size < room::kTitleHeap + room::needed(room::improved())) {
             std::fprintf(stderr, "ttt2: warning: the added fighters' effects leave too little graphics memory: parts of a "
                                  "stage may be missing\n");
         }

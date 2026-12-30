@@ -126,6 +126,26 @@ class RoundTrip(Folders):
         self.assertEqual(self.put(), {})                                                # (again: the same)
         self.assertEqual(contents(self.a), contents(self.b))
 
+    def test_improved_models_go_along(self):
+        path = made_pack(self.a, 'kazumi', 0)
+        self.export('kazumi')
+        with zipfile.ZipFile(self.file) as z:
+            self.assertEqual(json.loads(z.read('manifest.json'))['version'], 1)         # (an older launcher takes it)
+        names = ('kzm.nud', 'kzm.nut', 'parts/model/900.nud', 'parts/texture/900.nut')
+        for name in names:
+            file = os.path.join(path, pack.IMPROVED, *name.split('/'))
+            os.makedirs(os.path.dirname(file), exist_ok=True)
+            with open(file, 'w') as f:
+                f.write('sharper ' + name if name.endswith('.nut') else '')            # (empty: the plain one again)
+        self.export('kazumi')
+        with zipfile.ZipFile(self.file) as z:
+            self.assertEqual(json.loads(z.read('manifest.json'))['version'], 2)         # (one told to update first)
+        self.assertEqual(self.put(), {})
+        self.assertEqual(contents(self.a), contents(self.b))
+        self.assertEqual(contents(self.b)['kzm/improved/parts/texture/900.nut'], b'sharper parts/texture/900.nut')
+        self.assertEqual(contents(self.b)['kzm/improved/parts/model/900.nud'], b'')
+        self.assertTrue(pack.has_improved(os.path.join(self.b, 'kzm'), 'kzm'))
+
     def test_only_the_fighters_asked_for(self):
         made_pack(self.a, 'kazumi', 0)
         made_pack(self.a, 'chloe', 1)
@@ -242,7 +262,7 @@ class Hostile(Folders):
         self.assertEqual(self.put(), {})
 
     def test_names_that_leave_the_pack(self):
-        names = ('../x', '/etc/x', 'a/../../x', 'a\\b', '..', '.', 'a//b', 'a/', 'C:x', 'x\n', '.hidden', 'a/b/c/d',
+        names = ('../x', '/etc/x', 'a/../../x', 'a\\b', '..', '.', 'a//b', 'a/', 'C:x', 'x\n', '.hidden', 'a/b/c/d', 'improved/a/b/c/d',
                  'con', 'nul.txt', 'art/COM1.nut', 'keys/00000001.bin', 'KEYS/1.bin', 'shared/x', 'x.', 'a b', 'x' * 130,
                  'é')
         for name in names:

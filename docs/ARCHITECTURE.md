@@ -2372,8 +2372,9 @@ more: display.ini's settings, changed while the game runs. The parts:
   the start: on computers ray queries and FSR's optional features where the
   card has them. A driver that refuses is asked again without FSR's, then
   without the rays, then without both.
-- **Added fighters' detail** (`fighter_detail_settings`, title/roster.h) and
-  deep snow count for what is loaded next, the fighters on the select screen
+- **Added fighters' detail** (`fighter_detail_settings`, title/roster.h; to and
+  from improved only with the next start: "Its improved models" under [Added
+  fighters](#added-fighters)) and deep snow count for what is loaded next, the fighters on the select screen
   (`select_models`) from the next one on.
 - **FSR 4's files on Linux** (`host/get_fsr4.h`). Choosing FSR 4 without them
   starts `<launcher> --get-fsr4`: the launcher's program becomes the
@@ -3037,22 +3038,24 @@ frame to frame), and in a match's first frame those of all four fighters,
 which is the only time a tag partner's state is set up; a partner that does
 not fit there draws black from its tag-in on. The buffers are sized for the
 title's fighters (20,000-34,000 vertices, 7 MiB each), so the port triples
-them (`sub_08977AE8`'s configuration), and the importer keeps an added fighter
+them (`sub_08977AE8`'s configuration; four times as large with Improved
+fighters, below), and the importer keeps an added fighter
 under 42,000 vertices (leaving out added 2P colour layers if it must;
 Noctis, whose model holds all his summoned weapons and his trousers, is
 decimated from 89,000 to about 49,000: every vertex is skinned and drawn
 every frame, shown or not, and at full size he took three times another
 added fighter's GPU time). The stage, the models, their textures and those
 buffers (84 MiB of it) share one heap of the title's,
-`nuGraphicsAllocator/Mem2`, 384 MiB, and what does not fit there is silently
-not drawn. The importer sizes a cloth's textures by its surface (0.8 texels
+`nuGraphicsAllocator/Mem2`, 384 MiB (544 with added fighters, below), and what
+does not fit there is silently not drawn. The importer sizes a cloth's textures by its surface (0.8 texels
 a mm like the title's own, `convert/sizes.py`; one that shows half or less of
 a picture it shares with others gets that part alone) and halves those with the
 most bytes for their surface until a fight loads 9 MiB a fighter at most, a
 texture both halves of a costume draw counted twice (`convert/model.py`
-`TEXTURE_BUDGET`): with the four heaviest fighters the fullest stage (Dusk
-after the Rain) has 10 MiB left at the end of its loading and 23 in the
-fight, and with 20 MiB a fighter Germany lost its houses. The effect files and effect models a match copies in (the common ones, the
+`TEXTURE_BUDGET`): in 384 MiB the fullest stage (Dusk after the Rain) had
+10 MiB left with four such fighters at the end of its loading, and Germany
+lost its houses with 20 MiB a fighter; in 544 at least 144 MiB stay free. The
+effect files and effect models a match copies in (the common ones, the
 stage's and each fighter's) share the resource manager's 20 MiB pool
 (`sub_08A7ED8C`'s size) with textures that are loading and much else, and
 the effect library registers them in pools made for the title's fighters
@@ -3180,6 +3183,89 @@ fights (`fighter_detail_settings`). Only how many vertices draw a mesh changes: 
 animations, moves, hit lines and hurt spheres are the skeleton's and the
 moveset's. `ttt2 --reduce-fighters PACKS [OUT]` reduces every pack and says
 how it went.
+
+**Its improved models** (`title/improved_models.*`; `fighter_detail =
+improved`). A pack may hold a second, sharper set of its bodies' files in
+`improved/`, with the same names below it: `improved/<code>.nud`, `.nut` and
+what else of the body differs, `improved/parts/model/900.nud` with
+`improved/parts/texture/900.nut` (and 901), and each outfit's
+`improved/<outfit>.nud` and `.nut` with its own halves (904 and 905 for the
+first, 908 and 909 ..). With improved the
+archives' index gets those files' sizes and their reads those files; what
+`improved/` lacks comes from the plain ones. A model finds its textures by
+their ids, so the two sets are never mixed: a body is taken from `improved/`
+only when every `.nud` and `.nut` the pack has of it is there too, and one
+with only some of them is left plain with a line in the log. A file that would
+be the plain one again is empty there: it counts as there, and the plain one
+is taken (5 MB of model for each body of a Tekken 7 fighter). The parts of the
+wardrobe (hats, glasses) are the title's own items and have no improved ones.
+The index is made once, at the start, with every entry's size, so improved is
+fixed for a run (`fighter_detail::improved`): a change to or from it waits
+for the next start, which the game's GRAPHICS says in the row's line, while
+reduced and standard change with the next fight. A pack without `improved/`
+is drawn as with standard; the importer's `launcher.py status` says so
+(`improved`), and the launcher counts the ones an Update or a new export
+would give them.
+
+Two things of the title limit what `improved/` may hold. A colour picture (a
+material's first texture) is at most 1024 texels on a side: before a fighter
+is drawn the title colours each of them on one canvas of 1024x1024
+(`sub_06A5EC24`: the picture drawn onto it width/1024 by height/1024
+canvases large, then every level packed again from it into the texture's own
+memory), so of a larger one only the first 1024x1024 texels are left, four
+times over. The normal, shine and mask pictures are not drawn on it and may
+be larger. And the colours of player 2's cloth (`colours.json`) are one set
+for the fighter, in the palettes all packs share, so the improved pictures
+have to be made with the plain ones' colours: fitted anew at another size,
+two of a fighter's groups can change places, and a golden strap turns olive.
+
+The importer makes both sets from one reading of the fighter's game
+(`convert/model.py` `convert`, `improved.py`), and the plain one is byte for
+byte what it was. While a body's materials are made, each cloth's texture is
+noted down with the size it may have in an Improved fighter and what makes it
+at that size (`TextureBank.finer_at`): 1.6 texels a millimetre of the surface
+it is drawn on, twice the plain ones' (`sizes.FINER_TEXELS`), never more than
+its own game's, colour, player 2's mask and shine at most 1024 a side and the
+relief at most 2048. What of them fits in the 24 MiB a fight may load of a
+fighter (one of them for the bare skin the wardrobe adds) is decided as for the
+plain set (`fit`), and only then are they made, at the size they end with; faces,
+hair, eyes and skin stay as they are, and a texture that comes out as the
+plain one is not packed twice. A Tekken 7 fighter's model already has every
+vertex of its game's and stays. A Tekken 8 fighter's, and Noctis's, has given
+vertices up to its budget (`decimate.py`), so it is reduced once more from the
+model as it was loaded, to 80,000 vertices, with the plain model's layers of
+player 2's colours. It is drawn by the plain model's skeleton and springs.
+The chains a cloth swings on are found on the vertices it has, so on more of
+them they come to lie elsewhere (a joint of Reina's jacket 77 mm away): the
+improved cloth takes its skin weights from the plain model's surface under it
+instead (`cloth_like.py`) and swings as that does. With another number of
+chains than the plain model, or a layer too many for its vertices, only the
+textures are improved. The wardrobe takes the costume
+out of both bodies alike, each piece of the improved one into the half the
+plain one's nearest cloth went to (`wardrobe.pieces_like`; by its own count of
+vertices Reina's jacket changed from the upper half to the lower). An outfit's
+improved textures are at most 16 MiB, because a pack of more than 500 MB does
+not go into a `.fighters` file (the fullest, Kunimitsu with her nine outfits,
+has 415).
+
+They cost an import a quarter to two thirds more time (Kazumi 84 to 127 seconds of
+one processor, Reina 182 to 226, Noctis 79 to 131; Kazumi with her nine outfits
+587 to 831) and hardly any memory, and a pack about half as much disk again: 27 MB
+beside 53 on average, 190 beside 186 for Kazumi with all her outfits.
+
+**What Improved fighters take of the graphics memory.** They have up to 24 MiB
+of textures and 80,000 vertices each, where Standard's have 9 MiB: with the
+title's own 384 MiB the Historic Town Square stood without its houses. The
+544 MiB every added fighter's run has (`title/graphics_room.*`, above) hold
+them: 68 MiB left at the least (Clive alone against Clive alone in
+Barcelona), 74 with the four heaviest on every one of the 34 stages, ray
+traced or not, the same after twelve matches of one session. Of MEM2 the rest
+of the title then needs 281 MiB (a texture file is there twice while it
+loads, as it is packed and unpacked). Only the buffers the fighters are
+skinned into are larger for them than for Standard's, from the same choice
+(`fighter_detail::improved`, which reads display.ini when the added fighters
+are set up, before the title's first instruction). The graphics card holds
+55 to 125 MiB more for them than for Standard's in the same fight.
 
 **Its voice.** A fighter has sound banks (raw NUS3BANKs in the sound
 archives): shouts, damage voices, KO screams and the announcer's call of its
@@ -4747,7 +4833,7 @@ for the first time may appear a few frames late) and `precompile_shaders =
 yes` or `no` (default yes: the launcher runs `ttt2 --precompile`
 before it starts the game) and `picture = fill` or `16:9` (default fill:
 [the picture fills a screen of another shape](#the-pictures-shape-no-black-bars))
-and `fighter_detail = full` or `reduced` (default full, on Android reduced:
+and `fighter_detail = reduced`, `standard` or `improved` (default standard, on Android reduced; `full`, standard's name up to 0.11.0, is read too:
 the added fighters' detail, under [Added fighters](#added-fighters)) and
 `deep_snow = yes` or `no` (default yes, on Android no: [Arctic Dream's deep
 snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
@@ -4916,7 +5002,7 @@ debugging:
 | `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5); the GamePad's only where its picture is drawn (CUSTOMIZE > PAINT, or `TTT2_GAMEPAD_VIEW=1`) |
 | `TTT2_GAMEPAD_VIEW=1` | draw the Wii U GamePad's own picture (not drawn by default: nothing shows it) |
 | `TTT2_CAPTURE_SEQUENCE=<n>` | with `TTT2_CAPTURE`, also every image shown for the next n frames after each capture, in order (`seq_<capture>_<frame>_<n>.png`, the real image last) |
-| `TTT2_CAPTURE_FIGHT=<f>,<f>+<n>,...` | with `TTT2_CAPTURE` and `TTT2_FIGHT_INPUT`/`TTT2_FIGHT_LOG`, instead of the seconds: the TV image shown after battle frame f (`f<f>.png`), or once f is reached the n-th image in a row on the same battle frame (`f<f>_<n>.png`: a win pose, after the battle's frames stop; a KO holds one for about 120 images; these in their own order, so a match that ends early does not hold them up), so two runs (Full and Reduced) show the same frame; `TTT2_CAPTURE_FIGHT_RUN=<k>`: and the k - 1 images after each; `TTT2_CAPTURE_EXTRA=1`: and the extra frames before each (`<capture>x<n>.png`) |
+| `TTT2_CAPTURE_FIGHT=<f>,<f>+<n>,...` | with `TTT2_CAPTURE` and `TTT2_FIGHT_INPUT`/`TTT2_FIGHT_LOG`, instead of the seconds: the TV image shown after battle frame f (`f<f>.png`), or once f is reached the n-th image in a row on the same battle frame (`f<f>_<n>.png`: a win pose, after the battle's frames stop; a KO holds one for about 120 images; these in their own order, so a match that ends early does not hold them up), so two runs (Standard and Reduced) show the same frame; `TTT2_CAPTURE_FIGHT_RUN=<k>`: and the k - 1 images after each; `TTT2_CAPTURE_EXTRA=1`: and the extra frames before each (`<capture>x<n>.png`) |
 | `TTT2_TRACE_AT=<s>`, `TTT2_TRACE_FRAME=<n>` | log every command of one frame; with `TTT2_CAPTURE`, save all its render targets |
 | `TTT2_INPUT_SCRIPT="25:plus,26.5:a"` | press GamePad buttons at given seconds, for unattended runs (`@<hash>` items wait for an archive entry; `30:plus#2` presses on Pro Controller 1, `#3`-`#5` the others, connected for the run). Items that last: `40:touch/400/300/600/320/1.5` touches the GamePad's screen at 400,300 of its 1280 x 720 picture and draws a line to 600,320 in 1.5 s; `40:mouse/0.5/0.5/0.6/0.5/1` moves the mouse with its left button held over the window (fractions of its size); `40:rstick/1/0/0.5` holds the right stick; `40:hold/zr/2` holds a button |
 | `TTT2_TRACE_INPUT=1` | log when each scripted press begins (seconds after start-up, as `TTT2_CAPTURE_START` counts) |
@@ -4967,7 +5053,7 @@ debugging:
 | `TTT2_TRACE_MEMORY=1` | the "memory" thread's passes: time, blocks, megabytes on huge pages |
 | `TTT2_ASYNC_SHADERS=1` or `0` | compile shaders in the background or as they are needed (over display.ini's async_shaders) |
 | `TTT2_PICTURE=fill` or `16:9` | the picture fills a screen of another shape, or stays 16:9 with bars (over display.ini's picture) |
-| `TTT2_FIGHTER_DETAIL=full` or `reduced` | added fighters drawn with all their vertices or without those that can go within 1 mm of their shape (over display.ini's fighter_detail; "Its detail" under Added fighters) |
+| `TTT2_FIGHTER_DETAIL=standard`, `reduced` or `improved` | added fighters drawn with all their vertices, without those that can go within 1 mm of their shape, or from their packs' improved models (over display.ini's fighter_detail; "Its detail" and "Its improved models" under Added fighters) |
 | `TTT2_ASPECT=20:9` | the screen's shape for tests (`2400x1080`, `2.22`; `32:9,16:10@118`: from 118 s on 16:10) |
 | `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |

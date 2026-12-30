@@ -66,11 +66,16 @@
 //                                picture across it (the HUD and menus stay
 //                                16:9 in its middle), 16:9 shows the 16:9
 //                                picture with black bars; fill
-//   fighter_detail = full | reduced  added fighters drawn with all their
-//                                vertices, or with about half of them
+//   fighter_detail = reduced | standard | improved  added fighters drawn with
+//                                about half of their vertices
 //                                (title/fighter_detail.h: a GPU's work for
-//                                them nearer a stock fighter's); full
-//                                (Android: reduced)
+//                                them nearer a stock fighter's), with all of
+//                                them, or from the sharper models their packs
+//                                hold beside those (title/improved_models.h:
+//                                more graphics memory; from the game's next
+//                                start); standard (Android: reduced). Before
+//                                0.12.0 standard was called full, which is
+//                                still read
 //   deep_snow     = yes | no     Arctic Dream's deep snow, which the
 //                                fighters push through
 //                                (title/snow_field.cpp); no: the stage's
@@ -138,15 +143,17 @@ inline constexpr Resolution kUpscaleTargets[] = {Resolution::kAuto,  Resolution:
 enum class Picture : uint8_t { kFill, k16x9 };
 inline constexpr Picture kPictures[] = {Picture::kFill, Picture::k16x9};
 
-// How added fighters are drawn: with all their vertices, or reduced. Phones
-// reduce them unless told otherwise: an added fighter's 2-4 times a stock
-// fighter's vertices cost a phone's GPU most (title/fighter_detail.h).
-enum class FighterDetail : uint8_t { kFull, kReduced };
-inline constexpr FighterDetail kFighterDetails[] = {FighterDetail::kFull, FighterDetail::kReduced};
+// How added fighters are drawn: reduced, with all their vertices, or from
+// their sharper models. Phones reduce them unless told otherwise: an added
+// fighter's 2-4 times a stock fighter's vertices cost a phone's GPU most
+// (title/fighter_detail.h).
+enum class FighterDetail : uint8_t { kReduced, kStandard, kImproved };
+inline constexpr FighterDetail kFighterDetails[] = {FighterDetail::kReduced, FighterDetail::kStandard,
+                                                    FighterDetail::kImproved};
 #if defined(__ANDROID__)
 inline constexpr FighterDetail kDefaultFighterDetail = FighterDetail::kReduced;
 #else
-inline constexpr FighterDetail kDefaultFighterDetail = FighterDetail::kFull;
+inline constexpr FighterDetail kDefaultFighterDetail = FighterDetail::kStandard;
 #endif
 
 // Arctic Dream's deep snow: on, but on phones (the launcher's High graphics
@@ -232,9 +239,10 @@ std::optional<Resolution> upscale_target_of(std::string_view text);
 // nullopt for none).
 std::string_view name_of(Picture picture);
 std::optional<Picture> picture_named(std::string_view name);
-// The fighters' detail's value in the file: "full", "reduced"; and back (either case; nullopt for none).
 std::string_view name_of(RayTracing rays);
 std::optional<RayTracing> ray_tracing_named(std::string_view name);
+// The fighters' detail's value in the file: "reduced", "standard", "improved"; and back (either case; "full", as
+// standard was called before 0.12.0, too; nullopt for none).
 std::string_view name_of(FighterDetail detail);
 std::optional<FighterDetail> fighter_detail_named(std::string_view name);
 

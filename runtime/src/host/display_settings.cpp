@@ -243,8 +243,12 @@ std::optional<RayTracing> ray_tracing_named(std::string_view name) {
     return std::nullopt;
 }
 
-constexpr std::array<std::pair<FighterDetail, std::string_view>, 2> kDetailNames{{
-    {FighterDetail::kFull, "full"}, {FighterDetail::kReduced, "reduced"}}};
+constexpr std::array<std::pair<FighterDetail, std::string_view>, 4> kDetailNames{{
+    {FighterDetail::kStandard, "standard"},
+    {FighterDetail::kReduced, "reduced"},
+    {FighterDetail::kImproved, "improved"},
+    {FighterDetail::kStandard, "full"}, // (its name before 0.12.0: read, never written)
+}};
 
 std::string_view name_of(FighterDetail detail) {
     for (const auto& [d, name] : kDetailNames) {
@@ -428,7 +432,7 @@ Parsed parse(std::string_view text) {
         } else if (which == kFighterDetail) {
             const std::optional<FighterDetail> detail = fighter_detail_named(value);
             if (!detail) {
-                parsed.warnings.push_back({number, "fighter_detail: " + quoted(value) + " is not full or reduced"});
+                parsed.warnings.push_back({number, "fighter_detail: " + quoted(value) + " is not reduced, standard or improved"});
                 continue;
             }
             parsed.settings.fighter_detail = *detail;
@@ -500,7 +504,8 @@ std::string format(const Settings& settings) {
     text += "picture = " + std::string(name_of(settings.picture)) +
             "  # fill: the game's picture fills a screen that is not 16:9 (HUD and menus stay 16:9); 16:9: black bars\n";
     text += "fighter_detail = " + std::string(name_of(settings.fighter_detail)) +
-            "  # full, or reduced: added fighters with lighter models that look the same (phones: reduced)\n";
+            "  # how added fighters are drawn: reduced: lighter models that look the same (phones), standard, or "
+            "improved: sharper, with more graphics memory\n";
     text += std::string("deep_snow = ") + (settings.deep_snow ? "yes" : "no") +
             "  # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)\n";
     text += std::string("select_models = ") + (settings.select_models ? "yes" : "no") +

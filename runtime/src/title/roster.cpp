@@ -12,6 +12,7 @@
 #include "title/customize_grid.h"
 #include "title/customize_store.h"
 #include "title/graphics_menu.h"
+#include "title/improved_models.h"
 #include "title/menudata.h"
 #include "title/win_pose.h"
 #include "title/presentation.h"
@@ -20,6 +21,7 @@
 #include "gpu/still_draws.h"
 #include "title/damage_scaling.h"
 #include "title/effect_room.h"
+#include "title/graphics_room.h"
 #include "title/gauge.h"
 #include "title/framedata.h"
 #include "title/language.h"
@@ -715,6 +717,15 @@ std::map<std::string, std::pair<std::string, bool>> drawn_models(const fs::path&
     return out;
 }
 
+// With the improved models chosen (title/improved_models.h), a pack's files taken from its improved/ folder: their path
+// in the pack -> the file.
+std::map<std::string, fs::path> improved_files(const fs::path& directory, const std::string& code,
+                                               const std::vector<std::string>& outfits,
+                                               std::vector<std::string>* incomplete = nullptr) {
+    if (!fighter_detail::improved()) return {};
+    return improved_models::files(directory, code, outfits, incomplete);
+}
+
 // Every added fighter's bodies, its own and its outfits'; and whether their lighter models are made, or being made in
 // the background: while the title starts, or once the player first chooses them in the game's Options.
 std::vector<fighter_detail::Body> drawn_bodies() {
@@ -980,12 +991,22 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
 
     std::map<uint32_t, vfs::ArchiveEntry> entries;
     const auto drawn = drawn_models(pack.directory, pack.code, pack.outfits);
+    std::vector<std::string> incomplete;
+    const auto improved = improved_files(pack.directory, pack.code, pack.outfits, &incomplete);
+    for (const std::string& body : incomplete)
+        std::fprintf(stderr, "ttt2: warning: %s: only some of %s's files are in %s; its plain ones are drawn\n",
+                     pack.directory.string().c_str(), body.c_str(), improved_models::kFolder);
     size_t own = 0;
     for (const File& f : files) {
         const auto donor = describe_entry(located, f.donor_key);
         const uint32_t key = f.key;
         const Flags flags = donor ? donor->flags : Flags{};
-        if (const auto size = pack_file_size(pack.directory / f.name)) {
+        const auto better = improved.find(f.name);
+        const auto better_size = better != improved.end() ? pack_file_size(better->second) : std::nullopt;
+        if (better_size) {
+            entries[key] = file_entry(better->second, *better_size, key, flags);
+            ++own;
+        } else if (const auto size = pack_file_size(pack.directory / f.name)) {
             const auto d = drawn.find(f.name);
             entries[key] = d == drawn.end() ? file_entry(pack.directory / f.name, *size, key, flags)
                                             : drawn_entry(pack.directory, d->second.first, d->second.second, f.name,
@@ -1045,7 +1066,8 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
     // texture pages would be joined to the title's containers before
     // shared/'s and move every added fighter's pictures one place. Nor is
     // `source/`: the pictures and name call from its game that the importer
-    // makes shared/ from (megabytes the title never asks for).
+    // makes shared/ from (megabytes the title never asks for). `improved/`'s
+    // files are no entries of their own: they stand in for the plain ones.
     std::error_code ec;
     for (const auto& item : fs::recursive_directory_iterator(pack.directory, ec)) {
         if (!item.is_regular_file()) continue;
@@ -1053,16 +1075,20 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
         const bool known = name == "character.ini" ||
                            std::any_of(files.begin(), files.end(), [&](const File& f) { return f.name == name; }) ||
                            std::find(bank_files.begin(), bank_files.end(), name) != bank_files.end();
-        if (known || name.compare(0, 5, "keys/") == 0 || name.compare(0, 7, "source/") == 0) continue;
-        const auto size = pack_file_size(item.path());
+        if (known || name.compare(0, 5, "keys/") == 0 || name.compare(0, 7, "source/") == 0 ||
+            name.starts_with(improved_models::kFolder))
+            continue;
+        const auto better = improved.find(name);
+        const fs::path& path = better != improved.end() ? better->second : item.path();
+        const auto size = pack_file_size(path);
         if (!size) continue;
         ++own;
         const bool own = name.compare(0, 4, "art/") == 0 || name.compare(0, 4, "alo/") == 0;
         const std::string entry = own ? pack.code + "/" + name : name;
         const uint32_t key = part_key(name, pack.code).value_or(key_of(entry));
-        const auto d = drawn.find(name);
+        const auto d = better != improved.end() ? drawn.end() : drawn.find(name);
         entries[key] = d == drawn.end()
-                           ? file_entry(item.path(), *size, key, Flags{})
+                           ? file_entry(path, *size, key, Flags{})
                            : drawn_entry(pack.directory, d->second.first, d->second.second, name, *size, key, Flags{});
         if (name.compare(0, 4, "alo/") == 0) {
             for (const auto& outfit : pack.outfits) {
@@ -1077,8 +1103,9 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
         if (failed == kSoundArchive) std::fill(std::begin(voice.keys), std::end(voice.keys), 0u);
     }
     if (traces().roster) {
-        std::fprintf(stderr, "ttt2: roster: %s (donor %s, id %u): %zu entries, %zu from the pack\n",
-                     pack.code.c_str(), pack.donor.c_str(), kFirstAddedId + static_cast<uint32_t>(slot), count, own);
+        std::fprintf(stderr, "ttt2: roster: %s (donor %s, id %u): %zu entries, %zu from the pack, %zu of them improved\n",
+                     pack.code.c_str(), pack.donor.c_str(), kFirstAddedId + static_cast<uint32_t>(slot), count, own,
+                     improved.size());
     }
     return true;
 }
@@ -2360,7 +2387,7 @@ PPC_FUNC(sub_044BE1EC) {
     // fighter would keep the model of the match before.
     // 139 is its native empty-record sentinel (also used by sub_044BDF98).
     struct Requested {
-        uint32_t code = 0, detail = 0; // (detail: 1 full, 2 reduced)
+        uint32_t code = 0, detail = 0; // (detail: 1 all its vertices, 2 reduced)
     };
     static std::map<std::pair<uint32_t, uint32_t>, Requested> requested;
     Requested& last = requested[std::make_pair(loader, slot)];
@@ -5333,8 +5360,10 @@ void list_unblurred(bool lighter) {
         if (!a.active || a.unblurred.empty()) continue;
         std::vector<std::string> codes{a.code};
         for (const Outfit& outfit : a.outfits) codes.push_back(outfit.code);
+        const auto improved = improved_files(a.pack, a.code, {codes.begin() + 1, codes.end()});
         for (const std::string& code : codes) {
-            std::ifstream in(a.pack / (code + ".nud"), std::ios::binary);
+            const auto better = improved.find(code + ".nud");
+            std::ifstream in(better != improved.end() ? better->second : a.pack / (code + ".nud"), std::ios::binary);
             const std::vector<uint8_t> nud(std::istreambuf_iterator<char>(in), {});
             size_t found = made->polygons.add(nud, a.unblurred);
             if (lighter) {
@@ -7020,8 +7049,8 @@ PPC_FUNC(sub_08BE56E4) {
 // weapons 3.9 MB: two of him and two others need 14.4 MB), so the buffers'
 // total in the configuration sub_08977AE8 is given (r4: u8 +16 the count, u32
 // +8 the total, 28 MiB) is tripled while it allocates them (from the title's
-// 384 MiB graphics pool).
-constexpr uint32_t kSkinningRoom = 3;
+// graphics heap, which title/graphics_room.h makes larger), and with Improved
+// fighters, up to 6.1 MiB each, made four times as large.
 // The resource manager's pool (sub_08A7ED8C: r3 the manager, 0x1084FEF0; r5
 // its size, 20 MiB, allocated there) holds the effect files a match copies in
 // ("alo copy": the common ones, the stage's and each fighter load's effect
@@ -7060,7 +7089,7 @@ PPC_FUNC(sub_08977AE8) {
         sub_08977AE8_orig(ctx, base);
         return;
     }
-    store(config + 8, kSkinningRoom * total);
+    store(config + 8, graphics_room::skinning(graphics_room::improved()) * total);
     sub_08977AE8_orig(ctx, base);
     store(config + 8, total);
 }

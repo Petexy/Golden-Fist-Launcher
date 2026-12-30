@@ -539,6 +539,10 @@ void put_in_place(const std::vector<fs::path>& targets) {
                 }
 }
 
+bool has_improved(const fs::path& path, const std::string& code) {
+    return is_file(path / kImproved / (code + ".nud"));
+}
+
 bool carries_source(const fs::path& path, const Definition& d) {
     for (const std::string& p : source_pictures(d))
         if (!is_file(path / kSource / source_name(p))) return false;

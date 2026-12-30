@@ -93,7 +93,8 @@ its last lines are shown on Home, below the game's name: attach that file to a r
   Snapdragon GSR 1, GSR 2 or FSR 3; on a phone Off, Snapdragon GSR 1 or GSR 2) and to what size (Upscale to) and how sharp
   (Sharpening), whether rays light the fights (Ray tracing: Off, Low or High; off), Neural Rendering (DLSS 5; off; for RDNA 4 cards, the AMD Radeon RX 9000 series), whether its picture
   fills a screen that is not 16:9 (Picture), how many frames a second it shows (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with
-  (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), whether the fighters you pick
+  (Added fighters' detail: Reduced, Standard or Improved; with Improved it says how many of them have no improved
+  models yet and need an Update), whether Arctic Dream has its deep snow (Deep snow), whether the fighters you pick
   stand on the select and VS screens as 3D models (3D Fighters on Select; on), and whether its
   shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
   and 120 fps together (Low, Medium or High), only High turns the deep snow on; Upscaling and Ray tracing are choices of
@@ -172,7 +173,7 @@ and the installed game, nothing else.
 1. On the PC with the games: **Fighters** > **Export to a File**. Every added fighter that can go into a file is
    ticked; untick those you do not want, choose **Export** and a folder (a USB drive, a shared folder). The file is
    `golden-fist-<date>.fighters` there; another file of that name is never replaced.
-2. Take the file to the other computer. 24 fighters without extra outfits are about 650 MB.
+2. Take the file to the other computer. 24 fighters without extra outfits are about 1.1 GB.
 3. There: **Fighters** > **Import from a File**, and the file. The launcher checks it and shows who is in it; ticked
    are those who are new or newer there, and a fighter who cannot be imported says why. **Import** puts them in, then
    makes the select screen's pictures again, which takes a minute or two.

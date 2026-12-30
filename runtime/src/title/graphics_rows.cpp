@@ -122,13 +122,13 @@ constexpr Name kNames[] = {
     {Row::kFighterDetail,
      {"ADDED FIGHTERS' DETAIL", "DÉTAIL DES COMBATTANTS AJOUTÉS", "DETAIL HINZUGEFÜGTER KÄMPFER", "DETTAGLIO DEI LOTTATORI AGGIUNTI",
       "DETALLE DE LOS LUCHADORES AÑADIDOS", "ДЕТАЛИЗАЦИЯ ДОБАВЛЕННЫХ БОЙЦОВ", "SZCZEGÓŁY DODANYCH WOJOWNIKÓW"},
-     {"Reduced draws them with lighter models, for slower graphics cards.",
-      "Réduit les affiche avec des modèles plus légers, pour les cartes graphiques lentes.",
-      "Reduziert zeichnet sie mit leichteren Modellen, für langsamere Grafikkarten.",
-      "Ridotto li disegna con modelli più leggeri, per schede grafiche più lente.",
-      "Reducido los dibuja con modelos más ligeros, para tarjetas gráficas más lentas.",
-      "При сниженной они рисуются более легкими моделями, для медленных видеокарт.",
-      "Zmniejszone rysuje ich lżejszymi modelami, dla wolniejszych kart graficznych."}},
+     {"Reduced: lighter, for slower graphics cards. Improved: sharper, takes more graphics memory.",
+      "Réduit : plus légers, pour cartes lentes. Amélioré : plus nets, plus de mémoire graphique.",
+      "Reduziert: leichter, für langsame Grafikkarten. Verbessert: schärfer, mehr Grafikspeicher.",
+      "Ridotto: più leggeri, per schede lente. Migliorato: più nitidi, più memoria grafica.",
+      "Reducido: más ligeros, para tarjetas lentas. Mejorado: más nítidos, más memoria gráfica.",
+      "Сниженная: легче, для медленных видеокарт. Улучшенная: четче, нужно больше видеопамяти.",
+      "Zmniejszone: lżejsze, dla wolniejszych kart. Ulepszone: ostrzejsze, więcej pamięci karty."}},
     {Row::kDeepSnow,
      {"DEEP SNOW", "NEIGE PROFONDE", "TIEFER SCHNEE", "NEVE ALTA", "NIEVE PROFUNDA", "ГЛУБОКИЙ СНЕГ", "GŁĘBOKI ŚNIEG"},
      {"Snow on Arctic Dream that the fighters push through. Off: flat, as on the Wii U.",
@@ -153,8 +153,9 @@ constexpr Text kDrawn{"DRAWN", "DESSINÉES", "GEZEICHNET", "DISEGNATI", "DIBUJAD
 constexpr Text kGenerated{"GENERATED", "GÉNÉRÉES", "ERZEUGT", "GENERATI", "GENERADOS", "СОЗДАЮТСЯ", "GENEROWANE"};
 constexpr Text kLow{"LOW", "FAIBLE", "NIEDRIG", "BASSO", "BAJO", "НИЗКАЯ", "NISKI"};
 constexpr Text kHigh{"HIGH", "ÉLEVÉ", "HOCH", "ALTO", "ALTO", "ВЫСОКАЯ", "WYSOKI"};
-constexpr Text kFull{"FULL", "COMPLET", "VOLL", "COMPLETO", "COMPLETO", "ПОЛНАЯ", "PEŁNE"};
 constexpr Text kReduced{"REDUCED", "RÉDUIT", "REDUZIERT", "RIDOTTO", "REDUCIDO", "СНИЖЕННАЯ", "ZMNIEJSZONE"};
+constexpr Text kStandard{"STANDARD", "STANDARD", "STANDARD", "STANDARD", "ESTÁNDAR", "СТАНДАРТНАЯ", "STANDARDOWE"};
+constexpr Text kImproved{"IMPROVED", "AMÉLIORÉ", "VERBESSERT", "MIGLIORATO", "MEJORADO", "УЛУЧШЕННАЯ", "ULEPSZONE"};
 
 // Why a row is locked, and what else there is to say in place of its line. {}: what a text is about.
 constexpr Text kUpscalingOff{"Upscaling is off.", "La mise à l'échelle est désactivée.", "Hochskalierung ist aus.",
@@ -275,6 +276,13 @@ constexpr Text kNextStart{"Counts from the next start of the game.", "Prend effe
                           "Gilt ab dem nächsten Start des Spiels.", "Ha effetto dal prossimo avvio del gioco.",
                           "Se aplica la próxima vez que se inicie el juego.", "Подействует при следующем запуске игры.",
                           "Zadziała przy następnym uruchomieniu gry."};
+constexpr Text kImprovedNext{"From the next start of the game. It takes more graphics memory and disk space.",
+                             "Au prochain démarrage du jeu. Demande plus de mémoire graphique et d'espace disque.",
+                             "Ab dem nächsten Start des Spiels. Braucht mehr Grafikspeicher und Speicherplatz.",
+                             "Dal prossimo avvio del gioco. Richiede più memoria grafica e spazio su disco.",
+                             "Desde el próximo inicio del juego. Necesita más memoria gráfica y espacio en disco.",
+                             "Со следующего запуска игры. Нужно больше видеопамяти и места на диске.",
+                             "Od następnego uruchomienia gry. Wymaga więcej pamięci karty i miejsca na dysku."};
 constexpr Text kNeuralCard{"It needs an AMD Radeon RX 9000 series graphics card.",
                            "Il faut une carte graphique AMD Radeon de la série RX 9000.",
                            "Dafür ist eine Grafikkarte der Serie AMD Radeon RX 9000 nötig.",
@@ -393,7 +401,7 @@ std::vector<std::string> values(Row row, const Choices& choices) {
         return v;
     case Row::kExtraFrames: return {say(kDrawn), say(kGenerated)};
     case Row::kRayTracing: return {kOff, say(kLow), say(kHigh)};
-    case Row::kFighterDetail: return {say(kFull), say(kReduced)};
+    case Row::kFighterDetail: return {say(kReduced), say(kStandard), say(kImproved)};
     }
     return v;
 }
@@ -525,6 +533,10 @@ State state(Row row, const Settings& s, const Facts& f) {
         if (s.dlss5 && !f.neural_runs) return {false, say(f.neural_later ? kNextStart : kNeuralStopped)};
         break;
     }
+    case Row::kFighterDetail:
+        if ((s.fighter_detail == FighterDetail::kImproved) != f.improved_now)
+            return {false, say(f.improved_now ? kNextStart : kImprovedNext)};
+        break;
     default: break;
     }
     return {false, say(name_of_row(row).line)};

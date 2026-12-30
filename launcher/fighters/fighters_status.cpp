@@ -100,6 +100,8 @@ std::string status_json(const fs::path& folder_in, const fs::path& game) {
         f.set("moveset_saved", Value::boolean(tekken8 || tekken3));
         f.set("outfits", Value::integer(d.outfits));
         f.set("outfits_added", Value::boolean(p && p->outfits > 0));
+        // (a Tekken 3 fighter's models come no sharper: nothing an update would bring)
+        f.set("improved", Value::boolean(p && (tekken3 || packs::has_improved(p->path, d.code))));
         f.set("needs_game", Value::boolean(copyless.count(d.code) != 0));
         bool look_update = false;
         if (tekken8) {

@@ -550,7 +550,7 @@ void test_format() {
         check(lines[11].starts_with("async_shaders = no  # "), "shaders line: " + lines[11]);
         check(lines[12].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[12]);
         check(lines[13].starts_with("picture = fill  # "), "picture line: " + lines[13]);
-        check(lines[14].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[14]);
+        check(lines[14].starts_with("fighter_detail = standard  # "), "fighters' detail line: " + lines[14]);
         check(lines[15].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[15]);
         check(lines[16].starts_with("select_models = yes  # "), "3D fighters on the select screen line: " + lines[16]);
         check(lines[17].starts_with("dlss5 = off  # "), "dlss5 line: " + lines[17]);
@@ -710,14 +710,21 @@ void test_sharpness() {
 
 // How added fighters are drawn (display.ini's fighter_detail; title/fighter_detail.h).
 void test_fighter_detail() {
-    check(display::Settings{}.fighter_detail == display::FighterDetail::kFull,
-          "added fighters drawn in full unless the player chooses otherwise");
-    check(display::name_of(display::FighterDetail::kFull) == "full" &&
-              display::name_of(display::FighterDetail::kReduced) == "reduced",
+    check(display::Settings{}.fighter_detail == display::FighterDetail::kStandard,
+          "added fighters drawn as standard unless the player chooses otherwise");
+    check(display::name_of(display::FighterDetail::kStandard) == "standard" &&
+              display::name_of(display::FighterDetail::kReduced) == "reduced" &&
+              display::name_of(display::FighterDetail::kImproved) == "improved",
           "fighters' detail names");
     check(display::fighter_detail_named("Reduced") == display::FighterDetail::kReduced &&
-              display::fighter_detail_named(" full ") == display::FighterDetail::kFull,
+              display::fighter_detail_named(" standard ") == display::FighterDetail::kStandard &&
+              display::fighter_detail_named("IMPROVED") == display::FighterDetail::kImproved,
           "fighters' detail named, either case");
+    // (Before 0.12.0 standard was called full: a file from then keeps its meaning, and the next change writes the name now.)
+    const display::Parsed old = display::parse("fighter_detail = full       # full, or reduced\n");
+    check(old.settings.fighter_detail == display::FighterDetail::kStandard && old.given == 1 && old.warnings.empty(),
+          "fighter_detail = full read as standard");
+    check(display::format(old.settings).find("\nfighter_detail = standard  # ") != std::string::npos, "and written so");
     for (const char* name : {"", "low", "half", "reduce", "yes"}) {
         check(!display::fighter_detail_named(name), std::string("no fighters' detail named \"") + name + "\"");
     }
@@ -725,8 +732,8 @@ void test_fighter_detail() {
     check(p.settings.fighter_detail == display::FighterDetail::kReduced && p.given == 1 && p.warnings.empty(),
           "fighter_detail = reduced read");
     const display::Parsed bad = display::parse("fighter_detail = low\n");
-    check(bad.settings.fighter_detail == display::FighterDetail::kFull && bad.warnings.size() == 1 &&
-              bad.warnings[0].text.find("is not full or reduced") != std::string::npos,
+    check(bad.settings.fighter_detail == display::FighterDetail::kStandard && bad.warnings.size() == 1 &&
+              bad.warnings[0].text.find("is not reduced, standard or improved") != std::string::npos,
           "fighter_detail = low left out with a warning");
 }
 
@@ -856,7 +863,7 @@ void test_load(const fs::path& scratch) {
     const std::string defaults = "fullscreen no, resolution auto, upscaler off, upscale to auto, sharpness 50, "
                                  "frame rate 60, extra frames drawn, input delay no, "
                                  "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' "
-                                 "detail full, deep snow yes, 3D fighters on select yes";
+                                 "detail standard, deep snow yes, 3D fighters on select yes";
     fs::remove(file);
     const display::Loaded missing = display::load(file);
     check(missing.settings == display::Settings{} && missing.error.empty(), "missing file: defaults, no error");
@@ -877,7 +884,7 @@ void test_load(const fs::path& scratch) {
     const std::vector<std::string> log{
         "display: " + name + ":2: unknown setting \"vsync\", line ignored",
         "display: fullscreen yes, resolution 2560x1440, upscaler off, upscale to auto, sharpness 50, frame rate 60, extra frames drawn, input delay no, "
-        "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' detail full, deep "
+        "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' detail standard, deep "
         "snow yes, 3D fighters on select yes (from " + name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
@@ -888,7 +895,7 @@ void test_load(const fs::path& scratch) {
               launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, upscaler off, "
                                                        "upscale to auto, sharpness 50, frame rate 180, extra frames drawn, input delay yes, shaders in "
                                                        "the background yes, "
-                                                       "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes, 3D fighters on select yes (from " +
+                                                       "shaders prepared by the launcher yes, picture fill, fighters' detail standard, deep snow yes, 3D fighters on select yes (from " +
                                                            name + ")"},
           "the launcher's file: " + joined(launcher.log));
 

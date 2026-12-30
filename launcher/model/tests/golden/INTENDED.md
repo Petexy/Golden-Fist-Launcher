@@ -104,8 +104,8 @@ they differ in just that.
   16:9 (`picture`).
 - **I16 Display's Added fighters' detail** (added fighters drawn without the
   vertices that can go within 1 mm of their shape, for phones whose graphics chip is the limit): after Extra frames,
-  "Added fighters' detail" with Full (display.ini's default) or Reduced
-  (`fighter-detail`).
+  "Added fighters' detail" with Reduced, Standard (display.ini's default) or
+  Improved, the sharper models their packs may hold (`fighter-detail`).
 - **I17 Settings > Game's On-screen gamepad** (buttons drawn over the game,
   to play by touch): after Input delay, "On-screen gamepad" with Automatic,
   Always or Off (game.ini's `touch_gamepad`; without it Off on a computer,

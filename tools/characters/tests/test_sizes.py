@@ -192,9 +192,11 @@ class BankTest(unittest.TestCase):
         d = type('D', (), dict(CODE='kzm', SEX='F', TEKKEN7={}))
         with mock.patch('ttt2char.convert.wardrobe.source_of', return_value='jun'), \
                 mock.patch('ttt2char.convert.wardrobe.splits', return_value=False):
-            self.assertEqual(sorted(map(sorted, model.texture_files(meshes, d, None))), [[1], [2, 3], [3, 4]])
+            halves = model.outfit_halves(meshes, d, None)
+            self.assertEqual(sorted(map(sorted, model.texture_files(meshes, d, None, halves))), [[1], [2, 3], [3, 4]])
         with mock.patch('ttt2char.convert.wardrobe.source_of', return_value=None):
-            self.assertEqual(model.texture_files(meshes, d, None), [{1, 2, 3, 4}])
+            self.assertEqual(model.outfit_halves(meshes, d, None), {})
+        self.assertEqual(model.texture_files(meshes, d, None, {}), [{1, 2, 3, 4}])
 
     def test_same_texels_share_one(self):
         bank = model.TextureBank()

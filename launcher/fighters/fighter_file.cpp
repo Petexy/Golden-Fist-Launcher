@@ -72,7 +72,8 @@ std::vector<std::string> split_on(std::string_view s, char sep) {
 std::string unsafe(const std::string& name) {
     auto cps = unicode::decode(name);
     auto parts = split_on(name, '/');
-    if (!cps || cps->size() > kMaxName || parts.size() > 3 ||
+    const size_t deepest = parts[0] == packs::kImproved ? 4 : 3; // (improved/parts/model/900.nud)
+    if (!cps || cps->size() > kMaxName || parts.size() > deepest ||
         !std::all_of(parts.begin(), parts.end(), [](const std::string& p) { return part_ok(p); }) ||
         std::any_of(parts.begin(), parts.end(), [](const std::string& p) { return reserved(p); }))
         return "a file name no pack has";

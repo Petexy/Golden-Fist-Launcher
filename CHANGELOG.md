@@ -20,10 +20,16 @@ What changed for players in each release: the game program, the added fighters a
 - **Upscaling on phones uses the whole picture.** The game used to draw the fights at half their width there and stretch them, so GSR 1 had little to work with.
 - **New on-screen buttons on phones.** Their edges were cut off and they were blurred on sharp screens. They are now clear dark glass with a real direction cross, drawn for your screen's own pixels, and what you hold lights up beside your thumb. They are where they were.
 - **Ray tracing on phones lights the large stages too.** The light of the Spanish bar came more than ten seconds after the load screen had given up on it, so that fight kept the old light. It is now prepared with less work, and on phones the load screen waits longer for it.
+- **Tekken 7 and Tekken 8 fighters look as they do in their own games**, and no longer pale, waxy or flat beside Tekken Tag Tournament 2's own. Skin, hair, eyes, eyebrows, lips and clothes have their right colours and shine, clothes are sharper, and player 2's colours have no holes. Coats, jackets and skirts stay outside the legs. Update all your Tekken 7 and Tekken 8 fighters in the launcher to get it.
+- **Stages stay whole with the heaviest teams.** With added fighters like Clive and Azazel, the game ran out of graphics memory without a word, and a stage could lose its floor, its houses or a fighter. It now has 544 MB of it instead of 384 MB, from memory it already held.
+- **Life bars, names and timer no longer go missing for a whole fight** when the VS screen ended early or its pictures came late.
+- **Ray tracing no longer draws pale patches with a hard edge on bare skin.**
+- **Added fighters' detail has a third choice, Improved**, and Full is now called Standard. Improved draws the fighters you added sharper, with larger textures and finer models. It takes more graphics memory and disk space, and it counts from the next start of the game. Update your fighters in the launcher to get their improved models; until then they look as with Standard. Moves and hits stay exactly the same. What you had chosen is kept, and the defaults are the same: Standard on a PC, Reduced on a phone.
 
 ### Golden Fist Launcher
 
 - **Settings > Display shows what you change in the game**, also while both are open, and neither overwrites the other's changes.
+- **With Added fighters' detail on Improved, the launcher says how many of your fighters need an Update** to get their improved models. Fighters in a file take their improved models along.
 
 ## [0.11.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.11.0) - 2026-12-27
 

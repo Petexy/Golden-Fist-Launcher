@@ -68,8 +68,10 @@ import numpy as np
 
 from ..ttt2 import bone as bonefile, bxml, mop as mopfile, nud as nudfile, nut as nutfile
 from ..ttt2.archive import key_of, member_key, pack_of
+from ..pack import IMPROVED as IMPROVED_FOLDER
 from . import itemdb
 
+IMPROVED = IMPROVED_FOLDER + '/'    # (a pack's improved models lie in it under the plain files' names: improved.py)
 SALE_KEY = 0xC0810D5D               # the shop list (BXML: a Fighter element per fighter, Equipment/Item rows)
 SHOP_FILE = 'shop.bxml'             # a pack's own shop list: what CUSTOMIZE mode offers the fighter (shop_list)
 FACE_MESH = 'cha:kao_O_OBJ'         # the game's face mesh (not copied: the fighter keeps its own head)
@@ -1343,6 +1345,52 @@ def _waistline(points, bon):
     return lambda p: p[:, 1] > tops[sector(p)]
 
 
+def _material(poly):
+    """What tells a polygon's material from the body's others: its flags and the textures it draws."""
+    return tuple((mat['flags'],) + tuple(t['id'] for t in mat['textures']) for mat in poly['materials'])
+
+
+def split_like(mesh, upper, lower):
+    """split_piece for the improved model of a piece whose plain one is parted in (upper, lower) already: every island
+    goes where the plain model's cloth nearest to it went, and bare skin triangle by triangle. (By split_piece's own
+    rules it would not always: an island's half is told by the mean of its vertices, and there are more of them, lying
+    elsewhere. Reina's jacket, hanging over her hips, changed halves.) -> (upper mesh, lower mesh)."""
+    known = {_material(p) for half in (upper, lower) for p in half['polys']}
+    alike = known == {_material(p) for p in mesh['polys']}      # (else its textures are numbered otherwise)
+    plans = []
+    for poly in mesh['polys']:
+        tris = np.array(nudfile.strip_to_tris(poly['indices']), np.int64).reshape(-1, 3)
+        plans.append((tris, _lower_like(poly, tris, upper, lower, _material(poly) if alike else None)))
+    return _halves(mesh, plans)
+
+
+def _lower_like(poly, tris, upper, lower, material):
+    """split_like: which triangles of a polygon are the lower half's, by the plain halves' polygons of this material
+    (None: of any)."""
+    points = [[p['verts']['pos'] for p in half['polys'] if material in (None, _material(p))] for half in (upper, lower)]
+    if not all(points):
+        return np.full(len(tris), bool(points[1]))
+    points = [np.concatenate(p).astype(np.float32) for p in points]
+    pos = poly['verts']['pos'].astype(np.float32)
+    middle = pos[tris].mean(1)
+    gap = [_gap(middle, p) for p in points]
+    low = gap[1] < gap[0]
+    if poly['materials'] and poly['materials'][0]['flags'] == SKIN_FLAGS:
+        return low
+    island = _islands(pos.astype(np.float64), tris)[tris[:, 0]]
+    a, b, c = (pos[tris[:, i]] for i in range(3))
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    _, island = np.unique(island, return_inverse=True)
+    whole, below = np.bincount(island, area), np.bincount(island, area * low)
+    return (below > whole / 2)[island]
+
+
+def _gap(points, others, chunk=256):
+    """How far each of points (n, 3) is from the nearest of others (m, 3)."""
+    return np.concatenate([np.sqrt(((points[i:i + chunk, None] - others[None]) ** 2).sum(-1).min(1))
+                           for i in range(0, len(points), chunk)] or [np.zeros(0)])
+
+
 def split_piece(mesh, bon):
     """A piece of the fighter's own outfit that covers both halves of the body (a Tekken 8 costume is one mesh:
     jacket, trousers, boots and the skin they leave bare), as an upper and a lower piece: (upper mesh, lower mesh),
@@ -1443,10 +1491,17 @@ def split_piece(mesh, bon):
         keys = list(map(tuple, np.round(mesh['polys'][a]['verts']['pos'].astype(np.float64), PIECE_WELD).tolist()))
         mine = np.array([plans[b][2].get(key, where[key]) for key in keys], bool)
         plans[a][1] = mine[tris].sum(1) >= 2
+    return _halves(mesh, [(tris, lower) for tris, lower, _ in plans])
+
+
+def _halves(mesh, plans):
+    """A mesh as two, (upper, lower), each None when it would be empty: plans gives each of its polygons' triangles and
+    which of them are the lower half's."""
+    from . import strips
     out = []
     for half in (False, True):
         polys = []
-        for poly, (tris, lower, _) in zip(mesh['polys'], plans):
+        for poly, (tris, lower) in zip(mesh['polys'], plans):
             mine = tris[lower == half]
             if not len(mine):
                 continue
@@ -1496,11 +1551,61 @@ def own_pieces(body, code, bon=None, split=False):
     return out if len(out) == len(OWN_PIECES) else {}
 
 
+def pieces_like(meshes, pieces):
+    """own_pieces of an improved body (its `meshes`), each of its outfit's meshes in the half the plain model's of that
+    name is in (`pieces`: the plain body's own_pieces), or parted as that one was (split_like); {} when one of the
+    halves would be empty."""
+    homes = {}
+    for pos, of in pieces.items():
+        for m in of:
+            homes.setdefault(m['name'], {})[pos] = m
+    out = {}
+    for mesh in meshes:
+        home = homes.get(mesh['name'], {})
+        halves = split_like(mesh, home[UPPER], home[LOWER]) if len(home) == 2 else [mesh]
+        for pos, half in zip((UPPER, LOWER) if len(home) == 2 else home, halves):
+            if half is not None:
+                out.setdefault(pos, []).append(half)
+    return out if len(out) == len(OWN_PIECES) else {}
+
+
 def outfit_meshes(body, code, bon=None):
     """The meshes of the body model that are the fighter's own outfit pieces (what own_pieces takes out of it)."""
     tags = tuple(code + tag for tag, _ in OWN_PIECES) + (tuple(code + tag for tag in OWN_OTHERS) if bon is not None
                                                           else ())
     return [m for m in body['meshes'] if m['name'].startswith(tags)]
+
+
+def parted(body, pieces, own_nut, cuts, textures, bon, code, own_first, links=None):
+    """A body (parsed model and textures, changed) with its own outfit (own_pieces) taken out and made parts of member
+    numbers own_first.., the bare body's `cuts` and their `textures` put in. -> ({'.nud', '.nut', 'parts/model/<n>.nud',
+    'parts/texture/<n>.nut': bytes}, [each piece's skeleton: piece_skeleton])."""
+    out, skeletons = {}, []
+    moved = outfit_meshes(body, code, bon)       # (as they are in the body: a piece made two is new meshes)
+    body['meshes'] = [m for m in body['meshes'] if not any(m is x for x in moved)] + cuts
+    body['bone_first'] = body['bone_last'] = None
+    out['.nud'] = nudfile.write(body)
+    kept = texture_ids(body)
+    gone = set()
+    for number, (_, pos) in enumerate(OWN_PIECES, own_first):
+        meshes = pieces[pos]
+        skeletons.append(piece_skeleton(bon, meshes, links))
+        points = np.concatenate([p['verts']['pos'] for m in meshes for p in m['polys']])
+        piece = dict(version=body.get('version', 0x0201), meshes=meshes, sphere=nudfile.bounding_sphere(points),
+                     bone_first=None, bone_last=None)
+        out['parts/model/%d.nud' % number] = nudfile.write(piece)
+        # its textures: a part finds its textures in its own texture file, so every one it draws is in it (a
+        # part model without a texture member never finishes loading); those nothing left in the body draws leave
+        # the body's file
+        drawn = texture_ids(piece)
+        mine = [t for t in own_nut['textures'] if t['gidx'] in drawn]
+        gone |= drawn - kept
+        if not mine:
+            mine = sorted(own_nut['textures'], key=lambda t: sum(len(m) for m in t['mips']))[:1]
+        out['parts/texture/%d.nut' % number] = nutfile.write(mine)
+    own_nut['textures'] = [t for t in own_nut['textures'] if t['gidx'] not in gone] + textures
+    out['.nut'] = nutfile.write(own_nut)
+    return out, skeletons
 
 
 def splits(d):
@@ -1515,15 +1620,19 @@ def splits(d):
 def for_pack(archives, d, contents, outfit_codes=(), log=print):
     """The wardrobe of a fighter's whole pack: its body and each preset outfit's body (a complete body of its own
     under another code, sharing the fighter's part packs: its own pieces get the next member numbers).
-    d: the definition (CODE, SEX); contents: the pack's files {suffix or name: bytes}. -> files to add / replace."""
+    d: the definition (CODE, SEX); contents: the pack's files {suffix or name: bytes}, those of the bodies' improved
+    models (improved.py) among them: they are parted as the plain ones. -> files to add / replace."""
     source_code = source_of(d)
     if source_code is None:
         return {}
     girth = pack_girth(archives, d.CODE, source_code, [(contents[c + '.nud'], contents[c + '.bon'])
                                                        for c in ('',) + tuple(outfit_codes)], rings=splits(d))
+
+    def improved(code):
+        return tuple(contents.get('%s%s%s' % (IMPROVED, code, end)) for end in ('.nud', '.nut'))
     out = build(archives, d.CODE, source_code, {s: contents[s] for s in ('.nud', '.nut', '.bon', '.xml', '.mop')
                                                 if s in contents}, log=log,
-                girth=girth, split=splits(d))
+                girth=girth, split=splits(d), improved=improved(d.CODE))
     if not out:
         return {}
     base = min(t['gidx'] for t in nutfile.read(contents['.nut'])['textures']) & ~0xFFF
@@ -1531,15 +1640,18 @@ def for_pack(archives, d, contents, outfit_codes=(), log=print):
         files = {s: contents[code + s] for s in ('.nud', '.nut', '.bon', '.xml', '.mop') if code + s in contents}
         # (the garments' own skin names the copied skin textures by id: every body holds them under the first's)
         more = build(archives, d.CODE, source_code, files, own_first=OWN_FIRST + OWN_STEP * (k + 1),
-                     log=lambda s: None, texture_base=base, girth=girth, split=splits(d))
+                     log=lambda s: None, texture_base=base, girth=girth, split=splits(d), improved=improved(code))
         if not more:
             log('wardrobe: preset %s keeps its body whole (no outfits on it)' % code)
             continue
         for name, data in more.items():           # (the garments are the ones fitted to the fighter's first body)
-            if name.startswith('.'):
-                out[code + name] = data
+            if name.startswith(('.', IMPROVED + '.')):
+                out[name.replace('.', code + '.', 1)] = data
             else:
                 out.setdefault(name, data)
+    for end in ('.nud', '.nut'):
+        if IMPROVED + end in out:
+            out[IMPROVED + d.CODE + end] = out.pop(IMPROVED + end)
     # what CUSTOMIZE mode offers: the rows the body it shows can wear (the port shows the first preset outfit's
     # body when there are presets, as a saved slot is worn on it in a fight)
     first = (outfit_codes[0] + '.xml') if outfit_codes else '.xml'
@@ -1552,7 +1664,7 @@ def for_pack(archives, d, contents, outfit_codes=(), log=print):
 
 
 def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, log=print, texture_base=None,
-          girth=None, split=False):
+          girth=None, split=False, improved=(None, None)):
     """Fits the source fighter's outfits to the added fighter.
 
     files: the body's {'.nud', '.nut', '.bon', '.xml'} and its '.mop' when it has one (bytes, as the importer made
@@ -1562,9 +1674,10 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     own_first: the first own-pack member number for its own outfit pieces;
     labels: the shop rows to fit (default: outfit_rows of the source);
     girth: how much thicker than the source the fighter is (girth_of; default: measured on this body alone);
-    split: a piece of its own outfit that covers both halves of the body is made two (own_pieces).
-    -> {file name: bytes} to add to the pack's files (the four changed, and `parts/...`), or {} when it cannot be
-    done for this fighter (said through log)."""
+    split: a piece of its own outfit that covers both halves of the body is made two (own_pieces);
+    improved: the (model, textures) of its improved body (improved.py), or (None, None).
+    -> {file name: bytes} to add to the pack's files (the four changed, and `parts/...`; the improved ones under
+    improved/), or {} when it cannot be done for this fighter (said through log)."""
     labels = outfit_rows(archives, source_code) if labels is None else labels
     body = nudfile.read(files['.nud'])
     target_bon = bonefile.read(files['.bon'])
@@ -1718,41 +1831,33 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
             waist.fit(cut_model, source_bon)
         else:
             waist = None
-    moved = outfit_meshes(body, code, target_bon)       # (as they are in the body: a piece made two is new meshes)
-    body['meshes'] = [m for m in body['meshes'] if not any(m is x for x in moved)] + cut_model['meshes']
-    body['bone_first'] = body['bone_last'] = None
-    out['.nud'] = nudfile.write(body)
+    dressed, skeletons = parted(body, pieces, own_nut, cut_model['meshes'], textures, target_bon, code, own_first,
+                                links)
+    out.update(dressed)
+    if improved[0] is not None:     # (its improved model the same way)
+        better = nudfile.read(improved[0])
+        halves = pieces_like(better['meshes'], pieces)
+        # (a half is drawn by the plain one's skeleton, which holds the body's first bones: piece_bones)
+        if halves and all(len(piece_bones(target_bon, halves[pos], links)) <= len(skeleton['names'])
+                          for (_, pos), skeleton in zip(OWN_PIECES, skeletons)):
+            dressed, _ = parted(better, halves, nutfile.read(improved[1]), cut_model['meshes'], textures, target_bon,
+                                code, own_first, links)
+        else:
+            log('wardrobe: no improved model: its halves hang on bones the plain one\'s do not reach')
+        out.update((IMPROVED + name, data) for name, data in dressed.items())
     groups = {}
     number = own_first
-    kept = texture_ids(body)
-    drawn = {pos: texture_ids(dict(meshes=pieces[pos])) for _, pos in OWN_PIECES}
-    gone = set()
-    for _, pos in OWN_PIECES:
+    for (_, pos), skeleton in zip(OWN_PIECES, skeletons):
         meshes = pieces[pos]
-        skeleton = piece_skeleton(target_bon, meshes, links)
         out['parts/bone/%d.bon' % number] = bonefile.write(skeleton)
         # its springs: the body's entries for the bones it holds (a part's bones are its own: piece_springs)
         springs = piece_springs(files['.mop'], target_bon, skeleton) if files.get('.mop') else None
-        piece = dict(version=body.get('version', 0x0201), meshes=meshes,
-                     sphere=nudfile.bounding_sphere(np.concatenate([p['verts']['pos'] for m in meshes for p in m['polys']])),
-                     bone_first=None, bone_last=None)
-        out['parts/model/%d.nud' % number] = nudfile.write(piece)
-        # its textures: a part finds its textures in its own texture file, so every one it draws is in it (a
-        # part model without a texture member never finishes loading); those nothing left in the body draws leave
-        # the body's file
-        mine = [t for t in own_nut['textures'] if t['gidx'] in drawn[pos]]
-        gone |= drawn[pos] - kept
-        if not mine:
-            mine = sorted(own_nut['textures'], key=lambda t: sum(len(m) for m in t['mips']))[:1]
-        out['parts/texture/%d.nut' % number] = nutfile.write(mine)
         groups[pos] = [('mi', str(number)), ('ti', str(number)), ('bi', str(number))]
         if springs is not None:
             out['parts/mop/%d.mop' % number] = springs
             groups[pos].append(('pi', str(number)))
         groups[pos].append(('Filename', '%s/%s.nud' % (code, meshes[0]['name'])))
         number += 1
-    own_nut['textures'] = [t for t in own_nut['textures'] if t['gidx'] not in gone] + textures
-    out['.nut'] = nutfile.write(own_nut)
     # the garments: fitted, under the source's member numbers; their own textures as they are
     for index, model in sorted(garments.items()):
         part = garment_bones.get(index)

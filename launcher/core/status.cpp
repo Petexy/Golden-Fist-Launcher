@@ -77,6 +77,7 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         fighter.partial_subtitles = fighter.added() && !fighter.without_subtitles && f["partial_subtitles"].boolean();
         fighter.outfits = static_cast<int>(f["outfits"].number(0));
         fighter.outfits_added = fighter.added() && f["outfits_added"].boolean();
+        fighter.improved = !fighter.added() || f["improved"].boolean(true);
         // (An importer without "needs_game": every pack needs its game.)
         fighter.needs_game = fighter.added() && f["needs_game"].boolean(true);
         // ("look": null when there is none to tell, missing for a character with one look)

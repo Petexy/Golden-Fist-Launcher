@@ -1727,21 +1727,26 @@ int command_line(int argc, char** argv) {
 }
 
 namespace {
-bool chosen_reduced() {
-    if (const char* e = std::getenv("TTT2_FIGHTER_DETAIL"); e && *e) return std::strcmp(e, "reduced") == 0;
-    return host::display::chosen().fighter_detail == host::display::FighterDetail::kReduced;
+using host::display::FighterDetail;
+FighterDetail chosen() {
+    if (const char* e = std::getenv("TTT2_FIGHTER_DETAIL"); e && *e)
+        return host::display::fighter_detail_named(e).value_or(FighterDetail::kStandard);
+    return host::display::chosen().fighter_detail;
 }
-std::atomic<bool>& reduced_now() {
-    static std::atomic<bool> value{chosen_reduced()};
+std::atomic<FighterDetail>& drawn() {
+    static std::atomic<FighterDetail> value{chosen()};
     return value;
 }
 } // namespace
 
-bool on() { return reduced_now().load(); }
+bool on() { return drawn().load() == FighterDetail::kReduced; }
+
+bool improved() { return drawn().load() == FighterDetail::kImproved; }
 
 bool take_choice() {
-    const bool chosen = chosen_reduced();
-    return reduced_now().exchange(chosen) != chosen;
+    const FighterDetail wanted = chosen();
+    if (improved() || wanted == FighterDetail::kImproved) return false;
+    return drawn().exchange(wanted) != wanted;
 }
 
 } // namespace cafe::title::fighter_detail

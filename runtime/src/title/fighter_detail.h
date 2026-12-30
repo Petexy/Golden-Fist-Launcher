@@ -1,5 +1,6 @@
 #pragma once
-// Fighters' detail (display.ini `fighter_detail`): an added fighter's drawn model with fewer vertices.
+// Fighters' detail (display.ini `fighter_detail`): `reduced`, an added fighter's drawn model with fewer vertices.
+// (`standard` draws its pack's files as they are, `improved` the ones of title/improved_models.h.)
 //
 // What an added fighter costs: the GPU skins every vertex of a fighter's drawn model each frame (stream-out
 // draws, 80 bytes a vertex) and the shadow, reflection, scene and motion-blur passes read every one of them
@@ -93,8 +94,13 @@ void prepare_in_background(std::vector<Body> bodies, std::function<void()> first
 // Whether added fighters are drawn reduced: the player's choice (display.ini fighter_detail, TTT2_FIGHTER_DETAIL) as
 // it was at the start, then at the last take_choice. Any thread.
 bool on();
-// on() goes by the player's choice as it is now (host::display::chosen()). -> whether that changed it. (The models
-// follow with title/roster.h's fighter_detail_settings, which calls this.)
+// Whether they are drawn from their improved models (title/improved_models.h): the player's choice at the start, for as
+// long as the game runs, since the archives' index has the size of every file from then on, and the title's graphics
+// heap its own. Any thread.
+bool improved();
+// on() goes by the player's choice as it is now (host::display::chosen()). -> whether that changed it. A choice to or
+// from the improved models changes nothing until the next start: a game started with them keeps them, one started
+// without them keeps what it draws. (The models follow with title/roster.h's fighter_detail_settings, which calls this.)
 bool take_choice();
 
 // `ttt2 --reduce-fighters PACKS [OUT]`: every pack's bodies reduced (not cached), what was done and how long it took

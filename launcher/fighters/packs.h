@@ -25,6 +25,7 @@ inline constexpr int kPackFormat = 1;         // character.ini `format` of the p
 inline constexpr int kMaxFighters = 128;      // (the port's kMaxFighters)
 inline constexpr const char* kShared = "shared";
 inline constexpr const char* kSource = "source";
+inline constexpr const char* kImproved = "improved";
 inline constexpr const char* kMadeFor = "made_for.json";
 inline constexpr const char* kShop = "shop.bxml";
 inline constexpr const char* kFiles[] = {".xml", ".nud", ".nut", ".bon", ".moveset", ".motion"};
@@ -102,6 +103,8 @@ std::optional<std::map<std::string, std::pair<long long, std::string>>> read_mad
 // pack.unshared: the codes of the packs the port loads that shared/ was not made for as they are now.
 std::set<std::string> unshared(const fs::path& folder, const std::vector<Pack>& packs);
 
+// pack.has_improved: whether the pack has its improved models.
+bool has_improved(const fs::path& path, const std::string& code);
 // pack.carries_source: whether the pack keeps its copy of every picture shared/ takes from d's game.
 bool carries_source(const fs::path& path, const Definition& d);
 // pack.shared_stamp of a pack folder (hex).

@@ -25,6 +25,12 @@ v = 0 along v, the highlights' noise; the same in every TTT2 hair) and Tekken 8 
 template's own texture fills that slot, and the hair's cards, which Tekken 8 lays from their tips at v = 0, are
 turned over (UVs and texture: tips_first); its narrow cards' texture is halved last when the textures are over
 budget. Textures that bake alike are one (Reina's eyebrows and lashes).
+
+An Improved fighter (improved.py; convert's `improved`) is the same model again with its clothes' textures finer
+(sizes.py's FINER_*, within IMPROVED_TEXTURES) and, where the model was reduced, with more of its own vertices
+(IMPROVED_VERTICES). Everything the materials are made into is made once: a texture keeps how it is made at another size
+(TextureBank.finer), and the colours of player 2 are the ones fitted for the plain model, for the game has one palette
+for both. It is bound to the plain model's skeleton: the pack has one, with one spring file and one set of motions.
 """
 import collections
 import copy
@@ -44,8 +50,8 @@ from ..tekken7.texture import Texture2D
 from ..tekken7.uasset import export_properties, load
 from ..ttt2 import bone, nud, nut
 from ..ttt2.archive import key_of
-from . import backs, chains as hanging, cloth, colours as colours2p, creases, eyes, fabric, hair7, lashes, lids, mouths
-from . import occlusion, plates, sizes, skeleton, skin, skinmaps, strips, summonfade, tiger, tintblocks
+from . import backs, chains as hanging, cloth, cloth_like, colours as colours2p, creases, eyes, fabric, hair7, lashes
+from . import lids, mouths, occlusion, plates, sizes, skeleton, skin, skinmaps, strips, summonfade, tiger, tintblocks
 from . import weapons as weapons_mod
 from .covered import hair_under
 from .srgb import hue_turn, linear_to_srgb, srgb_to_linear
@@ -63,6 +69,14 @@ ENCODE_THREADS = 4              # TextureBank: the threads the textures are enco
 # (Dusk after the Rain) leaves 23 MiB of it, 10 at the end of its loading, which takes 13 more for a while; at 20 MiB
 # each (16 MB of textures, those of both halves of a costume twice) Germany stood without its houses.
 TEXTURE_BUDGET = 9 << 20
+# .. and an Improved fighter's, for which the port makes that heap 160 MiB larger (title/graphics_room.h): with four of
+# 24 MiB and 80,000 vertices 73 MiB of it stay free on the same stage; the vertices' own buffers are four times the
+# title's then (80,000 x 80 bytes x 4 fighters in a match's first frame: 24.4 of their 28 MiB). (23: the bare skin the
+# wardrobe copies into a body is one more)
+IMPROVED_TEXTURES = 23 << 20
+IMPROVED_VERTICES = 80000
+BONE_SHIFT = 50.0               # mm a joint of an Improved fighter's model may lie from the plain model's of its name,
+                                # by whose skeleton it is drawn (other_bones; those of its clothes: cloth_like.py)
 M_TO_MM = 1000.0
 
 
@@ -338,7 +352,11 @@ class Textures:
     def exists(self, path):
         return bool(path) and self.paks.find(path.partition('@')[0]) is not None
 
-    def get(self, path):
+    def size(self, path, most=None):
+        """The (w, h) of a texture (most: Tekken 8's, which reads the mip it needs)."""
+        return self.get(path)[0].shape[1::-1]
+
+    def get(self, path, most=None):
         """-> (RGBA uint8 array, sRGB flag)"""
         whole, _, window = path.partition('@')
         if window:
@@ -524,7 +542,9 @@ class TextureBank:
         self.pairs = {}                                 # index -> the indices fit() halves with it (together)
         self.copies = {}                                # index -> how often a fight loads it (load_copies; else once)
         self.tints = {}                                 # a tint's colour's index -> its mask's, its palette colours
+        self.finer = {}                                 # index -> ((w, h), what makes it): finer_at
         self.encoded, self.same = {}, {}                # index -> its texture; texels -> index
+        self.known = {}                                 # what was encoded -> its textures (the bank's copies share it)
 
     def add(self, key, rgba, fmt, solid=None):
         if key not in self.by_key:
@@ -565,13 +585,21 @@ class TextureBank:
         """The textures as nut.write takes them."""
         masks = {mask for mask, _ in self.tints.values()}
 
-        def made(i):
+        def encode(i):
             if i in self.tints:
                 mask, ends = self.tints[i]
-                return tintblocks.textures(self.sources[i], self.sources[mask], *ends, self.formats[i], self.first + i,
-                                           self.first + mask, MIPS)
-            return nut.make_texture(self.sources[i], self.first + i, self.formats[i], mips=MIPS,
-                                    solid=self.solid.get(i), fine=i not in self.reliefs),
+                return tintblocks.textures(self.sources[i], self.sources[mask], *ends, self.formats[i], 0, 0, MIPS)
+            return nut.make_texture(self.sources[i], 0, self.formats[i], mips=MIPS, solid=self.solid.get(i),
+                                    fine=i not in self.reliefs),
+
+        def made(i):
+            mask, ends = self.tints.get(i, (None, ()))
+            texels = [np.ascontiguousarray(self.sources[k]) for k in (i, mask) if k is not None]
+            key = (self.formats[i], self.solid.get(i), i in self.reliefs, np.asarray(ends).tobytes(),
+                   *((a.shape, hashlib.sha1(a).digest()) for a in texels))
+            if key not in self.known:           # (an Improved fighter's face and hair are the plain one's)
+                self.known[key] = encode(i)
+            return [dict(t, gidx=self.first + k) for t, k in zip(self.known[key], (i, mask))]
         todo = [i for i in range(len(self.sources)) if i not in self.encoded and i not in masks]
         todo.sort(key=lambda i: (i not in self.tints, -self.sources[i].size))       # (what takes longest first)
         if len(todo) > 1:                               # (the encoder's numpy arithmetic lets go of the interpreter)
@@ -581,6 +609,40 @@ class TextureBank:
             done = [made(i) for i in todo]
         self.encoded.update({t['gidx'] - self.first: t for made_one in done for t in made_one})
         return [self.encoded[i] for i in range(len(self.sources))]
+
+    def finer_at(self, gid, size, make):
+        """The texture id `gid` may have `size` (w, h) texels in an Improved fighter, when that is more than it has:
+        make(size) -> them (h, w, 4) at that size or a half, a quarter .. of it, a tint's -> its colour's and its player
+        2's. Of several (one texture on two materials) the largest."""
+        i = gid - self.first
+        now = self.finer[i][0] if i in self.finer else self.sources[i].shape[1::-1]
+        if size[0] * size[1] > now[0] * now[1]:
+            self.finer[i] = size, make
+
+    def finest(self):
+        """A copy of the bank whose textures are as large as finer_at says, only their shapes yet (fit(dry)'s)."""
+        out = copy.copy(self)
+        out.sources, out.encoded = list(self.sources), {}
+        for i, ((w, h), _) in self.finer.items():
+            for k in (i, *(self.tints[i][:1] if i in self.tints else ())):
+                out.sources[k] = np.broadcast_to(np.uint8(0), (h, w, 4))
+        return out
+
+    def improved(self, budget):
+        """A copy of the bank with the textures of an Improved fighter, `budget` bytes at most: finest, halved as fit()
+        halves them, and only then made."""
+        out = self.finest()
+        times = out.given_back(out.fit(budget, dry=True), budget)
+        made = {}
+        for i, ((w, h), make) in self.finer.items():
+            size = w >> times.get(i, 0), h >> times.get(i, 0)
+            of = (i, self.tints[i][0]) if i in self.tints else (i,)
+            if size == self.sources[i].shape[1::-1]:            # (no larger than it was)
+                made.update((k, self.sources[k]) for k in of)
+            else:
+                made.update(zip(of, make(size) if i in self.tints else (make(size),)))
+        out.sources = [made[i] if i in made else self.halved(i, times.get(i, 0)) for i in range(len(self.sources))]
+        return out
 
     def drawn_on(self, ids, surface):
         """The textures `ids` are drawn on `surface` mm2 of the body (one on several materials: the most of them)."""
@@ -628,6 +690,7 @@ class TextureBank:
         self.pairs = {at[i]: {at[j] for j in v if j in at} for i, v in self.pairs.items() if i in at}
         self.copies = {at[i]: v for i, v in self.copies.items() if i in at}
         self.tints = {at[i]: (at[mask], ends) for i, (mask, ends) in self.tints.items() if i in at}
+        self.finer = {at[i]: v for i, v in self.finer.items() if i in at}
         self.encoded = {at[i]: dict(t, gidx=self.first + at[i]) for i, t in self.encoded.items() if i in at}
         self.same = {k: at[i] for k, i in self.same.items() if i in at}
         self.by_key = {key: new[v] for key, v in self.by_key.items() if v in new}
@@ -659,10 +722,29 @@ class TextureBank:
                 total += sizes[i]
         if dry:
             return dict(times)
-        for i, n in times.items():
-            self.sources[i] = self.halved(i, n)
-            self.encoded.pop(i, None)
+        self.sources = [self.halved(i, times[i]) if i in times else a for i, a in enumerate(self.sources)]
+        self.encoded = {i: t for i, t in self.encoded.items() if i not in times}
         return sum(times.values())
+
+    def given_back(self, times, budget):
+        """fit's halvings `times` less the ones `budget` has room to take back: the last texture it halves may be one of
+        6 MiB when 1 was too much (Victor ended with 19 of the 23 MiB). Each time the group with the fewest bytes
+        for its surface then."""
+        times = collections.Counter(times)
+        total = sum(self.size(i, times[i]) * self.copies.get(i, 1) for i in range(len(self.sources)))
+        while True:
+            fits = []
+            for i in [i for i in times if times[i]]:
+                group = [j for j in self.pairs.get(i) or {i} if times[j]]
+                larger = sum(self.size(j, times[j] - 1) * self.copies.get(j, 1) for j in group)
+                more = larger - sum(self.size(j, times[j]) * self.copies.get(j, 1) for j in group)
+                if total + more <= budget:
+                    fits.append((larger * (2 if i in self.reliefs else 1) / self.surface.get(i, 1.0), i, more, group))
+            if not fits:
+                return dict(times)
+            _, _, more, group = min(fits, key=lambda f: f[:2])
+            total += more
+            times.subtract(group)
 
     def halved(self, i, times):
         """Texture i's image (h, w, 4) halved `times` times as fit() halves it (each texel the mean of four)."""
@@ -690,17 +772,17 @@ class TextureBank:
         return self.by_key[('img', key, fmt, alpha)]
 
     @staticmethod
-    def sized(im, alpha, apart=False, cap=MAX_TEX):
-        """image()'s texels (H, W, 4) uint8."""
+    def sized(im, alpha, apart=False, cap=MAX_TEX, size=None):
+        """image()'s texels (H, W, 4) uint8; size: their (w, h), not cap's."""
         im = im.convert('RGBA')
+        size = size or pow2_size(*im.size, cap=cap)
         if not apart:
-            a = np.array(im.resize(pow2_size(*im.size, cap=cap), Image.LANCZOS))
+            a = np.array(im.resize(size, Image.LANCZOS))
             if alpha and (a[..., 3] < CLEAR).any():
                 from ..tekken8 import bake as bake8
                 a[..., :3] = bake8.fill_under(a[..., :3].astype(np.float32), a[..., 3] >= CLEAR) + 0.5
         else:
-            a = np.array(Image.merge('RGBA', [c.resize(pow2_size(*im.size, cap=cap), Image.LANCZOS)
-                                              for c in im.split()]))
+            a = np.array(Image.merge('RGBA', [c.resize(size, Image.LANCZOS) for c in im.split()]))
         if not alpha:
             a[..., 3] = 255
         return a
@@ -710,22 +792,45 @@ class TextureBank:
         side cap at most."""
         if ('nrm', key, cap) in self.by_key:
             return self.by_key[('nrm', key, cap)]
-        im = im.convert('RGB')
-        w, h = pow2_size(*im.size, cap=cap)
-        a = np.array(im.resize((w, h), Image.LANCZOS))
-        out = np.zeros((h, w, 4), np.uint8)
+        return self.add(('nrm', key, cap), self.relief(im, pow2_size(*im.size, cap=cap)), 2)
+
+    @staticmethod
+    def relief(im, size):
+        """normal()'s texels (h, w, 4) at `size` (w, h)."""
+        a = np.array(im.convert('RGB').resize(size, Image.LANCZOS))
+        out = np.zeros((*size[::-1], 4), np.uint8)
         out[..., 3] = a[..., 0]
         out[..., 1] = 255 - a[..., 1]
-        return self.add(('nrm', key, cap), out, 2)
+        return out
 
 
-def texture_files(meshes, d, bon):
-    """The sets of texture ids in the files a body's textures end in: the body's own, and its costume's upper and lower
-    half's where it is parted in two (wardrobe.own_pieces: what both halves draw is in both files)."""
+def other_bones(plain, own):
+    """Why a model of skeleton `own` cannot be drawn by the skeleton `plain` of the same fighter's plain model, or None:
+    the chains of its clothes are found on the vertices it has, and another number of them would be other bones under
+    the same numbers. (Where those lie and what they hang from, as one of Clive's shoulder plate does from another bone
+    of the body, is no matter: its clothes are skinned to the plain one's, cloth_like.give.)"""
+    if list(plain['names']) != list(own['names']) or list(plain['opt']) != list(own['opt']):
+        return 'its bones are others than the plain model\'s (%d for %d)' % (len(own['names']), len(plain['names']))
+    a, b = (bone.world_matrices(s)[:, :3, 3] for s in (plain, own))
+    number = [int((re.search(r'OPT(\d+)', name) or [0, 0])[1]) for name in own['names']]
+    clothes = [cloth.OPT_FIRST <= n < cloth.OPT_END for n in number]
+    far = np.where(clothes, 0.0, np.linalg.norm(a - b, axis=1))
+    i = int(far.argmax())
+    return 'its bone %s is %.0f mm from the plain model\'s' % (own['names'][i], far[i]) if far[i] > BONE_SHIFT else None
+
+
+def outfit_halves(meshes, d, bon):
+    """The upper and lower half a body's costume is parted in (wardrobe.own_pieces), or {}: it stays whole."""
     from . import wardrobe
-    pieces = {}
-    if wardrobe.source_of(d) is not None:
-        pieces = wardrobe.own_pieces(dict(meshes=meshes), d.CODE, bon, wardrobe.splits(d))
+    if wardrobe.source_of(d) is None:
+        return {}
+    return wardrobe.own_pieces(dict(meshes=meshes), d.CODE, bon, wardrobe.splits(d))
+
+
+def texture_files(meshes, d, bon, pieces):
+    """The sets of texture ids in the files a body's textures end in: the body's own, and its costume's upper and lower
+    half's where it is parted in two (`pieces`: outfit_halves; what both halves draw is in both files)."""
+    from . import wardrobe
     worn = {id(m) for m in wardrobe.outfit_meshes(dict(meshes=meshes), d.CODE, bon)} if pieces else set()
     parts = [[m for m in meshes if id(m) not in worn]] + list(pieces.values())
     return [wardrobe.texture_ids(dict(meshes=p)) for p in parts]
@@ -1096,19 +1201,30 @@ def colours_over(colours, overrides):
     return out
 
 
-def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None):
+def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None, improved=False):
     """A Tekken 8 fighter's costume (d.TEKKEN8: its 'costume' and 'costume_2p', tekken8.costume's names, or 'parts'
     and 'merge_order'; 'colours_2p': its own of player 2's colours, colours_over) as the model dict
     (load_tekken7_model's shape), with its weapons' meshes (weapon_parts), reduced to the vertex budget (leaving room
     for the 2P colour layers: decimate.vertex_target) and posed like the donor's skeleton (skeleton.repose) -> (model,
     parts [(tag, mesh path)], player 1's colours, player 2's or None).
-    cache: a dict keeping the model as loaded for a second call (convert's), with `fill` (_fill_target)."""
+    cache: a dict keeping the model as loaded for a second call (convert's), with `fill` (_fill_target) or for another
+    vertex budget (improved: IMPROVED_VERTICES)."""
     from . import decimate, rims
+    spec = d.TEKKEN8
+
+    def target_of(k):
+        """The vertices the parts are decimated to, and the budget they come from: without what comes after them."""
+        from . import prefabs8, snakes8          # (her snakes' meshes; its summoned creatures')
+        budget = IMPROVED_VERTICES if improved else getattr(d, 'VERTEX_BUDGET', VERTEX_BUDGET)
+        budget -= snakes8.vertices(d) + prefabs8.vertices(d)
+        return decimate.vertex_target(k, spec.get('layer_add', ()), budget=budget), budget
     if cache is not None and 'tekken8' in cache:
         k, parts, colours, colours_2p, weights, target, poses, source_index = cache['tekken8']
+        if improved:                             # (the whole model may be within it: Angel Jin's)
+            target = min(target_of(k)[0], decimate.count(k))
+            cache['target'] = target
         return _tekken8_decimated(k, d, donor, log, weights, target, poses, source_index, fill,
                                   cache['measured']), parts, colours, colours_2p
-    spec = d.TEKKEN8
     worn = {}
     if spec.get('parts'):
         parts, merge_order = list(spec['parts']), list(spec.get('merge_order') or [t for t, _ in spec['parts']])
@@ -1145,12 +1261,7 @@ def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None
                   for tag, _ in parts)))
     own = spec.get('part_weights', {})
     weights = {tag: own.get(tag, PART_WEIGHTS.get(tag[:3], 1.0)) for tag, _ in parts}
-    budget = getattr(d, 'VERTEX_BUDGET', VERTEX_BUDGET)
-    from . import snakes8                        # (her snakes' meshes come after: convert/snakes8.py)
-    budget -= snakes8.vertices(d)
-    from . import prefabs8                       # (its summoned creatures' meshes: convert/prefabs8.py)
-    budget -= prefabs8.vertices(d)
-    target = decimate.vertex_target(k, spec.get('layer_add', ()), budget=budget)
+    target, budget = target_of(k)
     log('  vertex target %d (the budget %d less room for 2P colour layers; part weights %s)' % (
         target, budget, ', '.join('%s %.1f' % (tag, weights[tag]) for tag, _ in parts)))
     # a small part the passes would leave a sliver of (each pass takes up to decimate.MOST_REMOVED of every part not
@@ -1187,6 +1298,7 @@ def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None
         cache['occlusion'] = occlusion.mark(k, spec['skin_occlusion'], log=log)
     if cache is not None:
         cache['tekken8'] = (k, parts, colours, colours_2p, weights, target, poses, source)
+        cache['target'] = target
     measured = cache.setdefault('measured', {}) if cache is not None else None
     return (_tekken8_decimated(k, d, donor, log, weights, target, poses, source, known=measured), parts, colours,
             colours_2p)
@@ -1252,8 +1364,10 @@ def _tekken8_decimated(k, d, donor, log, weights, target, poses, source, fill=No
         out = decimated(target)
     else:
         out = _fill_target(decimated, fill['target'] + fill['room'], fill, log)
-    if out is k:                                 # (within the target already: k as it is, kept for a second call)
-        out = dict(k, source=source) if source is not None else dict(k)
+    if out is k:                                 # (within the target already: k, whose own parts stay as they are for
+        out = dict(k, prims=copy.deepcopy(k['prims']))      # .. another call: the importer changes a model's in place)
+        if source is not None:
+            out['source'] = source
     elif source is not None:                     # (the vertices' numbers as loaded: tekken8/cloth.py)
         out['source'] = source[out['source']]
     return skeleton.repose(out, donor, log=log)
@@ -1350,36 +1464,56 @@ def weapons_frame(k, joint):
 
 
 def convert(source, archives, d, slot=0, log=print, standing=None, weapons=None, stance8=None,
-            texture_bytes=TEXTURE_BUDGET):
+            texture_bytes=TEXTURE_BUDGET, improved=None, improved_bytes=IMPROVED_TEXTURES):
     """_convert. A Tekken 8 fighter's target leaves room for its 2P colour layers by an estimate (vertex_target: as if
     they took all the vertices of their materials); trimmed to the triangles they draw they take less (Miary Zo: 10k
     of 16.4k), so when the model ends more than LAYER_SLACK under the budget (or over it) it is made again, its loaded
     model kept (tekken8_model's cache), decimated to the target whose model with its layers fills the budget by the
     first try's measures (_fill_target). Those measures miss by a few hundred (what a layer draws changes with the
     triangles), so a second try over the budget (it would lose a layer: _convert) is made once more by its own
-    measures; only the last try's log is shown."""
+    measures; only the last try's log is shown.
+    improved: a dict that gets the Improved fighter's '.nud' and '.nut' (the module notes; at most improved_bytes of
+    textures), or None: without them."""
     source = sources.of(source)
-    cache, lines = {}, []
-    t0 = time.time()
-    out = _convert(source, archives, d, slot, lines.append, standing, weapons, cache, stance8=stance8,
-                   texture_bytes=texture_bytes)
-    tries = 0
-    while isinstance(out, dict):
-        log('  model: %d vertices of the budget %d with the 2P colour layers trimmed to what they draw (%d of them; '
-            'target %d, %.0f s): made again to fill it' % (out['total'], out['budget'], sum(out['layers'].values()),
-                                                             out['target'], time.time() - t0))
-        tries += 1
-        out['last'] = tries == 2
-        lines = []
-        out = _convert(source, archives, d, slot, lines.append, standing, weapons, cache, out, stance8,
-                       texture_bytes=texture_bytes)
+    cache = {}
+
+    def made(texture_bytes, **more):
+        lines, t0 = [], time.time()
+        out = _convert(source, archives, d, slot, lines.append, standing, weapons, cache, stance8=stance8,
+                       texture_bytes=texture_bytes, **more)
+        tries = 0
+        while isinstance(out, dict):
+            log('  %smodel: %d vertices of the budget %d with the 2P colour layers trimmed to what they draw (%d of '
+                'them; target %d, %.0f s): made again to fill it' % (
+                    'improved:  ' if 'improved' in more else '', out['total'], out['budget'],
+                    sum(out['layers'].values()), out['target'], time.time() - t0))
+            tries += 1
+            out['last'] = tries == 2
+            lines = []
+            out = _convert(source, archives, d, slot, lines.append, standing, weapons, cache, out, stance8,
+                           texture_bytes=texture_bytes, **more)
+        return out, lines
+    out, lines = made(texture_bytes)
     for line in lines:
         log(line)
+    if improved is None:
+        return out
+    better = None
+    if source.game == 'tekken8' or getattr(d, 'DECIMATE', None):    # (a model that gave vertices up)
+        better, lines = made(improved_bytes, improved=True)
+        for line in lines if better is None else [x for x in lines if re.match(r' *(model:|textures:|cloth: .* skinned)',
+                                                                               x)]:
+            log('  improved:' + line)
+    if better is None:
+        bank = cache['bank'].improved(improved_bytes)
+        log('  improved:  textures: %d, %d KB' % (len(bank.sources), bank.total() // 1024))
+        better = out[0], nut.write(bank.textures)
+    improved['.nud'], improved['.nut'] = better
     return out
 
 
 def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None, cache=None, fill=None,
-             stance8=None, texture_bytes=TEXTURE_BUDGET):
+             stance8=None, texture_bytes=TEXTURE_BUDGET, improved=False):
     """source: the fighter's game (source.py; Tekken 7's paks as such too: outfits.py's), d: the character definition,
     slot: its number (pack.place), standing: the fighter's standing pose (cloth.standing; the cloth rests outside its
     legs there), weapons: its weapons (None: the definition's WEAPONS; a Tekken 8 fighter's with its root points:
@@ -1390,7 +1524,9 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     model): a Tekken 8 model more than LAYER_SLACK off the budget returns its measures instead (fill None: the first
     try), or is decimated to fill it by them (fill: those measures), returning its own when it ends over the budget
     (unless fill['last']). stance8: a Tekken 8 fighter's stance (tekken8/cloth.py stance), when its definition's
-    dynamic-bone chains lie on the floor in it. texture_bytes: its textures' bytes at most.
+    dynamic-bone chains lie on the floor in it. texture_bytes: its textures' bytes at most. improved (after a call
+    without it, with the same cache): the model of an Improved fighter -> (nud bytes, nut bytes), or None when its bones
+    would not be the plain model's (the cloth's chains are found on the vertices there are).
     A Tekken 8 fighter (tekken8_model) has none of what only Tekken 7's reading makes: costume items worn with
     others, socket items, hanging chains or a tiger; its cloth is the strands its source finds, its weapons
     (tekken8_weapons) the meshes of its definition's WEAPONS, made parts of its model, and hit-only points."""
@@ -1400,7 +1536,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     armed = []                                   # (Tekken 8: the weapons' meshes, parts of its model)
     bone_chains = []                             # (Tekken 8: chains of its own joints, its dynamic bones)
     if source.game == 'tekken8':
-        k, worn, colours, colours_2p = tekken8_model(source, d, donor, log, weapons, cache, fill)
+        k, worn, colours, colours_2p = tekken8_model(source, d, donor, log, weapons, cache, fill, improved)
         counted = _counts(k)                     # (convert's second try: _fill_target)
         armed = [tag for tag, _ in weapon_parts(weapons)]
         paks, items, extra, chains = None, [], [], []
@@ -1500,6 +1636,13 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 log('  %s: laid on the floor in the stance, its joints %s mm high (%d vertices moved)' % (
                     root, ' '.join('%.0f' % h for h in heights), moved))
         skel, made = hanging.append_bones(skel, k, [c['bones'] for c in cloth_chains], parents, cloth.OPT_FIRST)
+        if improved:
+            why = cloth_like.give(k, cloths, cloth_chains, cache['surfaces'], log)
+            if why:
+                log('  not made of more vertices: %s; its clothes\' textures alone are finer' % why)
+                return None
+        elif cache is not None:
+            cache['surfaces'] = cloth_like.surfaces(k, cloths, cloth_chains)
         for c, new in zip(cloth_chains, made):
             for wm in weight_maps.values():
                 wm[c['bones']] = new
@@ -1547,7 +1690,11 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         # (the classes of a Tekken 8 costume: without them Noctis's calves came down from 468 to 85 triangles, whose
         # corners stood through his trousers' hems, skin over an area six times his own game's; with them 1.7 times)
         classes = {tag: dict(PART_CLASSES, few=TRIMMINGS) for tag in weights if tag[:3] not in PART_WEIGHTS}
-        k = decimate.decimate(k, shrink['body'], weights, log=log, classes=classes)
+        # (an Improved fighter's body: what its weapons and all else of the plain model leave of its vertices)
+        target = shrink['body'] if not improved else IMPROVED_VERTICES - (cache['vertices'] - cache['body'])
+        k = decimate.decimate(k, target, weights, log=log, classes=classes)
+        if cache is not None and not improved:
+            cache['body'] = decimate.count(k)
         if 'source' in k:                        # the masks above on the streams left
             hidden = hidden[k['source']] if hidden is not None else None
             covered = {part: front[k['source']] for part, front in covered.items()}
@@ -1629,6 +1776,13 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         prims = [cross_cards(p, cross[p['material']], log=log) if p['material'] in cross else p for p in prims]
     names = [n[4:] if n.startswith('cha:') else n for n in skel['names']]
     bidx = {n: i for i, n in enumerate(names)}
+    if improved:
+        why = other_bones(cache['skeleton'], skel)
+        if why:
+            log('  not made of more vertices: %s; its clothes\' textures alone are finer' % why)
+            return None
+    elif cache is not None:
+        cache['skeleton'] = dict(skel, names=list(skel['names']), opt=list(skel['opt']))
     templates = load_templates(archives, dict(FACE_LAYERS, **d.TEMPLATES), d.TEMPLATE_TEXTURES)
     materials = source.materials()
     if source.game == 'tekken7':                 # (Tekken 8's come with its costume: tekken8_model)
@@ -1652,7 +1806,9 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         cloths = [n for n, eff in cloths.items() if eff['base'].startswith(('M_CH_Base', 'M_CH_Aniso'))
                   and not eff['base'].startswith('M_CH_AnisoHair') and 'machieru' not in eff['base']
                   and list(mat_paths.values()).count(mat_paths[n]) == 1]
-        windows = sizes.windows(prims, sorted(cloths))
+        windows = sizes.windows(prims, sorted(cloths)) if not improved else cache['windows']
+        if cache is not None:
+            cache['windows'] = windows           # (the pictures are cut once)
         prims = sizes.windowed(prims, windows)
         materials.windows = {mat_paths[n]: w for n, w in windows.items()}
         for name, (left, top, width, height) in windows.items():
@@ -1685,6 +1841,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     cutoffs = look('cutoffs')       # hair material -> Tekken 7's alpha threshold (0..255)
     layers = look('layers')         # material -> its added 2P colour layer (fit, palette numbers)
     tints = look('tints')           # cloth -> its two palette colours and mask (colours.tint) and palette numbers
+    seconds = look('seconds')       # cloth -> player 2's colours, of its own size (an Improved fighter's tint)
     palettes = look('palettes')     # the palette entries
     made, made_layers = look('made'), look('made_layers')   # the materials of a polygon and of its 2P colour layer
     surface = look('surface')       # material -> how large it is on the body (sizes.surfaces)
@@ -1801,6 +1958,25 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
             return sizes.longest(*size, surface[name][0])
         most = hair7.side(*size, MAX_TEX) if kind == 'hair' and source.game == 'tekken7' else MAX_TEX
         return min(most, sizes.longest(*size, surface[name][0], sizes.FINE))
+
+    def finer_size(name, size, most=sizes.FINER_MOST):
+        """The size of a cloth's texture of `size` (w, h) in an Improved fighter, no side over `most`."""
+        if name not in surface or size is None:
+            return 0, 0
+        return pow2_size(*size, cap=min(most, sizes.longest(*size, surface[name][0], sizes.FINER_TEXELS,
+                                                            sizes.FINER_MOST)))
+
+    def shine_map(name, eff, size):
+        """A cloth's shine map (fabric.shine), no side over `size` texels, or None."""
+        if source.game == 'tekken7':
+            return fabric.shine(*fabric.surface7(eff, textures, size))
+        from ..tekken8 import bake as bake8
+        if bake8.is_sheer(eff):
+            return fabric.sheer(np.zeros((1, 1, 3), np.float32))[1]
+        if prefabs8.bakes(d, eff):
+            return prefabs8.shine(d, eff, textures)
+        return bake8.specular(eff, textures, size, dark=dark_metal.get(name) or shine.get(name),
+                              least_metal=id4_look.get(name, {}).get('least_metal'))
 
     def of_face(name, kind):
         """Whether a material is one of the face's (Angel Jin's head is of his body's part)."""
@@ -2017,15 +2193,9 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 from ..tekken8 import bake as bake8
                 rgb = fabric.sheer(rgb)[0] if bake8.is_sheer(eff) else bake8.satin_look(rgb, eff, textures)
             built[name] = image_of(rgb, al, kind), eff['textures'].get('Normal') if use_normal else None
-            if source.game == 'tekken7' and kind == 'cloth':
-                shines[name] = fabric.shine(*fabric.surface7(eff, textures))
-            elif source.game == 'tekken8' and kind == 'cloth':
-                from ..tekken8 import bake as bake8
-                shines[name] = (fabric.sheer(rgb)[1] if bake8.is_sheer(eff)
-                                else prefabs8.shine(d, eff, textures) if prefabs8.bakes(d, eff)
-                                else bake8.specular(eff, textures, side_of(name, kind, built[name][0].size),
-                                                    dark=dark_metal.get(name) or shine.get(name),
-                                                    least_metal=id4_look.get(name, {}).get('least_metal')))
+            if kind == 'cloth':
+                shines[name] = shine_map(name, eff, fabric.SIZE if source.game == 'tekken7'
+                                         else side_of(name, kind, built[name][0].size))
             if 'AlphaThreshold' in eff['scalars'] and name not in cutoffs:
                 cutoffs[name] = clear_of_dissolve(int(round(255 * min(max(eff['scalars']['AlphaThreshold'], 0.0), 1.0))))
             if colours_2p is not None and kind == 'cloth' and shines[name] is not None:
@@ -2051,6 +2221,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 two = image_of(rgb2, None, kind)
                 if one.mode == 'RGBA':
                     two.putalpha(one.getchannel('A').resize(two.size, Image.LANCZOS))
+                seconds[name] = two
                 one, two = (bank.sized(im, alpha, name in fill_under, side) for im in (one, two))     # (as the pack's)
                 places = sizes.places([p for p in prims if p['material'] == name], *one.shape[1::-1])
                 if cache is not None and name in cache.get('shown', ()):     # (its two colours for what is seen)
@@ -2111,6 +2282,13 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 if name in tints:                # (its colour and how much of it is its own: tintblocks.py)
                     f, _, two = tints[name]
                     ids[-1], tint_mask = bank.tint(name, ids[-1], two, f['ends'])
+                if kind == 'cloth':              # (an Improved fighter's, by the same two palette colours)
+                    pictures = (image, seconds[name]) if name in tints else (image,)
+
+                    def colour_at(size, pictures=pictures, apart=name in fill_under):
+                        out = [bank.sized(im, alpha, apart, size=size) for im in pictures]
+                        return out if len(out) > 1 else out[0]
+                    bank.finer_at(ids[-1], finer_size(name, image.size, sizes.CANVAS), colour_at)
                 if name in big:                  # (a definition's: a picture with small detail, halved last)
                     bank.kept.add(ids[-1] - bank.first)
             elif i == 1 and name in sheens:
@@ -2126,6 +2304,10 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 ids.append(bank.add(('template', slot['texture']['gidx']), nut.decode(slot['texture']), slot['fmt']))
             elif i == 2 and shines.get(name) is not None:
                 ids.append(shine_of(name, slot))
+                if kind == 'cloth' and not fabric.is_flat(shines[name]):
+                    eff = materials.effective(mat_paths[name], colours)
+                    bank.finer_at(ids[-1], finer_size(name, shine_size(eff), sizes.CANVAS),
+                                  lambda size, eff=eff: shine_map(name, eff, max(size)))
             elif i == 3 and name in tints:       # (which texels keep their own colour, the rest's palette colour)
                 ids.append(tint_mask)
             elif i == 3 and lights.get(name) is not None:
@@ -2134,6 +2316,10 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 # a normal map slot (R = 0, G = Y, B = 0, A = X)
                 if textures.exists(normal):
                     ids.append(bank.normal(normal, Image.fromarray(textures.get(normal)[0]), side))
+                    if kind == 'cloth':
+                        bank.finer_at(ids[-1], finer_size(name, textures.size(normal, sizes.FINER_MOST)),
+                                      lambda size, path=normal: bank.relief(
+                                          Image.fromarray(textures.get(path, max(size))[0]), size))
                 else:
                     ids.append(bank.constant((0, 128, 0, 128), 2))
             else:
@@ -2171,6 +2357,13 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         from ..tekken8 import bake as bake8
         return (fabric.SHEER if bake8.is_sheer(eff)
                 else fabric.WOVEN if bake8.is_satin(eff, textures) else fabric.PLAIN)
+
+    def shine_size(eff):
+        """The size (w, h) of the picture a cloth's shine map is made from, or None."""
+        t = eff['textures']
+        path = t.get('RMA_A') if source.game == 'tekken8' else t.get('specluar') if '_met_nopat' in eff['base'] \
+            else t.get('Normal')
+        return textures.size(path, sizes.CANVAS) if textures.exists(path) and not prefabs8.bakes(d, eff) else None
 
     def shine_of(name, slot):
         """The texture of a cloth's or a skin's shine map (one colour where it hardly varies)."""
@@ -2479,7 +2672,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     # its texture's size once the textures fit their budget, LAYER_MARGIN texels round included): a layer is a copy
     # of its polygon's vertices, and over a costume whose colours change only in places most of them drew nothing
     # (Miary Zo: 16.4k layer vertices of her 54.5k, 10.1k of them drawing)
-    halvings = bank.fit(texture_bytes, dry=True)
+    halvings = (bank.finest() if improved else bank).fit(texture_bytes, dry=True)
     layers = dict(layers)                        # (those left out below come back in a next try)
     for tag in meshes:
         kept = []
@@ -2505,18 +2698,28 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         layers.pop(name, None)
     if empty:
         log('  2P colours: no layer over %s (none of its triangles draws any of it)' % ', '.join(empty))
+
+    def leave_out(name):
+        for tag in meshes:
+            meshes[tag] = [p for p in meshes[tag] if p.get('_layer') != name]
+        layers.pop(name, None)
+    if improved:                                 # (its layers are the plain model's: their colours are in its palettes)
+        for name in cache['left_out']:
+            leave_out(name)
     total = sum(len(p['verts']) for polys in meshes.values() for p in polys)
     by_size = collections.Counter()
     for polys in meshes.values():
         for p in polys:
             if p.get('_layer'):
                 by_size[p['_layer']] += len(p['verts'])
-    budget = getattr(d, 'VERTEX_BUDGET', VERTEX_BUDGET)
-    if source.game == 'tekken8' and cache is not None and (
-            abs(budget - total) > LAYER_SLACK if fill is None else total > budget and not fill['last']):
+    budget = IMPROVED_VERTICES if improved else getattr(d, 'VERTEX_BUDGET', VERTEX_BUDGET)
+    if source.game == 'tekken8' and cache is not None and (     # (an Improved fighter's need not fill it)
+            abs(budget - total) > LAYER_SLACK if fill is None and not improved
+            else total > budget and not (fill or {}).get('last')):
         # (convert: made again, decimated to fill the budget by these measures)
         return dict(total=total, budget=budget, layers=dict(by_size), counts=counted,
-                    target=fill['used'] if fill else cache['tekken8'][5], room=budget - LAYER_SLACK // 2 - total)
+                    target=fill['used'] if fill else cache['target'], room=budget - LAYER_SLACK // 2 - total)
+
     def used_textures():
         return {t['id'] for polys in meshes.values() for p in polys for m in p['materials'] for t in m['textures']}
 
@@ -2524,15 +2727,21 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     for name, n in by_size.most_common():
         if total <= budget:
             break
-        for tag in meshes:
-            meshes[tag] = [p for p in meshes[tag] if p.get('_layer') != name]
+        leave_out(name)
         total -= n
         plain.append(name)
-        layers.pop(name, None)
+    if improved and plain:
+        log('  not made of more vertices: it would lose the 2P colour layers over %s; its clothes\' textures alone are '
+            'finer' % ', '.join(plain))
+        return None
+    if cache is not None:
+        cache['left_out'] = plain + empty
     if plain:
         log('  over %d vertices: no 2P colour layers over %s (player 2 has player 1\'s colours there)' % (
             budget, ', '.join(plain)))
-    # the textures the materials use (a left-out layer's are not), numbered again
+    # the textures the materials use (a left-out layer's are not), numbered again (the bank as it is stays for an
+    # Improved fighter's model: `made` names its numbers)
+    bank = copy.copy(bank)
     renumber = bank.keep(used_textures())
     slots = {id(t): t for polys in meshes.values() for p in polys for m in p['materials'] for t in m['textures']}
     for t in slots.values():
@@ -2550,12 +2759,23 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         nmeshes.append(dict(name=mname, sphere=sph, center=sph[:3], sort_bias=0.0, zero=0, boneflag=0x2c,
                             singlebind=bidx[singlebind], polys=polys))
     allp = np.concatenate([p['verts']['pos'] for m in nmeshes for p in m['polys']])
-    bank.load_copies(texture_files(nmeshes, d, skel))
-    asked = bank.total()
-    halved = bank.fit(texture_bytes)
-    log('  textures: %d, %d KB%s' % (len(bank.sources), bank.total() // 1024,
-                                     ' (%d KB before %d were halved to the budget)' % (asked // 1024, halved)
-                                     if halved else ''))
+    if improved:                            # (each piece in the half the plain one's is in)
+        from . import wardrobe
+        pieces = wardrobe.pieces_like(nmeshes, cache['pieces'])
+    else:
+        pieces = outfit_halves(nmeshes, d, skel)
+    bank.load_copies(texture_files(nmeshes, d, skel, pieces))
+    if improved:
+        bank = bank.improved(texture_bytes)
+        log('  textures: %d, %d KB' % (len(bank.sources), bank.total() // 1024))
+    else:
+        if cache is not None:
+            cache.update(bank=copy.copy(bank), vertices=len(allp), pieces=pieces)
+        asked = bank.total()
+        halved = bank.fit(texture_bytes)
+        log('  textures: %d, %d KB%s' % (len(bank.sources), bank.total() // 1024,
+                                         ' (%d KB before %d were halved to the budget)' % (asked // 1024, halved)
+                                         if halved else ''))
     if len(allp) > budget:
         log('  WARNING: %d vertices: more than the game skins for a fighter (about %d); the other fighters in a fight '
             'may break' % (len(allp), budget))
@@ -2572,4 +2792,6 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     if source.game == 'tekken8':                 # (the game's record order: convert/recordorder.py)
         from . import recordorder
         skel, model = recordorder.write(skel, model, log)
+    if improved:
+        return nud.write(model), nut.write(bank.textures)
     return nud.write(model), nut.write(bank.textures), bone.write(skel), out, cloth_springs

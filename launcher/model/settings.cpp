@@ -956,6 +956,33 @@ void dlss5_rows(std::vector<SettingRow>& rows, const Facts& facts, const display
     remove();
 }
 
+// With Improved chosen: the fighters added before there were improved models, which the game draws as with Standard
+// until they are updated, here or (their game not here) on the computer with the games.
+std::vector<std::string> without_improved(const Facts& facts) {
+    long long here = 0, elsewhere = 0;
+    if (facts.status) {
+        for (const Fighter& f : facts.status->fighters) {
+            if (!f.added() || f.improved) continue;
+            here += f.update_pack;
+            elsewhere += f.reexport;
+        }
+    }
+    std::vector<std::string> notes;
+    if (here > 0)
+        notes.push_back(trn("settings.fighter_detail_update", here,
+                            "{n} fighter has no improved model yet and looks as with Standard: update them under "
+                            "Fighters.",
+                            "{n} fighters have no improved models yet and look as with Standard: update them under "
+                            "Fighters."));
+    if (elsewhere > 0)
+        notes.push_back(trn("settings.fighter_detail_reexport", elsewhere,
+                            "{n} fighter has no improved model yet and looks as with Standard: update them on the "
+                            "computer with the games, export them to a file again there, then import that file here.",
+                            "{n} fighters have no improved models yet and look as with Standard: update them on the "
+                            "computer with the games, export them to a file again there, then import that file here."));
+    return notes;
+}
+
 } // namespace
 
 SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
@@ -1301,22 +1328,28 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         v.display.push_back(extra);
 #endif
         // (Added fighters draw 2-4 times a stock fighter's vertices; reduced takes off those that can go within
-        // 1 mm of their shape: title/fighter_detail.h.)
+        // 1 mm of their shape: title/fighter_detail.h. Improved: the sharper models their packs hold beside the
+        // others, title/improved_models.h.)
         SettingRow detail = setting("fighter-detail", ActionKind::kChoice,
                                     tr("settings.fighter_detail", "Added fighters' detail"),
                                     tr("settings.fighter_detail_about",
                                        "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) "
                                        "with lighter models, leaving out only detail that cannot be seen: for "
-                                       "phones whose graphics chip is the limit. Moves and hits stay exactly the "
-                                       "same."),
+                                       "phones whose graphics chip is the limit. Improved draws them sharper, with "
+                                       "larger textures and finer models, and takes more graphics memory and disk "
+                                       "space. Moves and hits stay exactly the same."),
                                     false);
-        detail.control.choices = {tr("settings.fighter_detail_full", "Full"),
-                                  tr("settings.fighter_detail_reduced", "Reduced")};
+        detail.control.choices = {tr("settings.fighter_detail_reduced", "Reduced"),
+                                  tr("settings.fighter_detail_standard", "Standard"),
+                                  tr("settings.fighter_detail_improved", "Improved")};
         detail.control.chosen = static_cast<int>(
             std::find(std::begin(display::kFighterDetails), std::end(display::kFighterDetails), s.fighter_detail) -
             std::begin(display::kFighterDetails));
         if (detail.control.chosen < static_cast<int>(detail.control.choices.size())) {
             detail.control.describe.state = detail.control.choices[static_cast<size_t>(detail.control.chosen)];
+        }
+        if (s.fighter_detail == display::FighterDetail::kImproved) {
+            for (const std::string& note : without_improved(facts)) row_warning(detail, note);
         }
         v.display.push_back(detail);
         // (Arctic Dream's: title/snow_field.cpp. Phones: off unless Graphics is High.)
