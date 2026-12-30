@@ -79,6 +79,7 @@ ART = {
 }
 
 VOICE_PREFIX = 'nb'
+WORDLESS = ('nb_s01',)   # an intro of blows on wood: nobody speaks (convert/talk.py)
 
 # the id maps: Heihachi in both games, and his generic moves against TTT2's (Heihachi, the donor, Asuka)
 ALIGN = [('heihachi', 13), ('self', 13), ('heihachi', 14), ('self', DONOR_ROW), ('heihachi', 9), ('self', 23)]

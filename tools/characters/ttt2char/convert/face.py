@@ -203,19 +203,52 @@ def _with_mota(moveset, slot, mota):
     return bytes(out)
 
 
+def _moveset_mota(moveset):
+    """(start, end) of a moveset's own face MOTA in its bytes, or None without one."""
+    slots = struct.unpack_from('>13I', moveset, 0x1D8)
+    if not slots[MOTBIN_SLOT]:
+        return None
+    end = min([o for o in slots if o > slots[MOTBIN_SLOT]], default=len(moveset) - motbin.BASE)
+    return motbin.BASE + slots[MOTBIN_SLOT], motbin.BASE + end
+
+
+def library(moveset):
+    """The values (frames, CHANNELS, 3) of a moveset's expression library, the first animation of its face MOTA (what
+    talk.encode wants); None without one."""
+    at = _moveset_mota(moveset)
+    if at is None:
+        return None
+    endian, entries, anims = _animations(moveset, *at)
+    return animation.decode(anims[entries[0]], endian)['values'].astype(np.float64)
+
+
+def add_voice_faces(moveset, faces):
+    """The moveset (motbin bytes) with face animations added at the end of its own face MOTA -> (moveset, [each one's
+    k]): the face word 0x4000 | k of a voice list's entry has animation k + 1 of that MOTA play as the voice starts
+    (sub_07752F08, sub_05C5852C), on the select screen too, whose moves run no face row. faces: their bytes
+    (big-endian, talk.encode's)."""
+    at = _moveset_mota(moveset)
+    if at is None:
+        raise ValueError('the moveset has no face animations of its own')
+    endian, entries, anims = _animations(moveset, *at)
+    if endian != '>':
+        raise ValueError('the moveset\'s face animations are not big-endian')
+    new = entries + [len(anims) + i for i in range(len(faces))]
+    return _with_mota(moveset, MOTBIN_SLOT, _mota(moveset[at[0]:at[1]], new, anims + [bytes(f) for f in faces])), \
+        [len(entries) + i - 1 for i in range(len(faces))]
+
+
 def retarget(moveset, pack, skel, donor, models=None, lip=0.0):
     """The fighter's moveset (motbin bytes) and motion pack with their face animations moved for its face joints and
     their eyelids following the donor's as its own eyes need (skel: its skeleton, donor: the donor's, bone.read; models:
     (its model, the donor's), NUD bytes or nud.read's, to measure them on; None: the donor's turns kept; lip:
     LIP_FORWARD's) -> (moveset, pack, face animations changed, lids.measure's numbers or None)."""
     moves = offsets(skel, donor)
-    slot, = struct.unpack_from('>I', moveset, 0x1D8 + 4 * MOTBIN_SLOT)
     at, size = motion.pack_items(pack)[PACK_ITEM]
     motas = {}                    # 'moveset' / 'pack': (MOTA start, its byte order, entries, animations: _animations)
-    if slot:
-        used = [o for o in struct.unpack_from('>13I', moveset, 0x1D8) if o > slot]
-        end = motbin.BASE + (min(used) if used else len(moveset) - motbin.BASE)
-        motas['moveset'] = (motbin.BASE + slot,) + _animations(moveset, motbin.BASE + slot, end)
+    own = _moveset_mota(moveset)
+    if own is not None:
+        motas['moveset'] = (own[0],) + _animations(moveset, *own)
     motas['pack'] = (at,) + _animations(pack, at, at + size)
     face_anims = [(e, a) for _, e, _, anims in motas.values() for a in anims]
     share, poses = None, lid_poses(face_anims, donor) if models is not None else {}

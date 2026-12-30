@@ -18,6 +18,7 @@
 #include "title/presentation.h"
 #include "title/test_record.h"
 #include "title/unblurred.h"
+#include "title/voice_faces.h"
 #include "gpu/still_draws.h"
 #include "title/damage_scaling.h"
 #include "title/effect_room.h"
@@ -208,7 +209,9 @@ constexpr uint32_t kVoiceLists = 0x107D44EC;   // 63 x {u32 entries, u32 count, 
 // {0, sound id, 0x4000 | k, u16 mask, 0}; a category's entries are those with
 // a bit of its mask (kVoiceMasks): a move's shout n (2 << 24 | n) is the n-th
 // of category 5. An added fighter's Tekken 7 shouts past the donor's count are
-// tones its pack appends (character.ini voice_extra), added to its list.
+// tones its pack appends (character.ini voice_extra), added to its list. k is
+// the face that comes with the voice; an added one's own is in voice_faces
+// (title/voice_faces.h).
 constexpr uint32_t kVoiceMasks = 0x105DEFDC;   // 10 x u32 by category
 constexpr uint32_t kShoutMask = 0x20;        // category 5: shouts
 constexpr uint32_t kItemSounds = 0x107D4044;   // 63 x {u32 sound ids, u32 count}: a move's item sound n
@@ -341,6 +344,7 @@ struct Voice {
     uint32_t count = 0;                        // its shouts past the donor's) and their count
     std::vector<uint32_t> extra;               // those shouts' tones in its bank (character.ini voice_extra),
     std::vector<uint32_t> extra_sounds;        // their sound ids
+    std::map<uint32_t, uint32_t> faces;        // those with a face of their own, by tone (character.ini voice_faces)
     uint32_t shout_entry = 0;                  // the donor's last shout entry (theirs copy it)
     uint32_t item_sounds = 0, items = 0;       // its item sounds (the donor's, moved, then its effects) and their
                                                // count
@@ -446,6 +450,7 @@ struct Pack {
     int slot = -1;     // its number, as the importer chose it (shared/ holds pictures by number)
     uint32_t chr_tones = 0; // its voice bank's shouts (the win quotes' tones come after; 0: no merged bank)
     std::vector<uint32_t> voice_extra; // its bank's shouts past the donor's (appended to the voice list)
+    std::map<uint32_t, uint32_t> voice_faces; // the faces of those that have their own, by tone (title/voice_faces.h)
     std::vector<uint32_t> sound_extra; // its bank's sound effects (appended to the item sounds)
     std::vector<Weapon> weapons;       // character.ini weapons: k:parent:points[:summon] (see pose_weapons)
     uint64_t rest_summons = 0;         // character.ini rest_summons: the summons out when no move says otherwise
@@ -518,6 +523,8 @@ std::optional<Pack> read_pack(const fs::path& directory) {
         } else if (key == "voice_extra") {
             std::istringstream tones(value);
             for (uint32_t tone; tones >> tone;) pack.voice_extra.push_back(tone);
+        } else if (key == "voice_faces") { // tone:face, e.g. 117:33
+            pack.voice_faces = voice_faces::parse(value);
         } else if (key == "sound_extra") {
             std::istringstream tones(value);
             for (uint32_t tone; tones >> tone;) pack.sound_extra.push_back(tone);
@@ -1046,6 +1053,7 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
     std::vector<std::string> bank_files;
     voice.chr_tones = pack.chr_tones;
     voice.extra = pack.voice_extra;
+    voice.faces = pack.voice_faces;
     voice.effects = pack.sound_extra;
     for (size_t b = 0; b < std::size(kVoiceBanks); ++b) {
         if (b == 1) continue; // win quotes: in se_Chr_ (an older pack's own se_Dwi_ is not played)
@@ -1353,6 +1361,7 @@ void patch_sounds() {
             const uint32_t to = voice.entries + 16 * (count + static_cast<uint32_t>(e));
             std::memcpy(guest_pointer(to), guest_pointer(voice.shout_entry), 16);
             store(to + 4, voice.extra_sounds[e]);
+            store(to + 8, voice_faces::word(voice.faces, voice.extra[e], load(voice.shout_entry + 8)));
             store16(to + 12, kShoutMask);
         }
         // The item sounds.

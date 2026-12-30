@@ -624,7 +624,11 @@ PROP_DROP = {
            0x829d: 'HUD', 0x829f: 'subtitles', 0x8243: 'subtitles', 0x82bf: 'assist vfx',
            0x8414: 'assist combo value', 0x842e: 'hand animation (none of the HANDS row\'s: HAND_PROPS)',
            0x842f: 'hand animation (none of the HANDS row\'s: HAND_PROPS)', 0x8435: 'camera/item animation id',
-           0x8049: 'item id', 0x8343: 'attach item', 0x8344: 'detach item'},
+           0x8049: 'item id', 0x8343: 'attach item', 0x8344: 'detach item',
+           # (TTT2's 0x82f7, the number of a face animation of the fighter's own motion pack: the donor's pack has other
+           # faces there, so an Akuma throwing his fireball played one of Jin's intro lines. Without the row the shout he
+           # gives brings its face, and the poses' lines get theirs from convert/talk.py)
+           0x84c2: 'face animation (its number is of Tekken 7\'s pack)'},
     't8': {0x82ff: 'tiger animation', 0x82fe: 'projectile index', 0x822d: 'power crush',
            0x822e: 'rage art fx', 0x801b: 'rage drive vfx', 0x82a3: 'rage drive bg', 0x82a4: 'rage drive bg',
            0x82e2: 'spend rage', 0x82fb: 'game speed', 0x82fc: 'slow motion', 0x82fd: 'slow motion immunity',

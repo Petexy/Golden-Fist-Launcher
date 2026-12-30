@@ -25,7 +25,8 @@ No other move leads to them, and nothing else of the moveset changes (every inde
   (right_side()). Victor's and Clive's are poses of their own for that side, the weapon in the same hand, and stay.
 * HANDS. The fingers' tracks are the ones Tekken 8's hand clips have (anim.HandFrames), so each hand is a hand animation
   of the same length, started with the move.
-* VOICE. What he says is the voice step's: Converter.select_voice, (a property value, the frame it is said at) or None.
+* VOICE. What he says is the voice step's: Converter.select_voice, (the left side's property value, the frame it is said
+  at) or None; the right side's value is the next. A shout's face comes with it (convert/face.py add_voice_faces).
 
 Written for this project from the files themselves (no third-party code).
 """
@@ -255,15 +256,15 @@ def append(c):
     T = c.T
     stance = T['moves'][tagsystem.resolve(c.aliases, STANCE)]
     end = tagsystem.cancels(T, stance['cancel'])[-1]
-    for m in c.select_moves:
+    for side, m in enumerate(c.select_moves):
         if any(c.move_name(i) == m.name for i in range(len(T['moves']))):
             raise ValueError('the moveset has a move %s already' % m.name)
-        rows = [dict(frame=AT_START, id=HAND_PROPS[side], value=c.hand8_number(a))
-                for side, a in sorted(m.hands.items())]
-        # VOICE: the row that says his line, for both sides
+        rows = [dict(frame=AT_START, id=HAND_PROPS[hand], value=c.hand8_number(a))
+                for hand, a in sorted(m.hands.items())]
+        # VOICE: the row that says his line
         if c.select_voice is not None:
             value, frame = c.select_voice
-            rows.append(dict(frame=frame, id=SAY, value=value))
+            rows.append(dict(frame=frame, id=SAY, value=value + side))
         name, number = c.string(m.name), PACK | (c.pack0_count + len(c.new_anims))
         c.new_anims.append(m.body)
         c.add('moves', dict(

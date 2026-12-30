@@ -304,8 +304,9 @@ void start_move(PPCContext& ctx, uint32_t player, uint32_t move) { // (from the 
 }
 
 // What a move does on its frames besides moving the body: of those only
-// the fingers, the face and the eyelids are wanted here (not the intro's
-// camera, nor its last one, which hides the fighter).
+// the fingers and what of him has animations of its own (0x82DE: wings, a
+// tail) are wanted here (not the intro's camera, nor its last one, which
+// hides the fighter; a face comes with its voice alone: select_voice.cpp).
 void run_properties(PPCContext& ctx, uint32_t player) {
     static const uint32_t property = system_alloc(8);
     const uint32_t move = ld(player + kMove), frame = ld(player + kMoveFrame);

@@ -73,6 +73,7 @@ ART = {
 }
 
 VOICE_PREFIX = 'fr'
+WORDLESS = ('fr_w00',)   # a win pose of blows and cloth: nobody speaks (convert/talk.py)
 
 # the id maps: Heihachi in both games, and her generic moves against TTT2's (Heihachi, the donor, Asuka)
 ALIGN = [('heihachi', 13), ('self', 13), ('heihachi', 14), ('self', DONOR_ROW), ('heihachi', 9), ('self', 23)]

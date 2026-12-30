@@ -21,7 +21,7 @@ from . import InputError, improved, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
 from .convert import art, chains, cloth, effects as fx, face, farlines, gauge, idmaps, itemdb, model, move_overrides, movelist, \
     movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, snakes8, sounds, subtitles, summons8, \
-    tagsystem, tiger, voice, wardrobe, weapons
+    tagsystem, talk, tiger, voice, wardrobe, weapons
 from .tekken7 import tkmvst
 from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
@@ -488,6 +488,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         effects.base = sounds.item_count(rpx, d.DONOR)
     try:
         clips = source.clips(d)
+        voice.shorten(clips, getattr(d, 'LINE_CUTS', {}))
         if saved8 is not None:              # (Tekken 8: the lines her own moves say, shouts after hers)
             clips.add_lines(saved8[0])
         if getattr(d, 'NAME_CALL_JOIN', None) and ('name', None) not in clips.kinds:
@@ -498,10 +499,11 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                 log('         name call: joined from TTT2\'s calls %s' % ' and '.join(
                     namecall.joined_codes(d.NAME_CALL_JOIN)))
         vlist = voice.voice_list(rpx, d.DONOR)
+        line_clips = {}                     # (the clip each line of its poses is: talk.talking)
         banks, lines, wins, voice_extra, sound_extra, streams = voice.build(
             clips, {w: archives.raw(key_of('%s_%s.nus3bank' % (w, d.DONOR))) for w in ('se_Chr', 'se_Dwi', 'rm_Dst',
                                                                                      'rm_Dwi')}, d.CODE, vlist, slot,
-            effects.clips if effects else (), saved8 is not None)
+            effects.clips if effects else (), saved8 is not None, line_clips)
     except KeyError as error:
         raise InputError('%s has no %s voice files (%s): is it the Wii U game\'s folder?' % (game, d.DONOR, error))
     said_on_select = voice.select_voice(clips, vlist, voice_extra)
@@ -568,6 +570,12 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         log('         face animations moved with its face joints: %d%s' % (changed, (
             '; its eyes close at %.0f degrees (%s\'s at %.0f), lower lids x%.2f' % (
                 lids['own'], d.DONOR, lids['donor'], lids['lower'])) if lids else ''))
+    own_faces = None                        # (Tekken 8 has a face for each of its lines)
+    if game_of(d) == 'tekken8':
+        own_faces = _own_faces(source, d, clips, bone.read(bon), movesets, lids, lambda s: log('         ' + s))
+    moves, motions, voice_faces = _talking(
+        d, moves, motions, banks, chr_tones, vlist, voice_extra, line_clips, lambda s: log('         ' + s), own_faces,
+        voice_extra[-2:] if said_on_select and saved8 is not None else None)
 
     contents = {'.xml': xml, '.nud': nud, '.nut': nut, '.bon': bon, '.moveset': moves, '.motion': motions}
     contents.update((improved.FOLDER + d.CODE + end, data) for end, data in better.items())
@@ -614,12 +622,44 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                         weapons=weapons.of_skeleton(bone.read(bon), getattr(d, 'WEAPONS', ())) if weapons8 is None
                         else prefabs8.with_fades(d, prefabs8.with_channels(weapons8, summonfade.ramps(  # (Tekken 8:
                             bone.read(bon), nud, weapons.of_skeleton(bone.read(bon), weapons8)))),  # how its summons fade)
-                        outfits=outfit_codes, without_subtitles=without_subtitles, subtitle_languages=languages)
+                        outfits=outfit_codes, without_subtitles=without_subtitles, subtitle_languages=languages,
+                        voice_faces=voice_faces)
     step('wrote %s' % target)
 
     if make_shared:
         _shared(sources.Sources(tekken7, tekken8, files, opened=[source]), archives, rpx, out, log, step)
     return target
+
+
+def _own_faces(source, d, clips, skel, folder, lids, log):
+    """The faces Tekken 8 has for the fighter's lines (tekken8/faces.Faces, for _talking), None when it says none or
+    they can not be read: every mouth is made from its line's sound then. skel: its skeleton (bone.read); folder: the
+    saved movesets' (None: their own place); lids: face.retarget's."""
+    from .tekken8 import autodump as dump8, faces as faces8
+    if getattr(clips, 'select', None) is None and not any(kind in ('intro', 'win') for kind, _ in clips.kinds):
+        return None
+    try:
+        costume = source.costume(d, d.TEKKEN8.get('costume', '1p'))
+        mesh = source.mesh(dict(costume['parts'])[costume['merge_order'][0]])       # (the part with the head)
+        code = getattr(d, 'VOICE_POSES', None) or d.TEKKEN8_CODE
+        poses = faces8.saved_poses(code, dump8.saved_files(code, folder or dump8.MOVESETS))
+        return faces8.Faces(source.store, d.TEKKEN8_CODE, mesh, skel, clips, poses, lids['own'] if lids else None)
+    except (InputError, ValueError, KeyError, IndexError, NotImplementedError, OSError, struct.error) as error:
+        log('WARNING: its faces of Tekken 8 could not be read (%s): its mouth is made from its lines' % error)
+        return None
+
+
+def _talking(d, moves, motions, banks, chr_tones, vlist, voice_extra, line_clips, log, faces=None, select=None):
+    """(moveset, motion pack, {tone: k} (pack.write's voice_faces)) with a face for each line the fighter says, its mouth
+    moving with it (convert/talk.py). banks: its finished sound banks {file name: bytes}, se_Dwi's tones in se_Chr's from
+    chr_tones on; vlist, voice_extra: the donor's voice list and the shouts' tones appended to it; line_clips: the clip
+    each line is (voice.build); faces: _own_faces'; select: the two tones of its select animation's line, None without."""
+    tones = talk.Tones({which: banks.get('%s_%s.nus3bank' % (which, d.CODE)) for which in ('se_Chr', 'rm_Dst', 'rm_Dwi')},
+                       chr_tones)
+    shouts = [tone for mask, tone in vlist if mask & voice.KIAI] + list(voice_extra)
+    moves, motions, stats = talk.talking(moves, motions, tones, said=line_clips, faces=faces, shouts=shouts, select=select,
+                                         log=log, wordless=getattr(d, 'WORDLESS', ()))
+    return moves, motions, stats['voice_faces']
 
 
 def _converted_moveset(paks, archives, d, slot, place, k, heihachi, donor_xml, effect_files, wins, vlist, voice_extra,

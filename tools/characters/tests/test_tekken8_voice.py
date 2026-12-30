@@ -411,28 +411,39 @@ class SelectTone(unittest.TestCase):
         a = np.round(level * np.sin(2 * np.pi * 300 * np.arange(9600) / self.RATE)).astype(np.int16)
         return voice.SelectLine(('Play_VO_tst_cha_select02', self.RATE, a[None]), 28)
 
-    def build(self, clips):
+    def build(self, clips, said=None):
         idsp = dsp.idsp([np.full(3200, 1000, np.int16)], 32000)
         chr_bank = nus3bank.Bank(nus3([('x_atck_s01', idsp, None), ('x_org_05', idsp, None), ('itm_x_00', idsp, None)]))
         chr_bank.set_mix(1, 4.0, 20.0)
         donor = {'se_Chr': chr_bank.write(), 'se_Dwi': nus3([('w_t2_1p', idsp, None)]),
                  'rm_Dst': nus3([('s_t2_1p', idsp, None)])}
         out, lines, _, extra, effects, _ = convert_voice.build(
-            clips, donor, 'abc', [(0x21, 0), (0x20, 1)], 3, [('E', 32000, tone(500, 1600))], True)
+            clips, donor, 'abc', [(0x21, 0), (0x20, 1)], 3, [('E', 32000, tone(500, 1600))], True, said)
         return nus3bank.Bank(out['se_Chr_abc.nus3bank']), extra, effects, lines
+
+    def test_the_poses_lines_by_tone(self):
+        said = {}
+        self.build(self.clips(self.line(4000)), said)
+        self.assertEqual(said, {('se_Dwi', 0): 'W', ('rm_Dst', 0): 'I'})
+        clips = self.clips()
+        del clips.kinds[('win', None)]                                  # (a silent win quote is no line)
+        said = {}
+        self.build(clips, said)
+        self.assertEqual(said, {('rm_Dst', 0): 'I'})
 
     def test_appended_last(self):
         plain, extra, effects, _ = self.build(self.clips())
         b, extra2, effects2, lines = self.build(self.clips(self.line(4000)))
         self.assertEqual((extra, effects), ([3], [4]))
-        self.assertEqual((extra2, effects2), ([3, 5], [4]))             # behind the effects: no tone moves
-        self.assertEqual(len(b.tones), len(plain.tones) + 1)
+        self.assertEqual((extra2, effects2), ([3, 5, 6], [4]))          # behind the effects: no tone moves
+        self.assertEqual(len(b.tones), len(plain.tones) + 2)
         for i in range(len(plain.tones)):
             self.assertEqual((b.name(i), b.format(i), b.audio[i], b.mix(i)),
                              (plain.name(i), plain.format(i), plain.audio[i], plain.mix(i)))
         self.assertIn('the line of its select animation appended', lines[-1])
         # its own rate and samples (as far as the codec keeps them), a copy of the donor's last shout
         self.assertEqual((b.name(5), b.format(5)), ('x_org_CS', (self.RATE, 1, 9600)))
+        self.assertEqual((b.format(6), b.audio[6], b.mix(6)), (b.format(5), b.audio[5], b.mix(5)))      # (the right side's)
         rate, channels = dsp.read_idsp(b.audio[5])
         said = self.line(4000).clip[2][0].astype(float)
         self.assertEqual(rate, self.RATE)
