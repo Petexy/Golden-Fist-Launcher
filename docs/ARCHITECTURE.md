@@ -2267,7 +2267,10 @@ model stands there.
   the announcer has called the name (the calls are played with a handle, which
   tells when they are over). The sound bank of his voice is asked for as the
   match does it, into the list the match uses for his slot, and given back when
-  the screen gives back its own sounds. The poses are silent.
+  the screen gives back its own sounds. The poses are silent. A shout brings its
+  face with it (0x82F9); Noctis's taunt says his without one (0x82FA) and
+  starts a face animation with a row of its own at the same frame (0x82F7),
+  which the port runs when the voice is said. No other face row runs here.
 - **Where he stands**: the first of a team in front, the second behind and
   further out (`kPlaces`). A tall or broad one stands further back, a short one
   higher (`place`: measured in his pose; wings and spikes by `kBroader`).
@@ -3297,13 +3300,19 @@ n the (count - 1 - n)-th of category 6, and both games number shouts alike
 (short, medium, long, then the others), so the importer fills the donor's
 tones by its voice list: shout n gets the Tekken 7 fighter's shout n, and
 shouts past the donor's count are tones appended to the bank
-(`character.ini` `voice_extra`; the last one of a Tekken 8 fighter is the line
-of Tekken 8's select animation, `convert/voice.py` `append_select`), which the
-port adds to the fighter's voice list (answering `sub_0796F4C0` and lending the
-list and its counts to `sub_0796F218`). The added fighter's bank keeps the
-donor's layout, so the port gives it the donor's voice list with its ids
-pointing at copies of the donor's sound table entries (an extended table, new ids above the ones
-`sub_079E5CD0` remaps) whose bank is the id bound to it and whose win quotes
+(`character.ini` `voice_extra`; the last two of a Tekken 8 fighter are the line
+of Tekken 8's select animation, one for each side of the screen,
+`convert/voice.py` `append_select`), which the port adds to the fighter's voice
+list (answering `sub_0796F4C0` and lending the list and its counts to
+`sub_0796F218`). An entry also names the face that comes with its voice (word
++8: 0x4000 | k, animation k + 1 of the face animations in the fighter's
+moveset); an added one has the face of the donor's last shout, unless the pack
+gives its tone one of its own (`character.ini` `voice_faces`, `<tone>:<k>` for
+each, `title/voice_faces.h`; what is broken there is left out). The added
+fighter's bank keeps the donor's layout, so the port gives it the donor's voice
+list with its ids pointing at copies of the donor's sound table entries (an
+extended table, new ids above the ones `sub_079E5CD0` remaps) whose bank is the
+id bound to it and whose win quotes
 come after its shouts. Win quotes are played by tone of the se_Dwi bank
 (property 0x82f9, value 0x0E003000 | tone, `sub_07753DA0`: the port adds
 `chr_tones`). The select screen's name calls are tones of the shared bank
@@ -3311,6 +3320,60 @@ se_Slt_StartChar (`sub_079E5D64(id, 1)`); the shared folder adds every
 fighter's to a changed copy of it. Between matches the title releases its
 fighters' cached bank files (`sub_07967F58`); the port releases the added
 fighters' then too.
+
+**Its mouth** (`convert/talk.py`). In TTT2 a line does not move a face: an
+intro or a win pose has one property row that says the line (0x8300, or 0x82F9
+for a win quote) and one (0x82F7) that plays a face animation of the motion
+pack, made for each other. An added fighter's poses are its donor's, so their
+mouths said the donor's text. The importer gives every line a face animation of
+its own, appended to the pack's, and points the pose's row at it: the donor's
+face but for the mouth, which a track moves. It lasts as long as the pose does,
+or as the line where that is longer. Tekken 8 has a face for every line
+(`tekken8/faces.py`): clips of the fighter's animation bank for the intros and
+the win poses, the select animation's own for its line. Its 180 joints are
+brought onto TTT2's 31 by what they do to the skin these carry, and the mouth
+is shut where no voice is heard. Nothing in the moveset says at which frame of
+such a clip the line starts (the scene shows only its end), so it is where the
+mouth's opening goes best with the voice's loudness; a clip that goes with it
+nowhere is not used. In a line the eyes and their lids stay the donor's, whose
+pose turns the head; in the select animation they are Tekken 8's too. Tekken
+7's lines, and those of Tekken 8 without a face that fits, get a track made
+from the sound as the finished bank holds it: the jaw follows the voice's
+strength between 500 and 1600 Hz, the lips go with the jaw as in TTT2's own
+faces. The clips hold steps, cloth and blows too, and some nothing else: only
+what is as periodic as the fighter's own shouts are counts as a voice, else the
+mouth stays shut. A few blows sound like a voice all the same: the clips in
+which nobody speaks are named in the fighter's definition (`WORDLESS`). Jun and
+Lars keep their eyes shut for one to three and a half seconds of their intros,
+and the lines that start at once were said with closed eyes: they are open
+there, with a blink (`awake`). Tekken 7's own intros are longer than TTT2's six
+seconds. Negan's words come at the end of his and were never heard, so the
+quiet seconds before them are left out of the clip (`LINE_CUTS`,
+`voice.shorten`). Tekken 7's own face numbers in fight moves (0x84C2) are left
+out: the donor's pack has other faces there, and without the row a shout brings
+its own.
+
+A shout brings the face its entry of the voice list names (`voice_faces`,
+above), an animation of the moveset's own face MOTA. Two kinds of a Tekken 7
+fighter's shouts are lines with none that fits, and get one there: a voice
+played without its face (0x82FA) in a move left without the face row it had
+(Noctis's taunt, which the select screen shows), and a long whistled one
+(Negan's taunt), under which the mouth stays shut. The line of a Tekken 8
+fighter's select animation is one, so its two faces, one for each side of the
+screen, are appended there (`convert/face.py` `add_voice_faces`), and each side
+says the line by a tone of its own that shares the other's sound.
+
+Nothing has to keep a streamed line and its face together. A pose's rows start
+both in its first frame (the face player is the player's +7940: +12 the
+animation, +16 its frame). Both teams' intro lines are prepared together before
+the first intro, and a win line is loaded at its row while the title's thread
+waits for it (`sub_077CC6EC`). Measured in the sound the game makes, over 17
+lines, TTT2's own fighters' and added ones' on both sides: the line's first
+sample comes when the face is at frame 1.0 to 2.3. By the clock the second
+team's comes later, 110 to 580 ms after its row against 20 to 35, because the
+first frame of their intro takes that long; the picture and the face stand
+still for it too. So a face made for a line starts with the line's first
+sample, on either side.
 
 **Its subtitles.** An intro or win pose streams a line (property 0x8300,
 `0x0D000000 | n`: tone n of rm_Dst, `0x0D001000 | n`: of rm_Dwi) and shows a
@@ -3844,6 +3907,7 @@ turn by the share of a closing turn the donor's have, measured on both faces
 by how much of the eyeball shows from the front. For that the upper lid's
 skin is hung anew: its margin by what each place of it needs to meet the
 lower lid in one turn, the skin over it less and less.
+The mouth moves with the lines the fighter says: see Its mouth, above.
 Tekken 7 simulates cloth (coats, robes, ribbons, headscarves) with APEX
 clothing assets serialised after the mesh, whose physical mesh gives each
 vertex how far the cloth may move from its skinned place; TTT2 has no cloth
@@ -3993,7 +4057,8 @@ clip's last pose, which Tekken 8 holds in a loop that is not imported).
 Its properties start Tekken 8's fingers (0x82db, 0x82dc) and say his line
 (0x82f9) at the frame Tekken 8 does: the line is a tone of its own behind the
 shouts in his bank, as loud as the lines of his moves (`convert/voice.py`
-`append_select`). It is done for every Tekken 8 fighter who has both clips
+`append_select`), one for each side of the screen, whose faces look different
+ways (Its mouth, above). It is done for every Tekken 8 fighter who has both clips
 (Azazel and Angel Jin have none), with no switch in a definition.
 
 The voice is decoded from Tekken 7's Wwise banks (IMA ADPCM), re-encoded as

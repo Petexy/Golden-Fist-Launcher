@@ -72,6 +72,7 @@ ART = {
 }
 
 VOICE_PREFIX = 'nc'
+WORDLESS = ('nc_s02',)   # an intro of blows: nobody speaks (convert/talk.py)
 
 # Invisible collision points extend attacks downwards without changing their
 # visible animations. Bind-pose offsets are calibrated against active-frame

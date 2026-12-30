@@ -78,6 +78,9 @@ ART = {
 }
 
 VOICE_PREFIX = 'na'
+# his Tekken 7 intros last 7 to 12 s and his words come at their end, after TTT2's 6 s: he never said them. The quiet
+# seconds before them are left out (convert/voice.shorten; from, to)
+LINE_CUTS = {'na_s00': (2.7, 8.7), 'na_s01': (2.2, 5.6), 'na_s02': (3.1, 4.9)}
 
 # the id maps: Heihachi in both games, and his generic moves against TTT2's (Heihachi, the donor, Asuka)
 ALIGN = [('heihachi', 13), ('self', 13), ('heihachi', 14), ('self', DONOR_ROW), ('heihachi', 9), ('self', 23)]

@@ -107,6 +107,7 @@ class Clips:
         self.events = wwise.Events(store)
         self.kinds = {}
         self.skipped = []                  # (event name, why) of events found whose audio could not be read
+        self.cut = {}                      # clip name: the seconds trim() took off its start (faces.py)
         found = {}
 
         def scan(of, kinds):
@@ -180,7 +181,10 @@ class Clips:
         except (KeyError, ValueError) as error:
             self.skipped.append((name, str(error)))
             return None
-        return name, rate, trim(audio, rate) if kind in TRIMMED else audio
+        if kind in TRIMMED:
+            start, end = sounding(audio, rate)
+            self.cut[name], audio = start / rate, audio[:, start:end]
+        return name, rate, audio
 
     def said_name(self, event, gain_db):
         """The name call of a fighter the announcer never calls: the last word of line `event` (said alone after
@@ -272,15 +276,20 @@ class Clips:
         return None
 
 
-def trim(audio, rate, margins=LINE_MARGINS):
-    """int16 [channels, samples] without the silence before and after its sound beyond `margins` (seconds before,
-    after); all silent: as it is."""
+def sounding(audio, rate, margins=LINE_MARGINS):
+    """The samples (first, past the last) of int16 [channels, samples] without the silence before and after its sound
+    beyond `margins` (seconds before, after); all silent: all of them."""
     loud = np.nonzero(np.abs(audio.astype(np.int32)).max(0) > SILENT)[0]
     if not len(loud):
-        return audio
-    start = max(0, loud[0] - int(round(margins[0] * rate)))
-    end = min(audio.shape[1], loud[-1] + 1 + int(round(margins[1] * rate)))
-    return audio[:, start:end]
+        return 0, audio.shape[1]
+    return (max(0, int(loud[0]) - int(round(margins[0] * rate))),
+            min(audio.shape[1], int(loud[-1]) + 1 + int(round(margins[1] * rate))))
+
+
+def trim(audio, rate, margins=LINE_MARGINS):
+    """The part of int16 [channels, samples] that sounding() says; all silent: as it is."""
+    start, end = sounding(audio, rate, margins)
+    return audio[:, start:end] if (start, end) != (0, audio.shape[1]) else audio
 
 
 def from_frame(audio, rate, margins=SELECT_MARGINS):

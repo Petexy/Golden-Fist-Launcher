@@ -103,6 +103,22 @@ class Retarget(unittest.TestCase):
         out = face.retarget(moveset, pack, made_skeleton((0, 0, 0)), made_skeleton((0, 0, 0)))
         self.assertEqual(out, (moveset, pack, 0, None))
 
+    def test_a_voice_brings_its_face(self):
+        """add_voice_faces: behind the moveset's own, those and what follows them as they were; k is entry - 1."""
+        moveset, pack, vals = made_files()
+        added = [A.encode_compressed(DESCRIPTORS, face_values(n, n)) for n in (9, 11)]
+        got, numbers = face.add_voice_faces(moveset, added)
+        self.assertEqual(numbers, [2, 3])                   # (behind the entries 0, 1 and 2)
+        (_, before), _ = face_animations(moveset, pack)
+        (offs, after), _ = face_animations(got, pack)
+        self.assertEqual([len(a) for a in after], [37, 20, 37, 9, 11])
+        self.assertEqual(offs[0], offs[2])                  # sharing kept
+        for a, b in zip(before, after):
+            np.testing.assert_array_equal(a, b)
+        slot6 = struct.unpack_from('>I', got, 0x1D8 + 24)[0]
+        self.assertEqual(got[motbin.BASE + slot6:], EMPTY)  # the MOTA after it moved along
+        np.testing.assert_array_equal(face.library(got), before[0])
+
     def test_lips_go_with_the_own_jaw(self):
         """A jaw joint elsewhere to the lips: the lower lip takes its share of the turn about its own."""
         moveset, pack, _ = made_files()

@@ -226,6 +226,9 @@ class RunStandIn(unittest.TestCase):
                    mock.patch.object(importer.bone, 'read', return_value={}),
                    mock.patch.object(importer.face, 'retarget', side_effect=lambda moves, motions, *rest: (
                        moves, motions, 0, {})),
+                   mock.patch.object(importer, '_own_faces', return_value=None),
+                   mock.patch.object(importer, '_talking', side_effect=lambda d, moves, motions, *rest: (
+                       moves, motions, {})),
                    mock.patch.object(importer.weapons, 'of_skeleton', return_value=()),
                    mock.patch.object(importer, '_shared', side_effect=lambda s, *rest: made.append(s))]
         with tempfile.TemporaryDirectory() as out, contextlib.ExitStack() as stack:
@@ -324,6 +327,9 @@ class RunOwnVoice(unittest.TestCase):
                    mock.patch.object(importer.bone, 'read', return_value={}),
                    mock.patch.object(importer.face, 'retarget', side_effect=lambda moves, motions, *rest: (
                        moves, motions, 0, {})),
+                   mock.patch.object(importer, '_own_faces', return_value=None),
+                   mock.patch.object(importer, '_talking', side_effect=lambda d, moves, motions, *rest: (
+                       moves, motions, {})),
                    mock.patch.object(importer.weapons, 'of_skeleton', return_value=()),
                    mock.patch.object(importer.wardrobe, 'for_pack', return_value={}),
                    mock.patch.object(importer, '_shared')]
@@ -350,6 +356,41 @@ class RunOwnVoice(unittest.TestCase):
         self.assertIs(convert.call_args[0][-1], clips.move_voices.return_value)
         self.assertEqual(select.call_args, mock.call(clips, 'vlist', ()))       # (the line of her select animation)
         self.assertEqual(convert.call_args[1]['select_voice'], 'on select')
+
+
+class OwnFaces(unittest.TestCase):
+    """importer._own_faces: the faces Tekken 8 has for a fighter's lines, of the part of its costume with the head."""
+
+    def faces(self, kinds=(('intro', 0),), select=None, **wrong):
+        from ttt2char.tekken8 import autodump as dump8, faces as faces8
+        d = mock.Mock(TEKKEN8={'costume': '2p'}, TEKKEN8_CODE='abc', VOICE_POSES=None)
+        src = mock.Mock(store='files')
+        src.costume.return_value = {'parts': [('bdu', 'body'), ('fac', 'face')], 'merge_order': ['fac', 'bdu']}
+        lines = []
+        with mock.patch.object(dump8, 'saved_files', return_value='saved') as saved, \
+                mock.patch.object(faces8, 'saved_poses', return_value='poses') as poses, \
+                mock.patch.object(faces8, 'Faces', return_value='faces', **wrong) as made:
+            got = importer._own_faces(src, d, mock.Mock(kinds=dict.fromkeys(kinds), select=select), 'skeleton', None,
+                                      {'own': 37.0}, lines.append)
+        if made.called:
+            src.costume.assert_called_once_with(d, '2p')
+            src.mesh.assert_called_once_with('face')
+            saved.assert_called_once_with('abc', dump8.MOVESETS)
+            poses.assert_called_once_with('abc', 'saved')
+            self.assertEqual(made.call_args[0][:4], ('files', 'abc', src.mesh.return_value, 'skeleton'))
+            self.assertEqual(made.call_args[0][5:], ('poses', 37.0))
+        return got, lines
+
+    def test_faces(self):
+        self.assertEqual(self.faces(), ('faces', []))
+        self.assertEqual(self.faces((), select='his line'), ('faces', []))
+        self.assertEqual(self.faces((('shout', 0),)), (None, []))                   # (he says nothing)
+
+    def test_unreadable(self):
+        """Files it cannot read leave the lines the mouths made from their sound, not the player without the fighter."""
+        got, lines = self.faces(side_effect=ValueError('a new version'))
+        self.assertIsNone(got)
+        self.assertIn('a new version', lines[0])
 
 
 def small_model(parts):

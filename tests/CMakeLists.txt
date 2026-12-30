@@ -562,6 +562,13 @@ target_compile_features(unblurred_test PRIVATE cxx_std_20)
 target_compile_options(unblurred_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME unblurred_test COMMAND unblurred_test)
 
+# The faces of the voices a pack adds (title/voice_faces.h); made-up lines of a character.ini.
+add_executable(voice_faces_test voice_faces_test.cpp)
+target_include_directories(voice_faces_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(voice_faces_test PRIVATE cxx_std_20)
+target_compile_options(voice_faces_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME voice_faces_test COMMAND voice_faces_test)
+
 # The round call's camera with a giant in the fight (title/round_call.h); made-up fighters.
 add_executable(round_call_test round_call_test.cpp)
 target_include_directories(round_call_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

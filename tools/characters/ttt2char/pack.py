@@ -89,7 +89,7 @@ MADE_FOR = 'made_for.json'      # in shared/: the packs it was made for (made_fo
 SHOP = 'shop.bxml'              # a pack's shop list (convert/wardrobe.SHOP_FILE, which needs numpy): shared/ greys out
                                 # the faces of fighters without one
 PACK_FORMAT = 1                 # character.ini `format` of the packs made now (the port's kPackFormat, roster.cpp)
-REVISION = 12                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
+REVISION = 13                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
                                 # 2: tag combos; Reina's throws, bounds and icon; 3: face animations and eyelids;
                                 # 5: main sync; 6: the definitions' bounds alone, Tekken 7's after the Bound Mod:
                                 # screws, tornados and slams no longer bound; 7: hit reactions that keep what they
@@ -111,7 +111,8 @@ REVISION = 12                   # what packs made before lack, for every fighter
                                 # player 2's colours without a second layer, textures by their size on the body,
                                 # lids that close without a dark band: convert/{skin,skinmaps,hair7,eyes,lashes,
                                 # mouths,lids,fabric,colours,sizes}.py;
-                                # 12: its improved models, sharper and with more vertices: improved.py)
+                                # 12: its improved models, sharper and with more vertices: improved.py;
+                                # 13: its mouth moves with the lines it says: convert/talk.py)
 # Added fighter k's place as the port gives it (roster.cpp): select id 64 + k, a motion row (what the moveset's
 # fighter fields hold: the rows no fighter has first, then 69 on) and a select grid cell (roster.cpp kCells): the free
 # ends of the top row, then columns beyond the grid's ends (-1 and 23, then -2 and 24), then (ROW_CELLS) a new top row
@@ -418,8 +419,10 @@ def revision(d):
 
 
 def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(), gauge_sound=None,
-                  without_subtitles=False, subtitle_languages=(), look=None, command_languages=()):
+                  without_subtitles=False, subtitle_languages=(), look=None, command_languages=(), voice_faces=None):
     """voice_extra: the se_Chr tones of the shouts past the donor's (the port appends them to the voice list);
+    voice_faces: {such a tone: k}: animation k + 1 of the moveset's face MOTA is the face of that shout (the port sets it
+    in the voice list's entry: convert/face.py add_voice_faces), written `<tone>:<k>`;
     sound_extra: the se_Chr tones of its sound effects (the port appends them to its item sounds: convert/sounds.py);
     gauge_sound: the item sound its gauge plays as it fills up (convert/gauge.py);
     weapons: weapons.of_skeleton's [(k, parent bone, [(point number, slot)], summon)] (the port poses them), or with
@@ -450,6 +453,7 @@ def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), 
             + ('without_subtitles = 1\n' if without_subtitles else '')
             + ('look = %s\n' % look if look else '')
             + ('voice_extra = %s\n' % ' '.join(map(str, voice_extra)) if voice_extra else '')
+            + ('voice_faces = %s\n' % ' '.join('%d:%d' % x for x in sorted(voice_faces.items())) if voice_faces else '')
             + ('sound_extra = %s\n' % ' '.join(map(str, sound_extra)) if sound_extra else '')
             + ('weapons = %s\n' % ' '.join(item(*w) for w in weapons) if weapons else '')
             + ('rest_summons = %s\n' % ' '.join(map(str, d.REST_SUMMONS))
@@ -611,7 +615,8 @@ def target_of(folder, d):
 
 
 def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(),
-          gauge_sound=None, without_subtitles=False, subtitle_languages=(), look=None, command_languages=()):
+          gauge_sound=None, without_subtitles=False, subtitle_languages=(), look=None, command_languages=(),
+          voice_faces=None):
     """Writes the pack <folder>/<code>/ from files {suffix or file name: bytes} (a suffix starts with '.': the file
     is <code><suffix>); returns its path. The pack is made whole in a hidden folder beside its place first
     (.<code>.part, character.ini last), which then takes the place of the fighter's earlier pack: that one goes
@@ -625,7 +630,7 @@ def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfi
     out.pop('character.ini', None)
     out['character.ini'] = character_ini(d, slot, chr_tones, voice_extra, weapons, outfits,
                                          sound_extra, gauge_sound, without_subtitles,
-                                         subtitle_languages, look, command_languages).encode('utf-8')
+                                         subtitle_languages, look, command_languages, voice_faces).encode('utf-8')
     part = make_room(real, d.NAME)
     try:
         for name, data in out.items():

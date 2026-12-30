@@ -125,6 +125,7 @@ ART = {
 
 # ------------------------------------------------------------------------------------------------ voice
 VOICE_PREFIX = 'vp'           # her intro and win lines' events in Tekken 7's bank: vp_s00.., vp_w00..
+WORDLESS = ('vp_s01',)   # an intro of steps and wind: nobody speaks (convert/talk.py)
 
 # ------------------------------------------------------------------------------------------------ moveset
 # the id maps: Heihachi's moveset in both games, and her generic moves against some TTT2 fighters' (importer.py)

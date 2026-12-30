@@ -1,7 +1,8 @@
 // The voices of the taunts on the character select screen.
 //
 // A move says a fighter's voice with a property (0x82F9: value 2, 3 or 4 <<
-// 24 | n, the n-th of his voice list; 0x82FA the same without his mouth), and
+// 24 | n, the n-th of his voice list; 0x82FA the same without his mouth, which
+// then follows a face animation the move names itself, by 0x82F7), and
 // sub_0775552C plays it, if the sound bank of his voice is there. A match
 // loads those of its fighters into the lists 3 to 6 of the title's sound
 // lists (sub_079660FC, one a list), behind the models; on the select screen
@@ -35,7 +36,7 @@ namespace {
 
 constexpr uint32_t kLists = 0x107D449C, kFirstList = 3; // -> the sound lists (20 bytes: +4 the items, +8 their end)
 constexpr uint32_t kId = 84;                            // a player's: the fighter
-constexpr uint32_t kVoice = 0x82F9, kVoiceStill = 0x82FA;
+constexpr uint32_t kVoice = 0x82F9, kVoiceStill = 0x82FA, kFace = 0x82F7;
 // The sounds of the name calls: the title's fighters', and from here on the added ones' (roster.cpp).
 constexpr uint32_t kNames = 1337, kNamesEnd = 1395, kAddedSounds = 0x221E;
 
@@ -98,11 +99,30 @@ bool announcer_speaks(PPCContext& ctx) {
     return false;
 }
 
-// Goes through the taunt's voices with `f(frame, property, value)`.
-template <typename F> void voices(uint32_t move, F&& f) {
+// Goes through the taunt's properties with `f(frame, property, value)`.
+template <typename F> void properties(uint32_t move, F&& f) {
     for (uint32_t row = ld(move + 80), n = 0; row && ld(row) && n < 64; row += 12, ++n)
-        if (const uint32_t id = ld(row + 4), type = ld(row + 8) >> 24; (id == kVoice || id == kVoiceStill) && type >= 2 && type <= 4)
-            f(ld(row) == 0x8001 ? 1 : static_cast<int>(ld(row)), id, ld(row + 8));
+        f(ld(row) == 0x8001 ? 1 : static_cast<int>(ld(row)), ld(row + 4), ld(row + 8));
+}
+
+// .. and through its voices.
+template <typename F> void voices(uint32_t move, F&& f) {
+    properties(move, [&](int when, uint32_t id, uint32_t value) {
+        if (const uint32_t type = value >> 24; (id == kVoice || id == kVoiceStill) && type >= 2 && type <= 4) f(when, id, value);
+    });
+}
+
+// The face animation the taunt starts in this frame, as the title's own rows do it (sub_03AE86A0, both its passes).
+// Only with a voice that has no face of its own (Noctis's): a move's faces don't run on this screen otherwise
+// (select_models.cpp, run_properties), where the poses are silent, and this one has to wait with its voice.
+void face(PPCContext& ctx, uint32_t player, uint32_t move, int at) {
+    static const uint32_t property = system_alloc(8);
+    properties(move, [&](int when, uint32_t id, uint32_t value) {
+        if (when != at || id != kFace) return;
+        ppc::st32(guest_base(), property, id), ppc::st32(guest_base(), property + 4, value);
+        for (uint32_t pass : {1u, 0u}) call(ctx, 0x03AE86A0, {player, property, pass});
+        if (trace()) std::fprintf(stderr, "ttt2: select voice: face %X at %d with it\n", value, when);
+    });
 }
 
 } // namespace
@@ -130,6 +150,7 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], uint32_t none) {
             if (when != s.at) return;
             if (!ready) waits = true;
             else call(ctx, id == kVoice ? 0x0775552C : 0x07755534, {player, 1, value});
+            if (ready && id == kVoiceStill) face(ctx, player, s.move, when);
             if (ready && trace()) std::fprintf(stderr, "ttt2: select voice: slot %u: %08X at %d said\n", slot, value, when);
         });
         if (waits) continue;

@@ -86,6 +86,11 @@ class Format(unittest.TestCase):
             self.assertEqual({p['code']: p['without_subtitles'] for p in pack.installed(d)},
                              {'kzm': False, 'dnc': True})
 
+    def test_the_faces_of_its_voices(self):
+        """character.ini voice_faces: the tones that bring a face, and which entry of the moveset's faces."""
+        self.assertNotIn('voice_faces', pack.character_ini(KAZUMI, 3))
+        self.assertIn('\nvoice_faces = 117:32 118:33\n', pack.character_ini(KAZUMI, 3, voice_faces={118: 33, 117: 32}))
+
     def test_the_languages_of_its_subtitles(self):
         """character.ini subtitle_languages: those its subtitles were read in; none written by an earlier version."""
         self.assertNotIn('subtitle_languages', pack.character_ini(KAZUMI, 3))

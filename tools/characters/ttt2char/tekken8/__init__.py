@@ -24,6 +24,7 @@ The model, its materials and the fighter's voice:
     cloth.py      the strands the game simulates (cords, strap ends, ties) -> convert/cloth.py's swinging chains
     wwise.py      Wwise sound data (bank version 145): one small bank per event, its audio as loose files
     voice.py      a fighter's voice clips by kind, for convert/voice.py
+    faces.py      the faces animated for its intro, win and select lines, on its TTT2 face joints (convert/talk.py)
     text.py       the text banks (GTB_*): what the subtitles say for its intro and win lines (convert/subtitles.py)
     sounds.py     the sound effects a fighter's moves play (weapons, special moves, hits) -> tones of its bank
 Her effects:

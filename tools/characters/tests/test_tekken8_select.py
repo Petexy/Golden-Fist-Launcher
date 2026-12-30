@@ -346,8 +346,9 @@ class Append(unittest.TestCase):
     def test_his_line(self):
         self.c.select_voice = (0x02000029, 28)
         select8.append(self.c)
-        for row in self.c.T['moves'][3:]:
-            self.assertEqual(TS.props(self.c.T, row['extraprops'])[-1], dict(frame=28, id=0x82F9, value=0x02000029))
+        for side, row in enumerate(self.c.T['moves'][3:]):          # (each side a voice of its own: its face hangs on it)
+            self.assertEqual(TS.props(self.c.T, row['extraprops'])[-1],
+                             dict(frame=28, id=0x82F9, value=0x02000029 + side))
 
     def test_twice(self):
         select8.append(self.c)
