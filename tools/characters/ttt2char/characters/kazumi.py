@@ -130,6 +130,11 @@ ART = {
     'costume': _UI + '/CS_CH_SLOT/CS_CH_SLOT_KZM_01',     # the costume chooser's picture (full body)
 }
 
+# ------------------------------------------------------------------------------------------------ intros
+# Her intro on player 1's side: she kneels, and her skirt's front panel stands up on her right before her face; turned to
+# her right, the camera sees her past it (convert/shots.py).
+INTROS = {'srm': {'turn': -32.0}}
+
 # ------------------------------------------------------------------------------------------------ voice
 # her Tekken 7 voice events: <TEKKEN7_CODE>_atk_s01 .. (shouts, damage, KO, special), <prefix>_s00 .. (intro lines),
 # <prefix>_w00 .. (win quotes)

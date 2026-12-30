@@ -327,9 +327,11 @@ class RunOwnVoice(unittest.TestCase):
                    mock.patch.object(importer.bone, 'read', return_value={}),
                    mock.patch.object(importer.face, 'retarget', side_effect=lambda moves, motions, *rest: (
                        moves, motions, 0, {})),
+                   mock.patch.object(importer.shots, 'filmed', side_effect=lambda moves, motions, *rest, log, intros: (
+                       order.append('camera'), (moves, motions, []))[1]),
                    mock.patch.object(importer, '_own_faces', return_value=None),
                    mock.patch.object(importer, '_talking', side_effect=lambda d, moves, motions, *rest: (
-                       moves, motions, {})),
+                       order.append('mouth'), (moves, motions, {}))[1]),
                    mock.patch.object(importer.weapons, 'of_skeleton', return_value=()),
                    mock.patch.object(importer.wardrobe, 'for_pack', return_value={}),
                    mock.patch.object(importer, '_shared')]
@@ -350,7 +352,7 @@ class RunOwnVoice(unittest.TestCase):
                 self.assertEqual(f.read(), b'her command list')
         self.assertEqual(ini['command_languages'], 'ja en fr it de es ru ko pl')
         clips.add_lines.assert_called_once_with(k)
-        self.assertEqual(order, ['lines', 'banks'])
+        self.assertEqual(order, ['lines', 'banks', 'camera', 'mouth'])       # (a face lasts as long as its pose)
         self.assertEqual(values.call_args, mock.call(clips, 'vlist'))
         clips.move_voices.assert_called_once_with('values')
         self.assertIs(convert.call_args[0][-1], clips.move_voices.return_value)

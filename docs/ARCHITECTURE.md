@@ -4034,7 +4034,22 @@ where a man's head would stand over the pose's place, and turns a shot
 that still looks past him until his head is inside the picture
 (`title/win_shot.h`: the shot showed the floor the donor would have walked
 to, or the fighter's legs at its edge; a pose that runs off is followed
-as far as it goes, a stride a frame). The command
+as far as it goes, a stride a frame). The intros' camera animations are
+two shots in one: the team, then from frame 150 of 360 on a close-up of the
+one who speaks, made for a donor whose head stays within 5 cm of one place.
+The importer therefore gives each intro an added fighter speaks in a camera
+animation and a clip of its own (`convert/shots.py`, whose head says how):
+the first shot is the donor's, the close-up keeps its lens, distance and slow
+step and is led by the fighter's own face, whose whole way is known; the clip
+lasts as long as the shot, its last frame held (the move after it is one for
+all of the fighter's intros), turned as far as it takes for the face to be
+seen and brought back where it ends metres off its place, so that the wall of
+LEDs fills the picture and the ray traced light's lamps stand round it.
+Cloth and weapons are not in that reckoning: a definition's `INTROS` turns a
+pose or puts it farther from the partner (Kazumi's skirt front stood before
+her face, Negan's bat reached the partner's).
+Azazel and Gon, with a camera height of their own, keep the donor's animation,
+which `title/fight_camera.cpp` scales as it plays. The command
 list is converted from Tekken 7's (both games keep an MVLT
 file of names, commands in nine languages and demos given as pad inputs).
 

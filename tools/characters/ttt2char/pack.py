@@ -89,7 +89,7 @@ MADE_FOR = 'made_for.json'      # in shared/: the packs it was made for (made_fo
 SHOP = 'shop.bxml'              # a pack's shop list (convert/wardrobe.SHOP_FILE, which needs numpy): shared/ greys out
                                 # the faces of fighters without one
 PACK_FORMAT = 1                 # character.ini `format` of the packs made now (the port's kPackFormat, roster.cpp)
-REVISION = 13                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
+REVISION = 14                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
                                 # 2: tag combos; Reina's throws, bounds and icon; 3: face animations and eyelids;
                                 # 5: main sync; 6: the definitions' bounds alone, Tekken 7's after the Bound Mod:
                                 # screws, tornados and slams no longer bound; 7: hit reactions that keep what they
@@ -112,7 +112,8 @@ REVISION = 13                   # what packs made before lack, for every fighter
                                 # lids that close without a dark band: convert/{skin,skinmaps,hair7,eyes,lashes,
                                 # mouths,lids,fabric,colours,sizes}.py;
                                 # 12: its improved models, sharper and with more vertices: improved.py;
-                                # 13: its mouth moves with the lines it says: convert/talk.py)
+                                # 13: its mouth moves with the lines it says: convert/talk.py;
+                                # 14: its face in the close-up of the intros it speaks in: convert/shots.py)
 # Added fighter k's place as the port gives it (roster.cpp): select id 64 + k, a motion row (what the moveset's
 # fighter fields hold: the rows no fighter has first, then 69 on) and a select grid cell (roster.cpp kCells): the free
 # ends of the top row, then columns beyond the grid's ends (-1 and 23, then -2 and 24), then (ROW_CELLS) a new top row
