@@ -231,11 +231,34 @@ void fighters() {
     const std::string both = "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n", colour = "    o0 = vec4(intBitsToFloat(r.x));\n";
     s = pixel(mirrors, body + both + read + colour);
     assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "void tl_title() {\n    PV = ivec4(0);\n    PSv = 0;\n    R[0]") && has(s, "tl_there = tl_mirror(") && !has(s, "texture(tex7, "));
-    // The painted highlight in a mirror cube's alpha: what the mirror shows, never above 1 times the stage's number.
+    // The painted highlight in a mirror cube's alpha, on an eye: what the mirror shows, never above 1 times the stage's number.
     assert(has(s, "vec4(tl_there, tl_highlight(tl_there))") && s.find("float tl_highlight(vec3 there)") < s.find("vec4(tl_there, tl_highlight("));
     assert(s.find("void main() {\n    tl_begin();\n    tl_title();") > s.find("void tl_title() {") && s.ends_with("    tl_title();\n    o0.xyz = tl_with_graze(o0.xyz, uintBitsToFloat(cbp8.v[10u].xyz));\n}\n"));
     assert(has(s, "const bool kTlGrazes = true;")); // (the wall behind a fighter in his intro: on top of the finished colour)
     assert(!use_traced_light(s, {{0u, 4u}, -1}, why)); // once
+    // How wide a highlight is: an eye's by a number, skin's by its shine picture's alpha, cloth's and metal's by whichever
+    // of the two another number says. The lamp it answers to is chosen by that very width. The painted highlight besides
+    // is a lamp in the mirror: on an eye with a sharp edge, on metal with a soft one, on skin not at all (it was a pale
+    // patch with a hard edge on every bare neck and leg).
+    const std::string slots = "layout(binding = 32) uniform sampler2D tex0;\nlayout(binding = 34) uniform sampler2D tex2;\n" + mirrors;
+    const std::string shines = both + "            R[8].x = int(cbp4.v[0u].x);\n            R[8].y = int(cbp8.v[3u].y);\n            R[8].z = int(cbp6.v[17u].w);\n            R[8].w = int(cbp6.v[22u].w);\n";
+    const std::string shine = "            ivec4 r = floatBitsToInt(texture(tex2, vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))));\n";
+    const std::string by_picture = "            int tw = floatBitsToInt((-intBitsToFloat(R[6].w)) + intBitsToFloat(int(0x3F8A3D71u)));\n";
+    const std::string by_number = "            int tz = floatBitsToInt(mul_ni(intBitsToFloat(R[0].w), intBitsToFloat(int(0x41C80000u))) + (-intBitsToFloat(int(cbp4.v[0u].w))));\n";
+    const std::string chosen = "            int ty = floatBitsToInt(mul_ni(intBitsToFloat(PV.z), intBitsToFloat(int(cbp4.v[6u].w))) + intBitsToFloat(int(cbp4.v[0u].w)));\n";
+    const char* const seen = "float tl_highlight(vec3 there) { return min(tl_top(there), 1.0) / max(max(uintBitsToFloat(cbp6.v[17u].w), uintBitsToFloat(cbp6.v[22u].w)), 1.0); }";
+    s = pixel(slots, body + shines + shine + by_number + read + colour);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "kTlGlints = true") && has(s, "float tl_gloss() { return clamp(uintBitsToFloat(cbp4.v[0u].w), 2.0, 40.0); }") && has(s, seen) && !has(s, "#define TL_SOFT_LAMPS\n"));
+    s = pixel(slots, body + shines + shine + by_picture + read + colour);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "float tl_gloss() { return clamp((1.08 - texture(tex2, v2.xy).w) * 25.0, 2.0, 40.0); }") && has(s, "float tl_highlight(vec3 there) { return 0.0; }") && has(s, "#define TL_SOFT_LAMPS\n"));
+    s = pixel(slots, body + shines + shine + by_picture + by_number + chosen + read + colour);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, seen) && s.find("#define TL_SOFT_LAMPS\n") < s.find("vec3 tl_look(") &&
+           has(s, "float tl_gloss() { return clamp(mix(uintBitsToFloat(cbp4.v[0u].w), (1.08 - texture(tex2, v2.xy).w) * 25.0, uintBitsToFloat(cbp4.v[6u].w)), 2.0, 40.0); }"));
+    // (Its place not plain to see: by the number. One of the stage's people: as before.)
+    s = pixel(slots, body + shines + shine + shine + by_picture + by_number + read + colour);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "float tl_gloss() { return clamp(uintBitsToFloat(cbp4.v[0u].w), 2.0, 40.0); }") && has(s, seen));
+    s = pixel(slots, body + "            R[8].z = int(cbp6.v[17u].w);\n            R[8].w = int(cbp6.v[22u].w);\n" + shine + by_picture + read + colour);
+    assert(lit_by(s) == LitBy::kPeople && use_traced_light(s, {}, why) && has(s, "float tl_gloss() { return 10.0; }") && has(s, seen) && !has(s, "#define TL_SOFT_LAMPS\n"));
     // (Two of them, or no colour that is known: its ray where the picture was read.)
     s = pixel(mirrors, body + both + read + read + colour);
     assert(use_traced_light(s, {{0u, 4u}, -1}, why) && !has(s, "tl_title") && has(s, "void main() {\n    tl_begin();\n"));

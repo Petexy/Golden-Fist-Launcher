@@ -596,7 +596,12 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
         float along = dot(to, d);
         if (along <= 0.0 || along > far + 400.0) continue;
         vec3 off = to - along * d;
+#ifdef TL_SOFT_LAMPS
+        float edge = 1.0 - smoothstep(max(a.w - 0.15 * along, 0.0), a.w + 0.15 * along, length(off));
+        if (edge == 0.0) continue;
+#else
         if (dot(off, off) > a.w * a.w) continue;
+#endif
         float turn = -dot(d, z.xyz);
         vec3 e = vec3(0.0);
         int n = clamp(int(z.w), 0, 4);
@@ -605,7 +610,11 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
             if (turn > cone.y) e += l.v[i * 10u + 6u + uint(j)].xyz * clamp((turn - cone.y) / max(1e-4, cone.x - cone.y), 0.0, 1.0);
         }
         e *= 1e6 / (9.87 * max(a.w * a.w, 1.0));
+#ifdef TL_SOFT_LAMPS
+        c += e * (edge * min(0.5 * f.strength.x, 1.0 / max(tl_top(e), 1e-3))); // (no brighter than white, or its edge is as hard as ever)
+#else
         c += e * (0.5 * min(1.0, 60.0 / max(tl_top(e), 1e-3)) * f.strength.x);
+#endif
     }
     return min(c, vec3(60.0));
 }
@@ -946,7 +955,7 @@ void tl_find_light(TlFrame f) {
     if (dot(flat_one, view) > 0.0) flat_one = -flat_one;
     vec3 n = ray_normal(flat_one);
     n = n == vec3(0.0) ? flat_one : n;
-    float rough = tl_back(); // (a texture read: its size on the screen is known here alone)
+    float rough = tl_back(), gloss = tl_gloss(); // (texture reads: their size on the screen is known here alone)
     vec3 q = tl_room_point(f, p), m = tl_unit(tl_room_way(f, n));
     tl_from = p + 3.0 * flat_one;
     ivec2 pixel = ivec2(gl_FragCoord.xy), size = ivec2(f.size.xy);
@@ -994,9 +1003,10 @@ void tl_find_light(TlFrame f) {
     vec3 e = tl_around(a, m) + tl_thrown(f, p + 3.0 * flat_one, n);
     if (f.many.z != 0u) e = max(e - tl_around_burst(a, m) * (1.0 - open.y), vec3(0.0));
     // The title has one highlight. It is that of the light whose own would be
-    // the brightest here (so none of them jumps where another takes over).
+    // the brightest here, by the width and the strength it is drawn with (so
+    // there is no edge where another takes over).
     vec3 mirrored = reflect(tl_unit(tl_room_way(f, view)), m), glint = a.burst * open.y, glint_way = a.burst_way;
-    float gloss = tl_gloss(), glints = tl_bright(glint) * pow(max(dot(mirrored, glint_way), 0.0), gloss);
+    float glints = tl_strong(glint * f.strength.x) * pow(max(dot(mirrored, glint_way), 0.0), gloss);
     float reach = 0.0, most = 0.0; // (of the first lamp: past the room)
     bool studio = f.more_tables != uvec2(0u);
     vec3 other = vec3(0.0), other_way = m;
@@ -1010,7 +1020,7 @@ void tl_find_light(TlFrame f) {
         vec3 z;
         float r;
         vec3 c = tl_lamp(f, l, q, z, r) * (tl_air_seen(f, a, k) * open.y);
-        float bright = tl_bright(c), shines = bright * pow(max(dot(mirrored, z), 0.0), gloss);
+        float bright = tl_bright(c), shines = tl_strong(c * f.strength.x) * pow(max(dot(mirrored, z), 0.0), gloss);
         if (studio) bright *= max(dot(m, z), 0.0); // (behind him: only for what looks there)
         if (shines > glints) {
             glints = shines;
@@ -1059,7 +1069,7 @@ void tl_find_light(TlFrame f) {
     tl_shining = min(tl_bulb, vec3(1.6));
     tl_glinting = tl_strong(tl_bulb);
     tl_shine_way = tl_way;
-    if (!kTlHair && kTlGlints && glints * f.strength.x > tl_bright(tl_shining) * tl_glinting * pow(max(dot(mirrored, d), 0.0), gloss)) {
+    if (!kTlHair && kTlGlints && glints > tl_bright(min(tl_shining, vec3(1.0))) * tl_glinting * pow(max(dot(mirrored, d), 0.0), gloss)) {
         glint = min(glint * f.strength.x, vec3(1.6));
         tl_glinting = max(tl_glinting, tl_strong(glint));
         tl_shining = glint / max(tl_glinting, 1e-4);
@@ -1289,12 +1299,12 @@ int thrown_from(const std::string& glsl) {
     return found.size() == 1 && found.begin()->find_first_not_of("0123456789") == std::string::npos ? std::stoi(*found.begin()) : -1;
 }
 
-// Where slot 0's picture is read, as an expression of the shader's inputs: its
+// Where a slot's picture is read, as an expression of the shader's inputs: its
 // coordinates' register holds one unchanged. Empty: not plain to see.
-std::string first_picture(const std::string& glsl) {
-    constexpr std::string_view read = "texture(tex0, vec2(intBitsToFloat(R[";
+std::string picture_place(const std::string& glsl, int slot) {
+    const std::string open = "(tex" + std::to_string(slot) + ", ", read = "texture" + open + "vec2(intBitsToFloat(R[";
     const size_t start = main_at(glsl), at = glsl.find(read, start == std::string::npos ? 0 : start);
-    if (start == std::string::npos || at == std::string::npos || count(std::string_view(glsl).substr(start), "(tex0, ") != 1) return {};
+    if (start == std::string::npos || at == std::string::npos || count(std::string_view(glsl).substr(start), open) != 1) return {};
     const std::string line = glsl.substr(at + read.size() - 2, glsl.find('\n', at) - at - read.size() + 2); // "R[n].x), intBitsToFloat(R[n].y..."
     const std::string reg = line.substr(0, line.find(']') + 1);
     if (!line.starts_with(reg + ".x), intBitsToFloat(" + reg + ".y))")) return {};
@@ -1628,17 +1638,32 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         const size_t own = normal.find("length(v");
         const std::string from = own == std::string::npos ? std::string() : normal.substr(own + 7, normal.find('.', own) - own - 7);
         form += from.empty() ? std::string("float tl_side(vec3 n) { return 1.0; }\n") : "float tl_side(vec3 n) { return dot(" + from + ".xyz, n); }\n";
-        // (How narrow its highlight is, as far as that is a number and no picture.)
-        const bool glints = fighter && reads(body, 4, 0) && reads(body, 8, 3);
-        form += std::string("const bool kTlGlints = ") + (glints ? "true" : "false") + ";\nfloat tl_gloss() { return " +
-                (glints ? "clamp(uintBitsToFloat(cbp4.v[0u].w), 2.0, 40.0)" : "10.0") + "; }\n";
-        // (In the alpha of its mirror cubes the title keeps a painted highlight, and raises it, times a number of the
-        // stage's that may be over 1, to a power of up to 25. Here it is what the mirror shows: a lamp, or nothing.)
-        form += std::string("float tl_highlight(vec3 there) { return min(tl_top(there), 1.0)") +
-                (reads(body, 6, 17) && reads(body, 6, 22) ? " / max(max(uintBitsToFloat(cbp6.v[17u].w), uintBitsToFloat(cbp6.v[22u].w)), 1.0)" : "") + "; }\n";
+        // How narrow its highlight is: a number (an eye's, a layer's), or from the alpha of its shine picture in slot 2,
+        // (1.08 - A) * 25, that is from 2 to 27: skin's by that alone, cloth's and metal's by whichever a second number says.
+        const bool glints = fighter && reads(body, 4, 0) && reads(body, 8, 3), wide = fighter && body.find("0x3F8A3D71u") != std::string_view::npos;
+        const bool numbered = body.find("cbp4.v[0u].w") != std::string_view::npos;
+        std::string gloss = "10.0";
+        if (glints) {
+            const std::string shine = wide ? picture_place(s, 2) : std::string();
+            gloss = "uintBitsToFloat(cbp4.v[0u].w)";
+            if (!shine.empty()) {
+                const std::string own = "(1.08 - texture(tex2, " + shine + ").w) * 25.0";
+                gloss = numbered ? "mix(" + gloss + ", " + own + ", uintBitsToFloat(cbp4.v[6u].w))" : own;
+            }
+            gloss = "clamp(" + gloss + ", 2.0, 40.0)";
+        }
+        form += std::string("const bool kTlGlints = ") + (glints ? "true" : "false") + ";\nfloat tl_gloss() { return " + gloss + "; }\n";
+        // In the alpha of its mirror cubes the title keeps a painted highlight, soft all round, and raises it, times a
+        // number of the stage's that may be over 1, to that same power. Here it is what the mirror shows: a lamp, or
+        // nothing. That is right on an eye, on metal and on polished leather, where the lamp's edge is soft
+        // (TL_SOFT_LAMPS). Skin is no mirror (its exponent is 2 to 5): there it was a pale patch with a hard edge, on a
+        // neck, a brow, a thigh. The lamps have their highlight on it as it is: none.
+        const bool bare = wide && !numbered;
+        form += std::string("float tl_highlight(vec3 there) { return ") + (bare ? "0.0" : "min(tl_top(there), 1.0)") +
+                (!bare && reads(body, 6, 17) && reads(body, 6, 22) ? " / max(max(uintBitsToFloat(cbp6.v[17u].w), uintBitsToFloat(cbp6.v[22u].w)), 1.0)" : "") + "; }\n";
         const bool grazes = fighter && s.find("    o0 = ", main_at(s)) != std::string::npos;
         form += grazes ? "const bool kTlGrazes = true;\n" : "const bool kTlGrazes = false;\n";
-        const std::string at = first_picture(s);
+        const std::string at = picture_place(s, 0);
         form += at.empty() ? std::string("float tl_back() { return 0.3; }\n")
                            : "float tl_back() { return min(0.85, pow(tl_bright(texture(tex0, " + at + ", 2.0).xyz), 2.2) + 0.1); }\n";
         replace_all(s, "cbp8.v[0u]", "tl_way");
@@ -1676,7 +1701,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp6.v[17u].z", "0x3F800000u");
             replace_all(s, "cbp4.v[0u]", "tl_glints(cbp4.v[0u])");
         }
-        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + thrown + std::string(kMeans) + std::string(kLook) + form + std::string(kMoving) +
+        s.insert(main_at(s), std::string(wide ? "#define TL_SOFT_LAMPS\n" : "") + std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + thrown + std::string(kMeans) + std::string(kLook) + form + std::string(kMoving) +
                                   (by == LitBy::kGlowing ? std::string(kGlowing) : std::string()));
         if (count(std::string_view(s).substr(main_at(s)), "tl_mirrored(") == 1 && s.find("    o0 = ", main_at(s)) != std::string::npos) {
             mirror_last(s);
