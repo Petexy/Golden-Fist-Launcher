@@ -282,10 +282,11 @@ Wii U game's two frames before acting on a button (off by default), and
 whether the picture fills a screen that is not 16:9 (Picture: Fill the
 screen, the default, or 16:9 with black bars), and how much detail the
 [fighters you added](ADDING_FIGHTERS.md) are drawn with (Added fighters'
-detail: Full, the default on a PC, or Reduced, the default on a phone:
+detail: Standard, the default on a PC; Reduced, the default on a phone:
 lighter models, leaving out only detail that cannot be seen, for phones
-whose graphics chip is the limit; their moves and hits stay exactly the
-same), and whether Arctic Dream has its deep snow, which the fighters' steps
+whose graphics chip is the limit; or Improved: sharper, with larger textures
+and finer models, which takes more graphics memory and disk space; their
+moves and hits stay exactly the same), and whether Arctic Dream has its deep snow, which the fighters' steps
 and falls push through (Deep snow: on by default on a PC; off on a phone,
 where only the High graphics turn it on; off, the stage keeps the flat snow
 of the Wii U game), and whether the fighters you pick stand on the select
@@ -313,7 +314,7 @@ input_delay = no            # yes: two frames between a button press and the gam
 async_shaders = no          # yes: shaders compile in the background; new things may appear a few frames late
 precompile_shaders = yes    # yes: the launcher prepares the shaders seen on this PC before the game starts (also after a game update)
 picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
-fighter_detail = full       # full, or reduced: added fighters with lighter models that look the same (phones: reduced)
+fighter_detail = standard   # how added fighters are drawn: reduced: lighter models that look the same (phones), standard, or improved: sharper, with more graphics memory
 deep_snow = yes             # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)
 select_models = yes         # yes: picked fighters stand on the select and VS screens as 3D models, with their taunt; no: their pictures only
 dlss5 = off                 # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Radeon RX 9000 series) once the launcher has got it (computers)
@@ -322,7 +323,8 @@ ray_tracing = off           # off, low or high: the fights lit by rays from each
 
 The game reads it when it starts, so a change made here or in the launcher
 applies the next time; what you change [in the game's own
-OPTIONS](#in-the-games-own-options) applies at once and is saved here. (The
+OPTIONS](#in-the-games-own-options) applies at once and is saved here. (Up to
+0.11.0 `fighter_detail`'s `standard` was called `full`, which still works. The
 file also has a line `interpolation = yes` or `no`: what versions before
 0.11.0, which have no `frame_rate`, read as 120 or 60. A file with that line
 alone keeps its choice.) The
@@ -346,6 +348,8 @@ Left and right change a value. A moment after the last press it is in use and
 saved in `display.ini`, so the launcher shows it too; the picture may stand
 still for part of a second. Ray tracing, Added fighters' detail and Deep snow
 show in the next fight, 3D Fighters on Select on the next select screen.
+Added fighters' detail to or from Improved counts from the next start of the
+game, as the line under it says.
 DEFAULT, the last row, puts back the defaults of its
 screen. A value in green is the default, yellow another.
 
@@ -405,7 +409,7 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 | `TTT2_EXTRA_FRAMES=drawn/fsr` | the frames between the game's 60: drawn, or made by AMD FSR 3 frame generation (default from `display.ini`: drawn; computers) |
 | `TTT2_FULLSCREEN=1` | start fullscreen (another value: in a window) |
 | `TTT2_PICTURE=fill/16:9` | on a screen that is not 16:9: the game's picture fills it, or stays 16:9 with black bars (default from `display.ini`: fill) |
-| `TTT2_FIGHTER_DETAIL=full/reduced` | added fighters drawn with all their polygons, or without those that can go within 1 mm of their shape (default from `display.ini`: full) |
+| `TTT2_FIGHTER_DETAIL=standard/reduced/improved` | added fighters drawn with all their polygons, without those that can go within 1 mm of their shape, or from the improved models of those that have them (default from `display.ini`: standard) |
 | `TTT2_DEEP_SNOW=0/1` | Arctic Dream without or with its deep snow (default from `display.ini`: with it; phones: without) |
 | `TTT2_SELECT_MODELS=0/1` | the select screen with the picked fighters' pictures only, or with the fighters as 3D models (default from `display.ini`: with them) |
 | `TTT2_DLSS5=0/1` | without or with [Neural Rendering (DLSS 5)](LAUNCHER.md#neural-rendering-dlss-5) (default from `display.ini`: without; computers with RDNA 4, the AMD Radeon RX 9000 series) |

@@ -9,9 +9,9 @@ int main() {
     // their effects' room (60 MiB, title/effect_room.h) taken before.
     constexpr uint32_t measured = 911 * kMiB + 765 * 1024;
     assert(heap(measured) == kTitleHeap + kMore);
-    // The fullest matches measured fill the title's own heap: Clive against Clive needs all of the 384 MiB and more.
-    assert(heap(measured) >= kTitleHeap + kNeeded + 64 * kMiB);
-    // Everything else the title loads needs 238 MiB of MEM2, 281 with texture files three times as large.
+    // The fullest match measured: four Improved fighters on the fullest stage while it loads need 471 MiB of the heap
+    // and 281 MiB of the rest of MEM2.
+    assert(heap(measured) >= 471 * kMiB + 64 * kMiB);
     assert(measured - heap(measured) >= 281 * kMiB + 64 * kMiB);
 
     // Less room (packs with very many effects): the rest is kept, the heap gets what is left, whole MiB.
@@ -23,5 +23,12 @@ int main() {
     assert(heap(kTitleHeap) == kTitleHeap && heap(0) == kTitleHeap);
     // Within MEM2 always.
     for (uint32_t room = kTitleHeap; room < 1024 * kMiB; room += 7 * kMiB + 3) assert(heap(room) <= room);
+
+    // The buffers the fighters are skinned into: 28 MiB of the title's for four, 80 bytes a vertex, four fighters in one.
+    constexpr uint32_t title = 28 * kMiB, buffers = 4, vertex = 80;
+    assert(skinning(false) == 3); // (Standard and Reduced: as before)
+    assert(uint64_t{skinning(false)} * title / buffers / vertex >= 249000);      // Standard's heaviest four
+    assert(uint64_t{skinning(true)} * title / buffers / vertex >= 4 * 80000);    // Improved ones
+    assert(uint64_t{skinning(false)} * title / buffers / vertex < 4 * 80000);    // .. which the smaller do not hold
     return 0;
 }

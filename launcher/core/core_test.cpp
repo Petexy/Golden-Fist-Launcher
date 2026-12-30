@@ -123,7 +123,7 @@ void test_status() {
         "packs_folder": "/d/ttt2/characters", "future": {"x": 1},
         "movesets": {"folder": "/m", "heihachi": false}, "game": {"path": null, "error": "not a game"},
         "fighters": [{"name": "kazumi", "display": "Kazumi Mishima", "dlc": null, "installed": true,
-                      "moveset_saved": true, "outfits": 9, "outfits_added": true},
+                      "moveset_saved": true, "outfits": 9, "outfits_added": true, "improved": false},
                      {"name": "eliza", "display": "Eliza", "dlc": 592370, "installed": false, "moveset_saved": false},
                      {"name": "chloe", "display": "Lucky Chloe", "dlc": null, "installed": true, "outdated": true,
                       "update": true, "moveset_saved": true},
@@ -163,6 +163,7 @@ void test_status() {
         check(!chloe.update, "status: an outdated pack is to add again, not to update");
         check(!noctis.installed && !noctis.outdated && !noctis.added(), "status: outdated without a pack is not");
         check(kazumi.outfits == 9 && kazumi.outfits_added, "status: outfits");
+        check(!kazumi.improved && geese.improved && eliza.improved, "status: a pack said to have no improved models");
         check(eliza.outfits == 0 && !eliza.outfits_added && !chloe.outfits_added, "status: no \"outfits\": none");
         check(!geese.needs_game, "status: a pack whose shared pictures need no game");
         check(kazumi.needs_game && !eliza.needs_game && !chloe.needs_game,

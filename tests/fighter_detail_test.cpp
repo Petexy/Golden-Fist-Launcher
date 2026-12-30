@@ -462,17 +462,25 @@ int main() {
     ::setenv("XDG_CONFIG_HOME", "/nonexistent", 1); // (never the player's display.ini)
     ::unsetenv("TTT2_FIGHTER_DETAIL");
     display::Settings settings;
-    settings.fighter_detail = display::FighterDetail::kFull;
+    settings.fighter_detail = display::FighterDetail::kStandard;
     display::request(settings);
-    check(!fd::on() && !fd::take_choice(), "full at the start");
+    check(!fd::on() && !fd::take_choice(), "standard at the start");
     settings.fighter_detail = display::FighterDetail::kReduced;
     display::request(settings);
     check(!fd::on(), "a choice is not taken by itself");
     check(fd::take_choice() && fd::on() && !fd::take_choice(), "reduced once taken, and taken once");
-    ::setenv("TTT2_FIGHTER_DETAIL", "full", 1);
+    ::setenv("TTT2_FIGHTER_DETAIL", "standard", 1);
     check(fd::on() && fd::take_choice() && !fd::on(), "the environment's over the choice");
+    ::setenv("TTT2_FIGHTER_DETAIL", "full", 1);
+    check(!fd::take_choice() && !fd::on(), "... by standard's name before 0.12.0 too");
     ::unsetenv("TTT2_FIGHTER_DETAIL");
     check(fd::take_choice() && fd::on(), "the choice again without it");
+    settings.fighter_detail = display::FighterDetail::kImproved;
+    display::request(settings);
+    check(!fd::take_choice() && fd::on() && !fd::improved(), "the improved models come with the next start");
+    settings.fighter_detail = display::FighterDetail::kStandard;
+    display::request(settings);
+    check(fd::take_choice() && !fd::on(), "standard after it at once");
     std::promise<void> first;
     fd::prepare_in_background({}, [&] { first.set_value(); });
     first.get_future().wait();

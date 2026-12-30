@@ -229,7 +229,7 @@ void display(const fs::path& scratch) {
     CHECK(d.settings().upscale_to == display::Resolution::kAuto && !d.moved()); // (Automatic never moves)
     CHECK_EQ(display_summary(d.settings()),
              std::string("display.ini: fullscreen no, resolution 5120x2880, frame rate 60, input delay no, "
-                         "shaders in the background no, shaders prepared yes, picture fill, fighters' detail full, "
+                         "shaders in the background no, shaders prepared yes, picture fill, fighters' detail standard, "
                          "deep snow yes, 3D fighters on select yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn, "
                          "Neural Rendering off, ray tracing off"));
     CHECK(d.set("extra-frames", 1) && !d.set("extra-frames", 2));
@@ -4123,6 +4123,57 @@ void ray_tracing(const fs::path& golden, const fs::path& scratch) {
     }
 }
 
+// Settings > Display's Added fighters' detail: Reduced, Standard and Improved, by the names players see and the file's;
+// a file from before 0.12.0, which called Standard full; and with Improved what the fighters without improved models need.
+void fighters_detail(const fs::path& golden, const fs::path& scratch) {
+    current = "added fighters' detail";
+    const json::Value installed = fixture(golden, "installed");
+    replay(installed, Caps::linux_caps(), scratch / "d", {0, [&](Harness& h) {
+        const fs::path file = scratch / "d/display.ini";
+        const auto row = [&]() -> SettingRow {
+            const View v = h.model.view();
+            for (const SettingRow& r : v.settings->display)
+                if (r.control.id == "fighter-detail") return r;
+            return {};
+        };
+        h.model.activate("settings", h.now);
+        CHECK((row().control.choices == std::vector<std::string>{"Reduced", "Standard", "Improved"}));
+        CHECK_EQ(row().control.describe.state, std::string("Standard"));
+        std::ofstream(file) << "fighter_detail = full  # full, or reduced\n";
+        h.model.activate("settings", h.now);
+        CHECK(h.model.view().settings->display_notes.empty());
+        CHECK_EQ(row().control.describe.state, std::string("Standard"));
+        const auto written = [&](int value, const char* name) {
+            h.model.choose("fighter-detail", value, h.now);
+            return read(file).find(std::string("\nfighter_detail = ") + name + "  # ") != std::string::npos &&
+                   row().control.chosen == value;
+        };
+        CHECK(written(0, "reduced") && written(1, "standard") && written(2, "improved"));
+        // What the fighters added before Improved need: an update here, or a new export from the computer with the games.
+        std::vector<Fighter>& fighters = h.model.mutable_facts().status->fighters;
+        for (Fighter& f : fighters) f.improved = true;
+        CHECK(row().notes.empty());
+        for (Fighter& f : fighters) {
+            if (f.name != "josie" && f.name != "lucky_chloe" && f.name != "kazumi") continue;
+            f.improved = f.reexport = false;
+            f.update = f.update_pack = f.name != "kazumi"; // (his pack made now without any: nothing an update would bring)
+        }
+        SettingRow r = row();
+        CHECK(r.notes.size() == 1 && r.control.describe.more.size() == 1);
+        CHECK_EQ(r.notes.at(0).text, std::string("2 fighters have no improved models yet and look as with Standard: "
+                                                 "update them under Fighters."));
+        for (Fighter& f : fighters) {
+            if (f.name != "josie") continue;
+            f.update = f.update_pack = false;
+            f.reexport = true;
+        }
+        r = row();
+        CHECK(r.notes.size() == 2 && r.notes[0].text.starts_with("1 fighter has no improved model yet") &&
+              r.notes[1].text.find("export them to a file again there") != std::string::npos);
+        CHECK(written(1, "standard") && row().notes.empty());
+    }});
+}
+
 // Android: what the app's GPU check says of Ray tracing, for the driver the game takes, in the game's place.
 void gpu_report() {
     current = "gpu report";
@@ -4591,6 +4642,7 @@ void units(const fs::path& golden, const fs::path& scratch) {
     game_settings(golden, scratch / "game");
     upscaling(golden, scratch / "upscaling");
     ray_tracing(golden, scratch / "rays");
+    fighters_detail(golden, scratch / "detail");
     gpu_report();
     phone_ray_tracing(golden, scratch / "phone-rays");
     dlss5(golden, scratch / "dlss5");

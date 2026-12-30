@@ -95,17 +95,17 @@ def _like(a, shape):
     return np.asarray(Image.fromarray(a.astype(np.float32)).resize((shape[1], shape[0]), Image.BOX))
 
 
-def surface7(eff, textures):
+def surface7(eff, textures, size=SIZE):
     """A Tekken 7 material's (roughness, metal, specular (1: plain)), each (H, W) in 0..1. M_CH_Base_met_nopat (Noctis's
     outfit) has all three in its specular map: R the specular (0.3 of plain on the dark studs of his pockets, white dots
     without it), G the metal, B the roughness. A metal all but smooth (Josie's collar, roughness 0.01, the only one)
     shows a point of light and the dark room in its own colour; TTT2's broad white highlight at full strength made its
-    dark gold (168 86 38 in Tekken 7) a pale 204 165 110: the smoother, the less of it."""
+    dark gold (168 86 38 in Tekken 7) a pale 204 165 110: the smoother, the less of it. size: no side over it."""
     t, s = eff['textures'], eff['scalars']
     low, high = s.get('RoughnessMin', 0.0), s.get('RoughnessMax', 1.0)
 
     def channel(path, i):
-        return _sized(textures.get(path)[0][..., i].astype(np.float32) / 255.0)
+        return _sized(textures.get(path)[0][..., i].astype(np.float32) / 255.0, size)
     own = channel(t['specluar'], 0) if textures.exists(t.get('specluar')) else None
     if '_met_nopat' in (eff['base'] or '') and own is not None:
         rough, metal = channel(t['specluar'], 2), channel(t['specluar'], 1)

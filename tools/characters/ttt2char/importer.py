@@ -17,7 +17,7 @@ import struct
 import time
 import types
 
-from . import InputError, pack, shared, source as sources
+from . import InputError, improved, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
 from .convert import art, chains, cloth, effects as fx, face, farlines, gauge, idmaps, itemdb, model, move_overrides, movelist, \
     movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, snakes8, sounds, subtitles, summons8, \
@@ -382,15 +382,15 @@ def _donor_effects(d, donor_xml):
 
 
 def phases_of(d, make_outfits, progress):
-    """The Phases of fighter d's import from Tekken 7 or 8 (seconds as a Tekken 7 fighter's take: the model most, then
-    each preset outfit)."""
+    """The Phases of fighter d's import from Tekken 7 or 8 (seconds as a Tekken 7 fighter's take: the model most, a
+    third of it for the improved one, then each preset outfit)."""
     presets = len(getattr(d, 'PRESETS', ())) if make_outfits else 0
-    return Phases(progress, [('reading', 'reading', 1), ('model', 'model', 30)] +
+    return Phases(progress, [('reading', 'reading', 1), ('model', 'model', 45)] +
                   ([('tiger', 'model', 2)] if getattr(d, 'TIGER', None) else []) +
                   [('pictures', 'pictures', 7), ('voice', 'voice', 10), ('moves', 'moves', 15)] +
                   ([('gauge', 'moves', 3)] if gauge.of(d) else []) +
-                  ([('outfits', 'outfits', 12 * presets)] if presets else []) +
-                  ([('wardrobe', 'outfits', 10)] if wardrobe.source_of(d) is not None else []) +
+                  ([('outfits', 'outfits', 17 * presets)] if presets else []) +
+                  ([('wardrobe', 'outfits', 12)] if wardrobe.source_of(d) is not None else []) +
                   [('writing', 'writing', 3)])
 
 
@@ -447,9 +447,11 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                                   for c in (getattr(d, 'TEKKEN8', None) or {}).get('bone_chains', ())):
         from .tekken8 import cloth as cloth8
         stance8 = cloth8.stance(source.store, d, saved8[0], saved8[1])
+    better = {}                     # its improved model (improved.py), from the same reading of its game
     nud, nut, bon, palettes, cloth_springs = model.convert(source, archives, d, slot,
                                                            log=lambda s: log('         ' + s.strip()),
-                                                           standing=standing, weapons=weapons8, stance8=stance8)
+                                                           standing=standing, weapons=weapons8, stance8=stance8,
+                                                           improved=better)
     donor_xml = archives.read_name(d.DONOR + '.xml')
     effect_files, _, _ = fx.copy_files(archives, d.DONOR, _donor_effects(d, donor_xml), {},
                                        log=lambda s: log('         ' + s))
@@ -568,6 +570,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                 lids['own'], d.DONOR, lids['donor'], lids['lower'])) if lids else ''))
 
     contents = {'.xml': xml, '.nud': nud, '.nut': nut, '.bon': bon, '.moveset': moves, '.motion': motions}
+    contents.update((improved.FOLDER + d.CODE + end, data) for end, data in better.items())
     contents.update(banks)
     contents.update(pictures)
     contents.update(shared.source_files(source, d, clips))      # (so that shared/ is made again without its game)
@@ -595,12 +598,13 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                                    lambda bon, cloth_springs: spring_file(archives, d, bon, cloth_springs),
                                    (nud, nut, bon, mop), standing=standing,
                                    log=lambda s: log('         ' + s.strip()), reference_bon=bon,
-                                   progress=lambda i, n: phases('outfits', i, n)))
+                                   progress=lambda i, n: phases('outfits', i, n), improved=better))
         outfit_codes = [c for c in outfits.codes(d) if c + '.nud' in contents]     # (but presets left out)
     if wardrobe.source_of(d) is not None:
         phases('wardrobe')
         step('wardrobe: the Customize outfits of Tekken Tag Tournament 2 fitted to %s' % d.NAME)
         contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
+    contents = improved.finished(contents, d.CODE, outfit_codes)
     gauge_sound = effects.number(gauge.full_sound(d)) if effects and gauge.full_sound(d) else None
     # (a Tekken 8 fighter's own command list keeps Tekken 8's Polish in TTT2's Chinese place: the pack says so)
     command_languages = movelist8.COMMAND_LANGUAGES if game_of(d) == 'tekken8' and mvl is not None else ()

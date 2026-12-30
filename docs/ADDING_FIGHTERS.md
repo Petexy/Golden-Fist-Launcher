@@ -210,6 +210,14 @@ feels when its graphics chip is the limit: Settings > Display > **Added fighters
 detail** draws them with lighter models, leaving out only detail that cannot be seen
 (Reduced, a phone's default; moves and hits stay exactly the same).
 
+The same setting's **Improved** draws them sharper than Standard, with larger
+textures and finer models from the same game files. It takes more graphics memory
+and counts from the next start of the game. Its files are made with every fighter
+and are a third to a half of what one takes on disk: about 80 MB in all without
+extra outfits, up to 420 MB with all of them. A fighter added before there was
+Improved looks as with Standard until you **Update** it; the launcher says how many
+do.
+
 How the importer converts them: [ARCHITECTURE.md](ARCHITECTURE.md#added-fighters).
 
 ## Bound moves

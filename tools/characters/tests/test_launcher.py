@@ -104,7 +104,7 @@ class Status(unittest.TestCase):
                                                   'installed': False, 'outdated': False, 'newer': False,
                                                   'update': False, 'without_subtitles': False,
                                                   'partial_subtitles': False, 'moveset_saved': False, 'outfits': 9, 'outfits_added': False,
-                                                  'needs_game': False, 'subtitles_saved': False, 'update_pack': False,
+                                                  'improved': False, 'needs_game': False, 'subtitles_saved': False, 'update_pack': False,
                                                   'unshared': False, 'game_here': False, 'reexport': False,
                                                   'export': False,
                                                   'export_error': None})
@@ -157,6 +157,14 @@ class Status(unittest.TestCase):
                 f.write('outfits = kza kzb\n')
             fighters = {f['name']: f for f in launcher.status(install, os.path.join(d, 'movesets'))['fighters']}
             self.assertTrue(fighters['kazumi']['outfits_added'])
+            self.assertFalse(fighters['kazumi']['improved'])
+            write(os.path.join(d, 'packs', 'kzm', 'improved', 'kzm.nud'))
+            fighters = {f['name']: f for f in launcher.status(install, os.path.join(d, 'movesets'))['fighters']}
+            self.assertTrue(fighters['kazumi']['improved'])
+            self.assertFalse(fighters['gon']['improved'])                   # (not added)
+            made_pack(os.path.join(d, 'packs'), 'gon', 5)
+            fighters = {f['name']: f for f in launcher.status(install, os.path.join(d, 'movesets'))['fighters']}
+            self.assertTrue(fighters['gon']['improved'])                    # (no sharper models to miss)
 
     def test_a_pack_made_without_its_subtitles(self):
         """A Tekken 7 fighter's subtitles not saved: status says so; a pack made without them is one to update."""

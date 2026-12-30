@@ -277,8 +277,8 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, picture.begin(), picture.end());
         break;
     }
-    // I16 Display's Added fighters' detail (display.ini's fighter_detail: Full or Reduced) after 120 fps. (No case's
-    // display.ini has one: Full.)
+    // I16 Display's Added fighters' detail (display.ini's fighter_detail: Reduced, Standard or Improved) after 120
+    // fps. (No case's display.ini has one: Standard.)
     for (size_t i = 0; i < settings.size(); ++i) {
         const Element& e = settings[i];
         if (e.kind != "switch" || !e.text.count("id") || e.text.at("id") != "interpolation") continue;
@@ -287,11 +287,12 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
             {"label", {{"t", "Added fighters' detail"}}, {}},
             {"label",
              {{"t", "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) with lighter models, "
-                    "leaving out only detail that cannot be seen: for phones whose graphics chip is the limit. Moves "
-                    "and hits stay exactly the same."},
+                    "leaving out only detail that cannot be seen: for phones whose graphics chip is the limit. "
+                    "Improved draws them sharper, with larger textures and finer models, and takes more graphics "
+                    "memory and disk space. Moves and hits stay exactly the same."},
               {"tone", "dim"}},
              {}},
-            {"choice", {{"id", "fighter-detail"}, {"t", "Full"}}, {{"s", selectable}}}};
+            {"choice", {{"id", "fighter-detail"}, {"t", "Standard"}}, {{"s", selectable}}}};
         settings.insert(settings.begin() + static_cast<long>(i) + 1, detail.begin(), detail.end());
         break;
     }
@@ -753,7 +754,8 @@ const TkDifference kTkDifferences[] = {
     {false, "settings",
      "Added fighters' detail|Reduced draws the fighters you added \\(from Tekken 7, Tekken 8 and others\\) with "
      "lighter models, leaving out only detail that cannot be seen: for phones whose graphics chip is the limit\\. "
-     "Moves and hits stay exactly the same\\.|Full",
+     "Improved draws them sharper, with larger textures and finer models, and takes more graphics memory and disk "
+     "space\\. Moves and hits stay exactly the same\\.|Standard",
      "I16"},
     // I20 Display's Extra frames.
     {false, "settings",

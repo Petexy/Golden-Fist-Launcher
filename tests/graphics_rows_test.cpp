@@ -51,6 +51,17 @@ void test_values() {
     }
 }
 
+// Added fighters' detail, from the least to the most, in the words of the launcher.
+void test_detail() {
+    language::set(cafe::host::game::kLanguages[0]);
+    const graphics::Choices choices{Settings{}};
+    check(graphics::values(Row::kFighterDetail, choices) == std::vector<std::string>{"REDUCED", "STANDARD", "IMPROVED"},
+          "reduced, standard, improved");
+    Settings s;
+    s.fighter_detail = FighterDetail::kStandard;
+    check(graphics::value_of(Row::kFighterDetail, choices, s) == 1, "standard in the middle");
+}
+
 void test_own_values() {
     Settings start;
     start.upscaler = Upscaler::kBilinear;
@@ -151,6 +162,19 @@ void test_locks() {
     f.upscaler = Upscaler::kOff;
     check(locked(Row::kUpscaleTo) && locked(Row::kSharpness), "TTT2_UPSCALER counts for the rows beside it");
     f.upscaler.reset();
+    s.fighter_detail = FighterDetail::kStandard;
+    const std::string detail = line(Row::kFighterDetail);
+    s.fighter_detail = FighterDetail::kReduced;
+    check(line(Row::kFighterDetail) == detail, "reduced and standard at once");
+    s.fighter_detail = FighterDetail::kImproved;
+    check(line(Row::kFighterDetail).find("next start") != std::string::npos &&
+              line(Row::kFighterDetail).find("graphics memory") != std::string::npos && !locked(Row::kFighterDetail),
+          "improved with the next start, and what it takes");
+    f.improved_now = true;
+    check(line(Row::kFighterDetail) == detail, "nothing to wait for once the game has started with it");
+    s.fighter_detail = FighterDetail::kReduced;
+    check(line(Row::kFighterDetail).find("next start") != std::string::npos && !locked(Row::kFighterDetail),
+          "and away from it with the next start too");
     f.variables.emplace_back(Row::kFrameRate, "TTT2_FPS");
     check(locked(Row::kFrameRate) && line(Row::kFrameRate).find("TTT2_FPS") != std::string::npos, "the environment's value counts");
 }
@@ -189,6 +213,8 @@ void test_texts() {
         f.hz = 60;
         s.frame_rate = 60;
         f.rays_lack = "VK_KHR_ray_query";
+        s.fighter_detail = FighterDetail::kImproved;
+        say(Row::kFighterDetail, s, f);
         say(Row::kUpscaleTo, s, f);
         say(Row::kExtraFrames, s, f);
         say(Row::kRayTracing, s, f);
@@ -245,6 +271,7 @@ void test_texts() {
 
 int main() {
     test_values();
+    test_detail();
     test_own_values();
     test_sizes();
     test_locks();

@@ -618,7 +618,8 @@ class Launcher(unittest.TestCase):
                                              'outdated': False, 'newer': False, 'update': False,
                                              'without_subtitles': False, 'partial_subtitles': False,
                                              'moveset_saved': False, 'outfits': 0, 'outfits_added': False,
-                                             'needs_game': False, 'stand_in': False, 'game': 'tekken8',
+                                             'improved': False, 'needs_game': False, 'stand_in': False,
+                                             'game': 'tekken8',
                                              'update_pack': False, 'unshared': False, 'game_here': False,
                                              'reexport': False,
                                              'export': False, 'export_error': None})

@@ -18,6 +18,8 @@ each, their blossoms as squares.
 
 What a fight has room for is less than all clothes ask for: model.TextureBank.fit halves what has the most bytes for its
 surface until a fighter fits (model.TEXTURE_BUDGET), so what is left is spread as evenly over the body as it can be.
+An Improved fighter's clothes ask for twice as much (FINER_TEXELS) and have more room (model.IMPROVED_TEXTURES); its
+face, hair and skin are the same.
 """
 import math
 
@@ -28,6 +30,11 @@ MOST = 1024                     # a cloth's texture at most, on its longest side
 LEAST = 128                     # and at least (what its uvs leave of a small piece's map is a part of it)
 FINE = 3.0                      # a face's and hair's, 512 at most (model.MAX_TEX): halved while this is left (a
                                 # moustache, an eye's gloss, a brow of 9-20; TTT2's own faces 1.3)
+FINER_TEXELS, FINER_MOST = 1.6, 2048    # a cloth's in an Improved fighter (improved.py): twice as fine, and as large
+                                # as its game's own
+CANVAS = 1024                   # but its colour, player 2's mask and its shine: before a fighter is drawn the title
+                                # colours every colour texture on one canvas of this size (sub_06A5EC24), and of a
+                                # larger one shows the first quarter four times over
 STEPS = 64                      # windows: their edges lie on this part of a picture (whole texels from 64 on) ..
 AROUND = 1 / 64                 # .. and this much of it stays round what is shown (the filter and the mips reach there)
 

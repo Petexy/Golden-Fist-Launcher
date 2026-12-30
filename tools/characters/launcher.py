@@ -26,8 +26,10 @@ an older importer's ("outdated": the game does not load it; adding the fighter a
 the pack the game loads misses what importing the fighter now gives ("update": an older revision, pack.revision;
 adding them again replaces it), whether its moveset is saved, how many preset outfits adding it can make
 ("outfits", 0 for none: import_character.py --outfits), whether the pack the game loads has them
-("outfits_added") and whether what the packs share needs its game when it is made again, at every fighter added or
-removed ("needs_game": its pack, an older version's, keeps no copy of its pictures and name call, and, when its game
+("outfits_added"), whether it has its improved models ("improved": Added fighters' detail on Improved draws them;
+a pack made before them has none; true for a Tekken 3 fighter's, whose models come no sharper) and whether what the
+packs share needs its game when it is made again, at every fighter added or removed
+("needs_game": its pack, an older version's, keeps no copy of its pictures and name call, and, when its game
 cannot be read, the shared/ there has none of its pictures either), whether what the packs share was made for the
 pack the game loads as it is now ("unshared" true when not: adding or updating them was stopped before it was made
 again, so the game shows them without their pictures or with their earlier pack's; "update" is true then too, and
@@ -325,6 +327,7 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
                    'moveset_saved': tekken8_fighter or tekken3_fighter or d.TEKKEN7_ID in saved,
                    'outfits': len(getattr(d, 'PRESETS', ())),
                    'outfits_added': d.CODE in loaded and loaded[d.CODE]['outfits'] > 0,
+                   'improved': d.CODE in loaded and (tekken3_fighter or pack.has_improved(loaded[d.CODE]['path'], d.CODE)),
                    'needs_game': d.CODE in copyless and d.CODE not in held}
         if tekken8_fighter:
             own = getattr(d, 'MOVESET_SOURCE', None) == 'tekken8'       # (importer.converts_tekken8, without numpy)

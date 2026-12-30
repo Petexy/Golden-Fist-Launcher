@@ -102,6 +102,7 @@ class Textures:
     def __init__(self, store, max_size=BAKE_SIZE, direct_size=DIRECT_SIZE):
         self.store, self.max_size, self.direct_size = store, max_size, direct_size
         self._cache = {}
+        self._sizes = {}                # path -> its mips' (w, h)
         self._exists = {}
 
     def exists(self, path):
@@ -116,8 +117,15 @@ class Textures:
         key = (path, max_size or self.max_size)
         if key not in self._cache:
             t = texture.Texture2D(self.store, package_of(path))
+            self._sizes[path] = [(m.width, m.height) for m in t.mips]
             self._cache[key] = (t.decode(key[1]), t.srgb)
         return self._cache[key]
+
+    def size(self, path, max_size):
+        """The (w, h) of the mip image() takes, which is not decoded for it."""
+        if path not in self._sizes:
+            self._sizes[path] = [(m.width, m.height) for m in texture.Texture2D(self.store, package_of(path)).mips]
+        return next((s for s in self._sizes[path] if max(s) <= max_size), self._sizes[path][-1])
 
     def get(self, path, max_size=None):
         """-> (RGBA uint8 array, sRGB flag) of a texture copied as it is (TTT2 keeps 512 at most)"""

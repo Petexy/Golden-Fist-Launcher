@@ -62,6 +62,11 @@ struct Fighter {
     int outfits = 0;
     // Their pack in the game has its outfits. (Only with `added()`.)
     bool outfits_added = false;
+    // Their pack in the game has their improved models, which Added fighters'
+    // detail draws on Improved; one made before there were any has none. An
+    // older importer says nothing: true (nothing to tell). (Only with
+    // `added()`.)
+    bool improved = true;
     // What all added characters share needs their game whenever it is made
     // again (a character added or removed): their pack, made by an older
     // version, keeps no copy of their pictures and name call, and, their game

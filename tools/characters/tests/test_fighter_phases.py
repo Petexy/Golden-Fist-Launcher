@@ -94,7 +94,7 @@ class PhasesTest(unittest.TestCase):
         d = definition(with_presets[0])
         made = importer.phases_of(d, True, None)
         bare = importer.phases_of(d, False, None)
-        self.assertEqual(dict((k, w) for k, _, w in made.parts)['outfits'], 120 * len(d.PRESETS))
+        self.assertEqual(dict((k, w) for k, _, w in made.parts)['outfits'], 170 * len(d.PRESETS))
         self.assertNotIn('outfits', [k for k, _, _ in bare.parts])
 
 

@@ -6,7 +6,7 @@ import types
 from pathlib import Path
 import numpy as np
 
-from . import art, chains, face, model, tiger, weapons
+from . import art, chains, face, model, tiger, wardrobe, weapons
 from ..tekken7.material import short_ref
 from ..tekken7.pak import EncryptedError
 from ..ttt2 import bone, nud, nut
@@ -17,6 +17,8 @@ TEXTURE_STRIDE = 16
 # the bytes of an outfit's textures a fight loads, at most (the base body's: model.TEXTURE_BUDGET): a little less, for
 # up to fourteen of them lie on the disk (Kazumi with her nine 178 MB, Katarina with her ten 172)
 TEXTURE_BUDGET = 8 << 20
+IMPROVED_TEXTURES = 16 << 20    # and of its improved model's (the base body's: model.IMPROVED_TEXTURES), for the same
+                                # reason: a pack of more than 500 MB cannot be exported (fighterfile.MAX_PACK)
 # Pack metadata persists these codes: never derive them from roster ordering.
 PREFIXES = {
     'kzm': 'kz', 'dnc': 'ob', 'elz': 'oc', 'ita': 'od', 'mrx': 'oe',
@@ -151,7 +153,7 @@ def relocate(model_bytes, texture_bytes, first):
 
 
 def build(paks, archives, rpx, base, slot, xml, springs, body, standing=None, log=print, reference_bon=None, cached=None,
-          progress=None):
+          progress=None, improved=None):
     """Build complete preset bodies and previews, sharing the base fighter's gameplay.
 
     springs(bon, cloth springs) -> a body's spring entries (.mop) or None (importer.spring_file); body: the base
@@ -159,7 +161,8 @@ def build(paks, archives, rpx, base, slot, xml, springs, body, standing=None, lo
     fighter's: the presets made here have none); standing: the pose the cloth rests in (cloth.standing).
     A preset needing an encrypted file Tekken 7 did not hand over is left out with a warning (no files of its code).
     No installed pack is changed here. Caller writes the returned files atomically. progress(i, n): told as each
-    preset starts (i of the n made before it).
+    preset starts (i of the n made before it). improved: the base fighter's improved model ({'.nud', '.nut'}:
+    model.convert), and each preset gets one too, under improved/ (ttt2char/improved.py); None: none does.
     """
     files, previews = {}, []
     preview_suffixes = {'DefaultCos1P': '01', 'DefaultCos2P': '02'}
@@ -169,6 +172,7 @@ def build(paks, archives, rpx, base, slot, xml, springs, body, standing=None, lo
             progress(i, len(base.PRESETS))
         source_code = base.TEKKEN7_CODE.upper()
         costume = '/Game/Character/Item/Sets/%s/CS_%s_%s' % (source_code, source_code, preset)
+        better = {} if improved is not None and cached is None else None
         try:
             if cached is not None:
                 d = definition(paks, base, costume)
@@ -180,11 +184,14 @@ def build(paks, archives, rpx, base, slot, xml, springs, body, standing=None, lo
             elif costume == base.TEKKEN7['costume']:
                 d = types.SimpleNamespace(**{key: value for key, value in vars(base).items() if key.isupper()})
                 mesh, textures, skeleton, mop = body
+                better = improved
             else:
                 d = definition(paks, base, costume)
                 mesh, textures, skeleton, _, cloth_springs = model.convert(paks, archives, d, slot, log=log,
                                                                            standing=standing,
-                                                                           texture_bytes=TEXTURE_BUDGET)
+                                                                           texture_bytes=TEXTURE_BUDGET,
+                                                                           improved=better,
+                                                                           improved_bytes=IMPROVED_TEXTURES)
                 mop = springs(skeleton, cloth_springs)
             d.ART = dict(base.ART, costume=base.ART['costume'].rsplit('_', 1)[0] + '_' +
                          preview_suffixes.get(preset, getattr(base, 'PRESET_PREVIEWS', {}).get(preset, preset.upper())))
@@ -199,8 +206,12 @@ def build(paks, archives, rpx, base, slot, xml, springs, body, standing=None, lo
             raise ValueError('missing preset preview: %s' % preset)
         if reference_bon is not None:
             skeleton = face.same_joints(skeleton, reference_bon)
-        mesh, textures = relocate(mesh, textures, 0x10500000 + (slot * TEXTURE_STRIDE + i) * 0x1000)
+        first = 0x10500000 + (slot * TEXTURE_STRIDE + i) * 0x1000
+        mesh, textures = relocate(mesh, textures, first)
         files.update({code + '.nud': mesh, code + '.nut': textures, code + '.bon': skeleton, code + '.xml': xml})
+        if better:
+            finer = relocate(better['.nud'], better['.nut'], first)
+            files.update({wardrobe.IMPROVED + code + end: data for end, data in zip(('.nud', '.nut'), finer)})
         skel = bone.read(skeleton)
         if reference_bon is not None and getattr(base, 'WEAPONS', ()):
             if weapons.of_skeleton(skel, base.WEAPONS) != weapons.of_skeleton(bone.read(reference_bon), base.WEAPONS):

@@ -101,11 +101,13 @@ add_library(cafe_runtime OBJECT
     src/title/fight_camera.cpp
     src/title/fight_replay.cpp
     src/title/fighter_detail.cpp
+    src/title/improved_models.cpp
     src/title/giant_body.cpp
     src/title/framedata.cpp
     src/title/gauge.cpp
     src/title/fighter_heads.cpp
     src/title/fighter_vectors.cpp
+    src/title/graphics_room.cpp
     src/title/skinning_wait.cpp
     src/title/input_delay.cpp
     src/title/snow_field.cpp
@@ -122,7 +124,6 @@ add_library(cafe_runtime OBJECT
     src/title/select_models.cpp
     src/title/select_voice.cpp
     src/title/graphics_menu.cpp
-    src/title/graphics_room.cpp
     src/title/solo_ghost.cpp
     src/title/transformation.cpp
     src/title/warp.cpp

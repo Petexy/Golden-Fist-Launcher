@@ -27,7 +27,7 @@ namespace fighters {
 namespace fs = std::filesystem;
 
 inline constexpr const char* kKind = "golden-fist-fighters";
-inline constexpr int kVersion = 1;
+inline constexpr int kVersion = 2;
 inline constexpr uint64_t kSharedRoom = 300000000;    // bytes: shared/ made again beside the one there
 
 // A fighter of a file, as the manifest says it once checked.

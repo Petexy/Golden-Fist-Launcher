@@ -6,7 +6,7 @@ is for the player's own computers only.
 
 The file is a zip archive (deflate, zip64 where needed), NAME_END at the end of its name:
     packs/<code>/<file>        every file of each fighter's pack
-    manifest.json              {"kind": KIND, "version": VERSION, "launcher": "<version>" | null, "date": "YYYY-MM-DD",
+    manifest.json              {"kind": KIND, "version": VERSION or lower, "launcher": "<version>" | null, "date": "YYYY-MM-DD",
                                "pack_format": pack.PACK_FORMAT, "size": the bytes of all files,
                                "fighters": [{"code", "name" (the importer's), "display", "place", "donor", "format",
                                  "revision", "look", "outfits", "stand_in", "without_subtitles",
@@ -43,7 +43,8 @@ from .characters import CHARACTERS, definition
 from .texts import tr
 
 KIND = 'golden-fist-fighters'
-VERSION = 1                     # of this file format: a newer one is refused
+VERSION = 2                     # of this file format: a newer one is refused (2: packs with improved models, whose
+                                # folder older launchers do not know; a file without any is written as 1)
 NAME_END = '.fighters'
 MANIFEST = 'manifest.json'
 MAX_MANIFEST = 32 << 20         # bytes
@@ -200,7 +201,8 @@ def export(folder, names, path, launcher=None, step=lambda *words: None, log=pri
     free = free_space(where)
     if free is not None and free < sum(sizes.values()) * 0.3:       # (they pack to about half)
         raise InputError(full_text(where, sum(sizes.values()) // 2))
-    manifest = {'kind': KIND, 'version': VERSION, 'launcher': launcher, 'date': datetime.date.today().isoformat(),
+    improved = any(file.startswith(pack.IMPROVED + '/') for files in listed.values() for file in files)
+    manifest = {'kind': KIND, 'version': VERSION if improved else 1, 'launcher': launcher, 'date': datetime.date.today().isoformat(),
                 'pack_format': pack.PACK_FORMAT, 'size': 0, 'fighters': []}
     part = path + '.part'
     try:
@@ -284,7 +286,8 @@ def _unsafe(name):
     """Why `name` is no pack file's name ("art/portrait_l.nut"), or None. (Links, absolute paths, "..", backslashes
     and device names all fail these.)"""
     parts = name.split('/')
-    if len(name) > MAX_NAME or len(parts) > 3 or not all(PART.fullmatch(p) for p in parts) or \
+    deepest = 4 if parts[0] == pack.IMPROVED else 3         # (improved/parts/model/900.nud)
+    if len(name) > MAX_NAME or len(parts) > deepest or not all(PART.fullmatch(p) for p in parts) or \
             any(RESERVED.fullmatch(p) for p in parts):
         return 'a file name no pack has'
     if len(parts) > 1 and parts[0].lower() in NOT_IN_PACKS:

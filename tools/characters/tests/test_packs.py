@@ -224,6 +224,18 @@ class Reimport(unittest.TestCase):
             self.assertEqual({p['code']: (p['slot'], p['current']) for p in pack.installed(d)},
                              {'dnc': (1, True), 'kzm': (0, True)})
 
+    def test_its_improved_models_are_written_and_go_with_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = pack.write(d, KAZUMI, {'.nud': b'model', '.nut': b'plain', 'improved/kzm.nud': b'',
+                                            'improved/kzm.nut': b'sharper', 'improved/parts/texture/900.nut': b'u'}, 0)
+            self.assertEqual(files_in(target), ['character.ini', 'improved/kzm.nud', 'improved/kzm.nut',
+                                                'improved/parts/texture/900.nut', 'kzm.nud', 'kzm.nut'])
+            self.assertEqual(os.path.getsize(os.path.join(target, 'improved', 'kzm.nud')), 0)
+            self.assertTrue(pack.has_improved(target, 'kzm'))
+            pack.write(d, KAZUMI, {'.nud': b'model', '.nut': b'plain'}, 0)
+            self.assertEqual(files_in(target), ['character.ini', 'kzm.nud', 'kzm.nut'])
+            self.assertFalse(pack.has_improved(target, 'kzm'))
+
     def test_the_slot_it_names_is_kept(self):
         with tempfile.TemporaryDirectory() as d:
             target = old_kazumi(d)
@@ -542,6 +554,7 @@ class Remove(unittest.TestCase):
     def test_an_outdated_pack_is_removed_too(self):
         with tempfile.TemporaryDirectory() as d:
             old_kazumi(d)
+            write(os.path.join(d, 'kzm', 'improved', 'parts', 'model', '900.nud'))      # (with its improved models)
             code, lines = self.main(['--remove', 'kazumi', '--game', 'g', '--out', d, '--progress'])
             self.assertEqual((code, lines), (0, ['@removed kazumi', '@step shared', '@done']))
             self.assertEqual(os.listdir(d), [])
