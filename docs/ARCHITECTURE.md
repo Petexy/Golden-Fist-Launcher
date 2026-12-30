@@ -3065,6 +3065,28 @@ pushbacks were null and the fight crashed (`sub_0414EDCC`), so the getters
 are asked the donor's row for an added fighter's (its moveset keeps the
 donor's reaction moves at the donor's numbers).
 
+**Their graphics memory** (`title/graphics_room.*`). Every texture and
+vertex buffer of the title, and the buffers its fighters are skinned into,
+lie in one heap of 384 MiB ("nuGraphicsAllocator/Mem2"), which the graphics
+library's start (`sub_087F1D74`) asks of the default heap. What finds no
+room there is left out without a word, and the log says nothing: only the
+picture and the heap's free bytes tell. A match loads four fighters, a solo
+match its two twice, so Clive alone against Clive alone (four bodies and
+four times his effects' textures) stood on Dusk after the Rain with only its
+lanterns, in Barcelona without a floor, and on the Riverside Promenade
+without player 2. With added fighters the heap is therefore made 544 MiB
+large: between the request and the heap's making (`sub_08982284`, r4: +8 the
+block, +12 its size) the block is given back and the larger one taken. The
+room comes out of MEM2 itself. The default heap has 1013 of its 1024 MiB;
+before the graphics heap the title takes 101 (60 of them the resource pool
+with its effect room), after it 238 at its fullest, a match of the four
+heaviest while it loads, so 290 MiB were never asked for. Nothing else has
+to know: the GPU imports all of MEM2, addresses stay below 0x50000000, a
+phone's memory for it is one block already, and all of it is resident in
+either case. 320 MiB stay for the rest of the title; where the effects' room
+has taken more of MEM2 the heap grows by less, and the log says so when that
+is too little. Without added fighters the title's request stays as it was.
+
 **Its detail** (`title/fighter_detail.*`; display.ini `fighter_detail`, the
 launcher's Settings > Display > Added fighters' detail; reduced is Android's
 default, which each of its Graphics presets sets). What an added fighter
