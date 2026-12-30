@@ -1156,7 +1156,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   for points in the air in one fill light's, the brightest other lamp in the
   other's; skin, cloth, hair, highlights and rims are the title's formulas.
   The title has one highlight: it is that of the light, chandelier, other lamp
-  or burst, whose own is the brightest at the pixel.
+  or burst, whose own is the brightest at the pixel, by the exponent the shader
+  itself uses (`tl_gloss()`: on skin, cloth and metal (1.08 - A) x 25 with A
+  the alpha of the shine picture in slot 2, on eyes `NU_vReg_00.w`).
 - **The stage's people** are in no shadow map of the title's. Its GPU writes
   their vertices before that map is drawn, in one order; a draw of the scene
   that reads them tells which writing is whose, and from the next frame on
@@ -1181,7 +1183,14 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   shader, only where the pixel is the one that is seen and the mirror
   would change it by more than a 64th of white (elsewhere the air's light from
   that side). Its light is worked
-  out where it ends, without rays of its own.
+  out where it ends, without rays of its own. The alpha of the title's cube maps
+  is a painted, blurred highlight that the shaders add to the lamp's
+  (`tl_highlight()`): on eyes, metal and polished leather it is a lamp the ray
+  meets, with a soft edge on all but the eyes (`TL_SOFT_LAMPS`). Skin gets none:
+  its exponent is 2 to 5, and a lamp seen or not seen was a pale patch with a
+  hard edge on it. The programs tell which is which: skin's (ten of the 122)
+  read the exponent from the shine picture alone, metal's and cloth's mix it with
+  `NU_vReg_00.w` by `NU_vReg_06.w`, an eye's has only the number.
 - **Beams**: in place of the title's painted cones one for each lamp in the
   room's list, twelve steps through its cone at half size, as far as its light
   gets past the room and the fighters. At a pixel it shows as far as the
