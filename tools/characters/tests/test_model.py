@@ -40,6 +40,13 @@ class CostumeItems(unittest.TestCase):
         self.assertEqual(model.socket_items(items), [('/Game/X/SM_CH_xyz_gla_1p', {'Translation': [0, 12, 5]})])
         self.assertEqual(model.dependency_meshes(items), ['/Game/H/SK_b_E'])
 
+    def test_an_item_with_a_blueprint_wears_the_blueprints_mesh(self):
+        glasses = {'MeshType': 'StaticMeshSocket', 'ItemOffsets': {'Translation': [0, 5, 1]},
+                   'ItemBlueprint': "BlueprintGeneratedClass'/Game/X/BP_gla.BP_gla_C'"}
+        meshes = {'/Game/X/BP_gla': '/Game/X/SM_gla.SM_gla'}
+        self.assertEqual(model.socket_items([glasses], meshes.get), [('/Game/X/SM_gla', {'Translation': [0, 5, 1]})])
+        self.assertEqual(model.socket_items([glasses], {}.get), [])
+
 
 class InFront(unittest.TestCase):
     def test_points_against_a_cover(self):
@@ -88,20 +95,31 @@ class Hair(unittest.TestCase):
         self.assertEqual(bank.kept, {0})
 
 
+class Lens(unittest.TestCase):
+    def test_outer_sheet(self):
+        import numpy as np
+        # two sheets of a glass, the second a little behind and facing the eye
+        nrm = np.array([[0.1, 0.0, 1.0]] * 3 + [[0.1, 0.0, -1.0]] * 3)
+        glass = dict(nrm=nrm, tris=np.array([[0, 1, 2], [3, 5, 4]]))
+        self.assertEqual(model.outer_sheet(glass)['tris'].tolist(), [[0, 1, 2]])
+        # one sheet stays, whichever way it faces
+        for tri in ([0, 1, 2], [3, 5, 4]):
+            self.assertEqual(model.outer_sheet(dict(glass, tris=np.array([tri])))['tris'].tolist(), [tri])
+
+
 class Slots(unittest.TestCase):
     def test_normal_slot(self):
-        """A template slot holds a normal map: its mean near a flat normal's (strict), or any BC3 texture with R and B
-        empty (loose: Jun's jacket's normal map averages G 117, the cloth template Tekken 8 fighters take)."""
+        """A template slot holds a normal map: a BC3 texture with R and B empty, its G and A near a flat normal's (Jun's
+        jacket's normal map, the cloth template of every added fighter, averages G 117)."""
         import numpy as np
         jacket = dict(fmt=2, mean=np.array([0, 117, 0, 129]))
-        self.assertFalse(model.normal_slot(jacket))
-        self.assertTrue(model.normal_slot(jacket, strict=False))
+        self.assertTrue(model.normal_slot(jacket))
         self.assertTrue(model.normal_slot(dict(fmt=2, mean=np.array([0, 127, 0, 128]))))
         shine = dict(fmt=2, mean=np.array([74, 37, 0, 190]))             # the jacket's shine: not a normal map
         self.assertFalse(model.normal_slot(shine))
-        self.assertFalse(model.normal_slot(shine, strict=False))
-        self.assertFalse(model.normal_slot(dict(fmt=0, mean=np.array([0, 117, 0, 129])), strict=False))   # BC1
-        self.assertFalse(model.normal_slot(dict(fmt=2, mean=None), strict=False))
+        self.assertFalse(model.normal_slot(dict(fmt=2, mean=np.array([0, 4, 0, 239]))))    # a shine map without any
+        self.assertFalse(model.normal_slot(dict(fmt=0, mean=np.array([0, 117, 0, 129]))))   # BC1
+        self.assertFalse(model.normal_slot(dict(fmt=2, mean=None)))
 
 
 if __name__ == '__main__':

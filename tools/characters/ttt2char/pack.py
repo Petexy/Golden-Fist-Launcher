@@ -82,7 +82,7 @@ MADE_FOR = 'made_for.json'      # in shared/: the packs it was made for (made_fo
 SHOP = 'shop.bxml'              # a pack's shop list (convert/wardrobe.SHOP_FILE, which needs numpy): shared/ greys out
                                 # the faces of fighters without one
 PACK_FORMAT = 1                 # character.ini `format` of the packs made now (the port's kPackFormat, roster.cpp)
-REVISION = 10                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
+REVISION = 11                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
                                 # 2: tag combos; Reina's throws, bounds and icon; 3: face animations and eyelids;
                                 # 5: main sync; 6: the definitions' bounds alone, Tekken 7's after the Bound Mod:
                                 # screws, tornados and slams no longer bound; 7: hit reactions that keep what they
@@ -98,7 +98,12 @@ REVISION = 10                   # what packs made before lack, for every fighter
                                 # 10: the donor's intro and win poses show the fighter's own subtitles, not the
                                 # donor's text: convert/subtitles.py; its faces on Team Battle's team bars:
                                 # convert/art.py team_bar_files, and player 2's faces on Team Battle's select
-                                # screen mirrored, as the title's are)
+                                # screen mirrored, as the title's are;
+                                # 11: looks as in its own game beside the title's fighters: skin, hair, eyes, brows,
+                                # lashes and mouths stored for the title's shaders, clothes with their own shine and
+                                # player 2's colours without a second layer, textures by their size on the body,
+                                # lids that close without a dark band: convert/{skin,skinmaps,hair7,eyes,lashes,
+                                # mouths,lids,fabric,colours,sizes}.py)
 # Added fighter k's place as the port gives it (roster.cpp): select id 64 + k, a motion row (what the moveset's
 # fighter fields hold: the rows no fighter has first, then 69 on) and a select grid cell (roster.cpp kCells): the free
 # ends of the top row, then columns beyond the grid's ends (-1 and 23, then -2 and 24), then (ROW_CELLS) a new top row

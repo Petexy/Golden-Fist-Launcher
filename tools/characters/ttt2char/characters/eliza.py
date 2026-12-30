@@ -71,7 +71,7 @@ MATERIALS = {
     'MI_CH_elz_eye_shadow': ('overlay', False, True),
     'MI_CH_elz_eyelash': ('overlay', False, True),
     'MI_CH_elz_eyebrow': ('overlay', False, True),
-    'MI_CH_elz_lip': ('overlay', False, True),
+    'MI_CH_elz_lip': None,                        # its gloss alone (additive in Tekken 7)
     'MI_CH_elz_skin_face': ('skin', True, False),
     'MI_CH_elz_fac_horn': ('cloth', True, False),
     'MI_CH_elz_har_1p': ('hair', False, True),

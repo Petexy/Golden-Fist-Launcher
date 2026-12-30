@@ -283,3 +283,49 @@ def spring_file(mop, template_mop, numbers, template, links=True):
     tail = mop[at + 16 + MOP_COLLIDER * struct.unpack_from('>I', mop, at)[0]:]  # mop's entries' pairs and links
     return (mop[:MOP_COUNT] + struct.pack('>I', len(out)) + bytes(12) + b''.join(out)
             + struct.pack('>I', len(links)) + bytes(12) + b''.join(links) + tail)
+
+
+def fuller(k, material, start, joint, end, step=3.0, over=2.0):
+    """A tail made of two tubes, the upper one ending over the narrower beginning of the lower one, without the step
+    there: `material`'s pieces that go on past `end` (mm along x, on both sides) are widened about their own middle to
+    the upper tube's girth at its end, `joint`, from none at `start` (inside the upper one) through all of it at
+    `joint` to none where they are as wide themselves; there `over` mm wider, so they come out of it before its rim ends
+    (level with it the rim was a light line across the tail). In model dict k's bind pose, in place.
+
+    Lucky Chloe's: her tails' upper tubes end 590 mm out, 36 mm in radius, over lower ones of 20 mm which are that wide
+    themselves from 740 mm on. Tekken 7 draws the same step and blends it away with a second pass over the hair; cut
+    out it was a shelf across each tail."""
+    s = k['prims'][0]
+    pos = s['pos'].astype(np.float64)
+    tris = np.concatenate([p['tris'] for p in k['prims'] if p['material'] == material])
+    points = np.unique(np.round(pos / 0.05).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
+    piece = np.arange(points.max() + 1)
+    for _ in range(len(piece)):                      # (each point's piece: the least point number joined to it)
+        least = piece[points[tris]].min(1)
+        before = piece.copy()
+        np.minimum.at(piece, points[tris].reshape(-1), np.repeat(least, 3))
+        piece = piece[piece]
+        if (piece == before).all():
+            break
+    used = np.unique(tris)
+    out = pos.copy()
+    for side in (1, -1):
+        x = pos[used, 0] * side
+        reach = np.zeros(len(piece))
+        np.maximum.at(reach, piece[points[used]], x)
+        goes_on = reach[piece[points[used]]] > end
+        lower = used[goes_on & (x > start) & (x < end + step)]
+        upper = used[~goes_on & (np.abs(x - joint) < step)]
+        if not len(lower) or not len(upper):
+            continue
+
+        def ring(v):                                 # (its middle and radius, by its widest points)
+            low, high = pos[v][:, 1:].min(0), pos[v][:, 1:].max(0)
+            return (low + high) / 2, (high - low).mean() / 2
+        full = ring(upper)[1] + over
+        for v in lower:
+            at = pos[v, 0] * side
+            middle, radius = ring(lower[np.abs(pos[lower, 0] * side - at) < step])
+            share = np.clip((at - start) / (joint - start), 0, 1)
+            out[v, 1:] = middle + (pos[v, 1:] - middle) * (1 + share * max(full / max(radius, 1e-6) - 1, 0.0))
+    s['pos'][:] = out

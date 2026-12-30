@@ -15,8 +15,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
-from ttt2char import lz4, pack                        # noqa: E402
-from ttt2char.convert import art, chains, colours, movelist, skin, strips, tiger  # noqa: E402
+from ttt2char import bc, lz4, pack                        # noqa: E402
+from ttt2char.convert import art, chains, colours, movelist, sizes, strips, tiger, tintblocks  # noqa: E402
 from ttt2char.tekken7 import autodump, pak, tkmvst, wwise  # noqa: E402
 from ttt2char.ttt2 import archive, bone, bxml, dsp, motion, nud, nus3bank, nut  # noqa: E402
 
@@ -301,7 +301,16 @@ class CommandList(unittest.TestCase):
 
 
 class Colours(unittest.TestCase):
-    def test_fit_and_palette(self):
+    def players(self, f, c1, c2):
+        """What player 1 and player 2 see of a tint: its two textures as the pack stores them, mixed and compressed
+        again by the title."""
+        shape, (a, b) = c1.shape[:2], f['ends']
+        colour, mask = (bc.decode_bc1(blocks.tobytes(), shape[1], shape[0])[..., :3] / 255
+                        for blocks in tintblocks.encode(c1, c2, a, b))
+        return (tintblocks.title_blocks(bc.blockify(colours.mixed(colour, mask[..., 1], mask[..., 2], a[p:p + 3],
+                                                                  b[p:p + 3]))) for p in (0, 3))
+
+    def test_tint_and_palette(self):
         grid = np.zeros((32, 64, 3, 3), '>f4')
         texts = ['<Colors>\n\t<Color id="0" palette="51" x="64" y="32" s="0" />\n</Colors>']
         pal = colours.Palette(grid.tobytes(), texts)
@@ -309,58 +318,105 @@ class Colours(unittest.TestCase):
         c1[:, 4:] = (0.8, 0.1, 0.1)                     # red in both
         c2 = c1.copy()
         c2[:, :4] = (0.2, 0.2, 0.25)                     # white -> dark in 2P
-        f = colours.fit(c1, c2, pal)
-        self.assertTrue((f['alpha'][:, :4] == 1).all() and (f['alpha'][:, 4:] == 0).all())
+        f = colours.tint(c1, c2, pal)
+        for got, want in zip(self.players(f, c1, c2), (c1, c2)):
+            off = np.abs(got - bc.blockify(want))        # (red in both: it stays so)
+            self.assertLess(off.max(), 12 / 255)
+            self.assertLess(off.mean(1).max(), 4 / 255)
         (e1, q1, e2, q2), _ = f['groups']
         self.assertNotEqual(e1[:2], (64, 32))            # a cell the game uses is never taken
         g = np.frombuffer(pal.grid_bytes(), '>f4').reshape(32, 64, 3, 3)
         self.assertTrue(np.allclose(g[e2[1] - 1, e2[0] - 1, 1], q2, atol=1e-6))
         xml = colours.palette_xml(texts[0], 61, {51: e1})
         self.assertIn('<Color id="61" palette="51" x="%d" y="%d" s="9" />' % e1[:2], xml)
+        self.assertIsNone(colours.tint(c1, c1 + 0.01, pal))
 
-    def test_fit_max_error(self):
-        """White stripes changing like the purple around them (both to lime) cannot be the purple group's colour:
-        with max_error they are left out of the layer and the rest is fitted without them."""
-        c1, c2 = np.zeros((10, 10, 3)), np.zeros((10, 10, 3))
-        c1[:5], c2[:5] = (0.3, 0.2, 0.6), (0.5, 0.65, 0.05)          # purple -> lime
-        c1[5:9], c2[5:9] = (0.15, 0.15, 0.15), (0.6, 0.6, 0.6)       # dark grey -> light grey
-        c1[9], c2[9] = (0.9, 0.9, 0.9), (0.55, 0.7, 0.1)             # white stripes -> lime
+    def test_tint_keeps_the_weave(self):
+        """Every shade of a woven pattern in both players' colours: two palette colours, each texel its own shade."""
+        weave = np.linspace(0.4, 1.0, 16)[None, :, None] * np.ones((16, 1, 1))
+        c1, c2 = weave * (0.6, 0.7, 0.7), weave * (0.3, 0.32, 0.3)
+        c1[8:], c2[8:] = weave[8:] * (0.7, 0.2, 0.2), weave[8:] * (0.2, 0.3, 0.8)
+        f = colours.tint(c1, c2, colours.Palette(np.zeros((32, 64, 3, 3), '>f4').tobytes(), []))
+        for got, want in zip(self.players(f, c1, c2), (c1, c2)):
+            self.assertLess(np.abs(got - bc.blockify(want)).max(), 12 / 255)
+            self.assertLess(np.abs((got - bc.blockify(want)).mean(1)).max(), 4 / 255)
+        self.assertLessEqual(max(max(q1.max(), q2.max()) for _, q1, _, q2 in f['groups']), colours.PALETTE_MOST)
 
-        def worst_1p(f):
-            (_, a, _, _), (_, b, _, _) = f['groups']
-            got = 2 * f['shade'][..., None] * (np.array(a) + (np.array(b) - a) * f['b'][..., None])
-            return np.where(f['alpha'] > 0, np.abs(np.clip(got, 0, 1) - c1).max(-1), 0).max(1)
+    def test_tint_player_1_first(self):
+        """More colours than two palettes hold (white stripes, purple and grey, all changing): player 1's come out
+        right, player 2's as near as they can."""
+        c1, c2 = np.zeros((20, 20, 3)), np.zeros((20, 20, 3))
+        c1[:12], c2[:12] = (0.3, 0.2, 0.6), (0.5, 0.65, 0.05)        # purple -> lime
+        c1[12:], c2[12:] = (0.15, 0.15, 0.15), (0.6, 0.6, 0.6)       # dark grey -> light grey
+        c1[16:, :4], c2[16:, :4] = (0.9, 0.9, 0.9), (0.55, 0.7, 0.1)  # a white stripe -> lime
+        f = colours.tint(c1, c2, colours.Palette(np.zeros((32, 64, 3, 3), '>f4').tobytes(), []))
+        one, two = self.players(f, c1, c2)
+        self.assertLess(np.abs((one - bc.blockify(c1)).mean(1)).max(), 5 / 255)
+        self.assertLess(np.abs((two - bc.blockify(c2)).mean(1))[:20].max(), 12 / 255)
 
-        grid = np.zeros((32, 64, 3, 3), '>f4').tobytes()
-        before = colours.fit(c1, c2, colours.Palette(grid, []))
-        self.assertGreater(worst_1p(before)[9], colours.MAX_ERROR)   # (as Tekken 7 fighters keep it)
-        f = colours.fit(c1, c2, colours.Palette(grid, []), max_error=colours.MAX_ERROR)
-        self.assertEqual(f['alpha'][9].sum(), 0)
-        self.assertTrue((f['alpha'][:9] == 1).all())
-        self.assertLess(worst_1p(f).max(), 1 / 255)
+    def test_tint_by_what_is_on_the_body(self):
+        """Three changes for two palettes: the one that fills the texture but shows on no triangle does not count."""
+        c1, c2 = np.zeros((32, 32, 3)), np.zeros((32, 32, 3))
+        c1[:24], c2[:24] = (0.8, 0.7, 0.4), (0.4, 0.4, 0.45)
+        c1[24:, :16], c2[24:, :16] = (0.65, 0.15, 0.2), (0.14, 0.14, 0.14)
+        c1[24:, 16:], c2[24:, 16:] = (0.16, 0.17, 0.18), (0.7, 0.5, 0.15)
+        square = dict(material='top', pos=np.array([(0, 0, 0), (100, 0, 0), (0, 25, 0), (100, 25, 0)], float),
+                      uv=np.array([(0, 0.75), (1, 0.75), (0, 1), (1, 1)]) - (0, 1e-6), tris=[(0, 1, 2), (1, 3, 2)])
+        places = sizes.places([square], 32, 32)
+        self.assertAlmostEqual(places[2].sum(), 2500)
+        self.assertGreaterEqual(places[0].min(), 23)
+        f = colours.tint(c1, c2, colours.Palette(np.zeros((32, 64, 3, 3), '>f4').tobytes(), []), places)
+        one, two = self.players(f, c1, c2)
+        self.assertLess(np.abs((one - bc.blockify(c1)).mean(1)).max(), 8 / 255)
+        self.assertLess(np.abs((two - bc.blockify(c2)).mean(1))[48:].max(), 5 / 255)
 
-    def test_fit_satin(self):
-        """The groups are the satin texels and the others, whatever their colours; the palette holds the lifted colours,
-        the shades stay those of the colours as they are."""
-        c1, c2 = np.zeros((8, 8, 3)), np.zeros((8, 8, 3))
-        c1[:4], c2[:4] = (0.4, 0.4, 0.4), (0.2, 0.2, 0.3)
-        c1[4:], c2[4:] = (0.42, 0.4, 0.4), (0.2, 0.22, 0.3)        # (k-means would not split these)
-        satin = np.zeros((8, 8), bool)
-        satin[:4] = True
-        seen = []
+    def test_tint_bright(self):
+        """A nearly white block's line ends past white: its ends stay in 5, 6 and 5 bits (64 of 63 was magenta)."""
+        rng = np.random.default_rng(1)
+        white = np.clip(1.004 - 0.03 * rng.random((1500, 16, 1)) ** 2 - 0.004 * rng.random((1500, 16, 3)), 0, 1)
+        x = np.concatenate([white, white * 0.2], -1).astype(np.float32)
+        blocks = tintblocks._Blocks(x, np.ones(6), np.full(6, 0.5))
+        ends = np.stack(tintblocks._one_value(blocks, rng)[:2])
+        self.assertGreaterEqual(ends.min(), 0)
+        self.assertTrue((ends <= (31, 63, 31)).all())
 
-        def lift(group, rgb, texels):
-            seen.append((group, int(texels.sum())))
-            return rgb * (2 if group == 0 else 0.5)
+    def test_tint_even(self):
+        """A light cloth, bluer in its shade, that is dark grey for player 2 (two palettes hold it only nearly): its
+        hue does not jump from one block to the next (15 of 255 where the mask's shares were eighths)."""
+        rows = np.array([(96, 103, 123, 36, 35, 36), (146, 158, 187, 42, 43, 48), (182, 193, 215, 50, 52, 58)]) / 255
+        line = np.stack([np.interp(np.linspace(0, 2, 64), (0, 1, 2), rows[:, i]) for i in range(6)], -1)
+        x = np.broadcast_to(line, (64, 64, 6))
+        f = dict(ends=(np.array((1.98, 0.67, 0.65, 1.71, 0.64, 2.0)), np.array((0.92, 1.01, 1.18, 0.21, 0.23, 0.28))))
+        for got, wanted in zip(self.players(f, x[..., :3], x[..., 3:]), (x[..., :3], x[..., 3:])):
+            off = (got - bc.blockify(wanted)).mean(1).reshape(16, 16, 3).mean(0)
+            self.assertLess(np.abs(np.diff(off, axis=0)).max(), 9 / 255)
 
-        grid = np.zeros((32, 64, 3, 3), '>f4').tobytes()
-        plain = colours.fit(c1, c2, colours.Palette(grid, []), satin=satin)
-        f = colours.fit(c1, c2, colours.Palette(grid, []), satin=satin, lift=lift)
-        self.assertTrue((f['b'][:4] == 0).all() and (f['b'][4:] == 1).all())
-        self.assertEqual(seen, [(0, 32), (0, 32), (1, 32), (1, 32)])
-        np.testing.assert_allclose(f['groups'][0][1], np.array(plain['groups'][0][1]) * 2)
-        np.testing.assert_allclose(f['groups'][1][3], np.array(plain['groups'][1][3]) * 0.5)
-        np.testing.assert_array_equal(f['shade'], plain['shade'])
+    def test_title_blocks(self):
+        """The title's own compressor: a block's ends rounded, its diagonal by the way its channels go together."""
+        ramp = np.linspace(0, 1, 16)[:, None]
+        up = np.repeat(ramp * 0.5 + 0.25, 3, 1)
+        got = tintblocks.title_blocks(np.stack([up, np.concatenate([1 - up[:, :1], up[:, 1:]], 1)]))
+        self.assertLess(np.abs(got[0] - up).max(), 0.1)
+        self.assertLess(np.abs(got[1, :, 0] - (1 - up[:, 0])).max(), 0.1)          # (red falls as the others rise)
+        self.assertEqual(len(np.unique(got[0], axis=0)), 4)
+
+    def test_fine_blocks(self):
+        """A nearly even picture: each block's own colour to a third of what 5 and 6 bits hold."""
+        rng = np.random.default_rng(4)
+        skin = np.repeat(np.repeat(rng.uniform(100, 180, (16, 16, 3)), 4, 0), 4, 1) + rng.normal(0, 0.5, (64, 64, 3))
+        img = np.concatenate([np.clip(skin + 0.5, 0, 255), np.full((64, 64, 1), 255)], 2).astype(np.uint8)
+        off = [np.abs((bc.blockify(bc.decode_bc1(bc.encode(img, 0, fine=fine), 64, 64)[..., :3].astype(float))
+                       - bc.blockify(img[..., :3].astype(float))).mean(1)).mean() for fine in (False, True)]
+        self.assertLess(off[1], 0.8)
+        self.assertLess(off[1], 0.7 * off[0])
+
+    def test_palette_offset(self):
+        """A palette colour's cell: the colour, and what the game adds to a shade before it multiplies the two."""
+        pal = colours.Palette(np.ones((32, 64, 3, 3), '>f4').tobytes(), [])
+        tint, added = pal.place((0.5, 1.5, 0.2), True, 0.0), pal.place((0.5, 0.6, 0.2))
+        g = np.frombuffer(pal.grid_bytes(), '>f4').reshape(32, 64, 3, 3)
+        np.testing.assert_allclose(g[tint[1] - 1, tint[0] - 1], [(0.5, 1.5, 0.2), (0, 0, 0), (0, 0, 0)])
+        np.testing.assert_allclose(g[added[1] - 1, added[0] - 1], [(0.5, 0.6, 0.2)] * 3)
 
     def test_drawn_triangles(self):
         """Two triangles side by side over a mask drawn in a band of the left one: the right one draws nothing; with a
@@ -628,43 +684,11 @@ class Chains(unittest.TestCase):
         self.assertTrue(np.array_equal(k['bones']['world'][4:], before[4:]))
 
 
-class Skin(unittest.TestCase):
-    def test_gain(self):
-        theirs = {'ann': np.array([0.6, 0.4, 0.3]), 'ask': np.array([0.5, 0.4, 0.3]), 'jul': np.array([0.6, 0.3, 0.3])}
-
-        class Paks:
-            @staticmethod
-            def find(path):
-                return any('/%s/' % c in path for c in theirs)
-
-        class Materials:
-            @staticmethod
-            def effective(path, colours):
-                return path
-
-        def bake(path):
-            return np.full((2, 2, 3), 0.2), None
-        with mock.patch.object(skin, 'ttt2_face', lambda archives, code: theirs[code]):
-            g, target = skin.gain(Paks(), None, 'female', Materials(), bake)
-            self.assertTrue(np.allclose(g, (3.0, 2.0, 1.5)))           # the median of the ratios
-            self.assertTrue(np.allclose(target, (0.6, 0.4, 0.3)))
-            # a skin texture far more orange than theirs: its hue brought within HUE_SPAN, its red kept
-            orange = skin.hue(np.full((2, 2, 3), (0.6, 0.2, 0.05)), target)
-            m = orange.reshape(-1, 3).mean(0)
-            self.assertAlmostEqual(m[0], 0.6)
-            self.assertAlmostEqual(m[1] / m[0], 0.4 / 0.6 / skin.HUE_SPAN, places=5)
-            self.assertAlmostEqual(m[2] / m[0], 0.3 / 0.6 / skin.HUE_SPAN, places=5)
-            near = np.full((2, 2, 3), (0.6, 0.38, 0.29))
-            self.assertTrue(np.allclose(skin.hue(near, target), near))  # within the span: as it is
-            theirs.pop('jul')
-            self.assertTrue(np.allclose(skin.gain(Paks(), None, 'female', Materials(), bake)[0], 1.0))   # too few
-
-
-
 class Materials(unittest.TestCase):
     def test_classify(self):
         from ttt2char.convert.model import classify
         self.assertEqual(classify('MI_CH_x_skin_face', 'M_CH_skin_wet_SSP', None), ('skin', True, False))
+        self.assertEqual(classify('MI_CH_knm_knm_face', 'M_CH_skin_wet_SSP_metallic', None), ('skin', True, False))
         self.assertEqual(classify('MI_CH_x_Eyes', 'M_CH_Eye_IN', None), ('eye', False, False))
         self.assertEqual(classify('MI_CH_mrx_eye', 'M_CH_mrx_eye', None), ('eye', False, False))
         self.assertIsNone(classify('MI_CH_x_Eye_ADD', 'M_CH_Eye_ADD', None))
@@ -705,12 +729,65 @@ class Materials(unittest.TestCase):
         prop['textures'] = {'Diffuse': '/Game/T_D', 'Normal': '/Game/T_X', 'Normal_Map': '/Game/T_N'}
         self.assertEqual(mats.effective('/Game/MI_CH_x.MI_CH_x')['textures']['Normal'], '/Game/T_X')   # its own kept
 
-    def test_only_the_ssp_skin_takes_its_multiply(self):
-        """Tekken 7's skin materials have several bases with the same colour terms (M_CH_skin_wet_SSP, its _metallic
-        one, M_CH_skin_wet, M_CH_skin_wet_ao_SSP). Released packs were baked with them for M_CH_skin_wet_SSP only;
-        an added fighter's own outfit must look as it did (taking them for the others tanned Noctis and darkened
-        Leroy and Akuma), so the others stay the texture alone."""
+    def test_a_masked_helmet_takes_its_colours_and_glow(self):
+        """M_CH_Base_machieru_face (Gigas's helmet) names its colour texture 'Diffuse': mixed from its colours by
+        the mask as any other cloth, and its glow map lights it in the fourth."""
         from ttt2char.convert.model import bake_albedo
+
+        class Textures:
+            images = {'d': (0.5, 0.5, 0.5), 'm': (1.0, 0.0, 0.0), 'e': (0.0, 0.0, 0.0), 'lit': (0.5, 0.5, 0.5)}
+
+            @classmethod
+            def exists(cls, path):
+                return path in cls.images
+
+            @classmethod
+            def linear(cls, path):
+                return np.full((4, 4, 3), cls.images[path], np.float32), np.ones((4, 4), np.float32)
+        colours = {'Color0%d' % (i + 1): dict(zip('rgba', c + (1.0,)))
+                   for i, c in enumerate(((0.2, 0.1, 0.05), (1.0, 1.0, 1.0), (1.0, 1.0, 1.0), (1.0, 0.1, 0.0)))}
+        eff = {'base': 'M_CH_Base_machieru_face', 'vectors': colours, 'scalars': {},
+               'textures': {'Diffuse': 'd', 'MaskMap': 'm', 'Emissive': 'e'}}
+        np.testing.assert_allclose(bake_albedo(eff, Textures)[0][0, 0], (0.1, 0.05, 0.025), atol=1e-6)
+        eff['textures']['Emissive'] = 'lit'
+        np.testing.assert_allclose(bake_albedo(eff, Textures)[0][0, 0], (1.0, 0.218, 0.025), atol=1e-3)
+
+    def test_hair_of_several_dyes(self):
+        """A *_mask hair shader mixes up to four colours by its mask (Kunimitsu's black hair with violet and crimson
+        ends); how much of a texel is not of the first; a beard's (Metallic 0) HairTipsAdd is no part of its colour."""
+        from ttt2char.convert.model import bake_albedo, hair_colour
+
+        class Textures:
+            mask = np.zeros((4, 4, 3), np.float32)
+
+            @staticmethod
+            def exists(path):
+                return path is not None
+
+            @classmethod
+            def linear(cls, path):
+                return cls.mask if path == 'm' else np.full((4, 4, 3), 0.5, np.float32), np.ones((4, 4), np.float32)
+        Textures.mask[..., 0], Textures.mask[2:, :, 1] = 1, 1        # (red: Color01, green over it: Color03)
+        black, white, crimson = (0.02, 0.02, 0.02), (0.8, 0.8, 0.8), (0.4, 0.0, 0.05)
+        eff = {'base': 'M_CH_AnisoHair_Pass1_mask', 'scalars': {}, 'textures': {'ColorTexture': 'd', 'MaskMap': 'm'},
+               'vectors': {'Color0%d' % (i + 1): dict(zip('rgba', c + (1.0,)))
+                           for i, c in enumerate((black, white, crimson, white))}}
+        rgb, share = bake_albedo(eff, Textures)[0], hair_colour(eff, Textures, (4, 4))[1]
+        np.testing.assert_allclose(rgb[0, 0], np.array(black) / 2, atol=1e-6)
+        np.testing.assert_allclose(rgb[3, 0], np.array(crimson) / 2, atol=1e-6)
+        self.assertEqual((share[0, 0], share[3, 0]), (0, 1))
+        eff['base'] = 'M_CH_AnisoHair_Pass1'
+        self.assertIsNone(hair_colour(eff, Textures, (4, 4))[1])
+        eff['fixed'], eff['scalars'] = ['g'], {'HairTipsAdd': 5.0, 'Metallic': 0.0}
+        np.testing.assert_allclose(bake_albedo(eff, Textures)[0][3, 0], np.array(black) / 2, atol=1e-6)
+        eff['scalars']['Metallic'] = 0.6
+        np.testing.assert_allclose(bake_albedo(eff, Textures)[0][3, 0], black, atol=1e-6)
+
+    def test_every_skin_takes_its_multiply(self):
+        """Tekken 7's skin materials have several bases with the same colour terms: Multiply makes Leroy (0.18, a
+        _metallic base) and Akuma (0.4, M_CH_skin_wet) dark on light textures."""
+        from ttt2char.convert.model import bake_albedo
+        from ttt2char.convert.srgb import hue_turn
 
         class Textures:
             @staticmethod
@@ -720,11 +797,19 @@ class Materials(unittest.TestCase):
             @staticmethod
             def linear(path):
                 return np.full((4, 4, 3), (0.4, 0.2, 0.1), np.float32), None
-        for base, expected in (('M_CH_skin_wet_SSP', (0.1, 0.05, 0.025)), ('M_CH_skin_wet_SSP_metallic', (0.4, 0.2, 0.1)),
-                               ('M_CH_skin_wet', (0.4, 0.2, 0.1)), ('M_CH_skin_wet_ao_SSP', (0.4, 0.2, 0.1))):
+        for base in ('M_CH_skin_wet_SSP', 'M_CH_skin_wet_SSP_metallic', 'M_CH_skin_wet', 'M_CH_skin_wet_ao_SSP'):
             eff = {'base': base, 'textures': {'Diffuse': '/Game/T_D'}, 'vectors': {},
                    'scalars': {'Multiply': 0.25, 'Desaturation': 0.0}}
-            np.testing.assert_allclose(bake_albedo(eff, Textures())[0][0, 0], expected, atol=1e-6)
+            np.testing.assert_allclose(bake_albedo(eff, Textures())[0][0, 0], (0.1, 0.05, 0.025), atol=1e-6)
+            eff['textures']['Specular'] = '/Game/T_S'       # (its blue shades the folds: the _ao base has another map)
+            shaded = (0.1, 0.05, 0.025) if '_ao' in base else (0.01, 0.005, 0.0025)
+            np.testing.assert_allclose(bake_albedo(eff, Textures())[0][0, 0], shaded, atol=1e-6)
+        turned = hue_turn(np.array([[[0.4, 0.2, 0.1]]], np.float32), np.float32(2 * np.pi / 3))
+        np.testing.assert_allclose(turned[0, 0], (0.1, 0.4, 0.2), atol=1e-6)
+        eff = {'base': 'M_CH_skin_wet', 'textures': {'Diffuse': '/Game/T_D'}, 'vectors': {}, 'scalars': {'Hue': -0.02}}
+        redder = bake_albedo(eff, Textures())[0][0, 0]
+        self.assertGreater(redder[2], 0.1)                      # (turned from yellow to red: more blue, as bright)
+        self.assertAlmostEqual(float(redder.sum()), 0.7, places=5)
 
     def test_texture_budget(self):
         from ttt2char.convert.model import TextureBank
@@ -744,7 +829,7 @@ class Materials(unittest.TestCase):
         new = bank.keep([n, bank.first + 2])                    # a's left out: the others numbered again
         self.assertEqual(new, {n: bank.first, bank.first + 2: bank.first + 1})
         self.assertEqual([t['gidx'] for t in bank.textures], [bank.first, bank.first + 1])
-        self.assertEqual(bank.normals, {0})
+        self.assertEqual(bank.reliefs, {0})
         self.assertEqual(len(bank.sources), 2)
 
     def test_texture_budget_dry_run(self):

@@ -35,6 +35,9 @@ TEKKEN8 = {
     # gloves (tekken8/bake.py dark_metal)
     'dark_metal': {'MI_CH_lon_exp_1p_weapons': (0.08, 0.3, 0.2, 0.3), 'MI_CH_lon_exp_1p_blade': (0.08, 0.3, 0.2, 0.3),
                    'MI_CH_lon_bdu_1p_glove': (0.6, 0.5, 0.3, 1.0)},
+    # the pad his pistol lies on at his thigh (no other texel has its ID): white as its colour says; Tekken 8's own
+    # picture of him shows the black leather of the holster round it (0.02 as baked, before satin_look)
+    'id_look': {'MI_CH_lon_bdl_1p_pants': {15: (0.018, 0.0175, 0.02, 0.6)}},
     'var_slots': {3: (9, 2)},   # (2,2's last 2, pressed early, for its third hit to test: summons8.vars_as_slots)
 }
 
@@ -156,7 +159,6 @@ TEKKEN8_EFFECT_TUNE = {
 # Only exceptions: tekken8/bake.classify picks the kind from the material's base material and name.
 MATERIALS = {
     'MI_CH_lon_add_tearline': None,               # the wet line along the lower eyelids (an additive layer)
-    'MI_CH_lon_ao': None,                         # the eyes' ambient occlusion shell (a blurred dark layer)
     'MI_Cal_Mesh': None,                          # an invisible mesh the game measures the body with
     # his lenses: Tekken 8 dithers them at the alpha of their colour texture; here a blended layer over his eyes
     'MI_CH_lon_gla_1p_glasses_lens': ('lens', False, True),

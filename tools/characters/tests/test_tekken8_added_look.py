@@ -92,40 +92,41 @@ class FitAddTest(unittest.TestCase):
 
 
 class MaskedSkinTest(unittest.TestCase):
-    def test_other_texels_keep_their_hue(self):
+    LEVEL = np.array((0.908, 0.842, 0.806))
+
+    @staticmethod
+    def two():
+        """A texture of skin (its first row) and silver scales (the second), and the mask that says so."""
         rgb = np.zeros((2, 2, 3), np.float32)
-        rgb[0] = (0.5, 0.3, 0.2)                        # skin
-        rgb[1] = (0.3, 0.3, 0.35)                       # silver scales
-        other = np.array([[0, 0], [1, 1]], np.float32)
-        g = np.array([1.2, 1.5, 1.8])
-        out = skin.masked(rgb, other, None, g, None)
-        np.testing.assert_allclose(out[0], skin.gained(rgb[:1], g)[0], atol=1e-6)
-        k = float((rgb[0, 0] * g) @ skin.LUMA / (rgb[0, 0] @ skin.LUMA))
-        np.testing.assert_allclose(out[1], rgb[1] * k, atol=1e-6)         # (brighter as the skin, its hue kept)
-        plain = skin.hue(skin.gained(rgb, g), np.array([1.0, 0.4, 0.2]))
-        masked = skin.masked(rgb, other, None, g, np.array([1.0, 0.4, 0.2]))
-        np.testing.assert_allclose(masked[1], out[1], atol=1e-6)          # (the hue turns the skin alone)
-        self.assertFalse(np.allclose(plain[1, 0] / plain[1, 0, 0], rgb[1, 0] / rgb[1, 0, 0], atol=1e-3))
+        rgb[0] = (0.5, 0.3, 0.2)
+        rgb[1] = (0.3, 0.3, 0.35)
+        return rgb, np.array([[0, 0], [1, 1]], np.float32)
+
+    def test_other_texels_keep_their_hue(self):
+        rgb, other = self.two()
+        out = skin.masked(rgb, other, None, self.LEVEL)
+        np.testing.assert_allclose(out[0], skin.stored(rgb[:1], self.LEVEL)[0], atol=1e-6)     # (the skin as alone)
+        shown = skin.SHADER_GAIN * skin.linear_to_srgb(out[1, 0]) ** skin.POWER
+        k = shown / skin.linear_to_srgb(rgb[1, 0])                      # (what TTT2's shader draws of the scales)
+        np.testing.assert_allclose(k, skin.brightness(self.LEVEL), rtol=1e-4)   # (as bright as the skin, their hue)
 
     def test_decal_painted_over(self):
         rgb = np.full((2, 2, 3), 0.4, np.float32)
         weight = np.array([[1.0, 0.5], [0.0, 0.0]], np.float32)
         decal = (np.full((2, 2, 3), (1.0, 0.9, 0.5), np.float32), weight)
-        out = skin.masked(rgb, np.zeros((2, 2)), decal, np.ones(3), None)
+        plain = skin.masked(rgb, np.zeros((2, 2)), None, self.LEVEL)
+        out = skin.masked(rgb, np.zeros((2, 2)), decal, self.LEVEL)
         np.testing.assert_allclose(out[0, 0], (1.0, 0.9, 0.5), atol=1e-6)
-        np.testing.assert_allclose(out[0, 1], (0.7, 0.65, 0.45), atol=1e-6)
-        np.testing.assert_allclose(out[1], 0.4, atol=1e-6)
+        np.testing.assert_allclose(out[0, 1], (plain[0, 1] + (1.0, 0.9, 0.5)) / 2, atol=1e-6)
+        np.testing.assert_allclose(out[1], plain[1], atol=1e-6)
 
     def test_other_gain(self):
-        rgb = np.zeros((2, 2, 3), np.float32)
-        rgb[0] = (0.5, 0.3, 0.2)
-        rgb[1] = (0.3, 0.3, 0.35)
-        other = np.array([[0, 0], [1, 1]], np.float32)
-        g = np.array([1.2, 1.5, 1.8])
-        out = skin.masked(rgb, other, None, g, None)
-        gained = skin.masked(rgb, other, None, g, None, (1.1, 1.0, 0.8))
+        rgb, other = self.two()
+        out = skin.masked(rgb, other, None, self.LEVEL)
+        gained = skin.masked(rgb, other, None, self.LEVEL, (1.1, 1.0, 0.8))
         np.testing.assert_allclose(gained[0], out[0], atol=1e-6)                       # (the skin as it was)
-        np.testing.assert_allclose(gained[1], out[1] * (1.1, 1.0, 0.8), atol=1e-6)     # (the others x the gain)
+        rgb[1] *= np.array((1.1, 1.0, 0.8), np.float32)                                # (the others x the gain)
+        np.testing.assert_allclose(gained[1], skin.masked(rgb, other, None, self.LEVEL)[1], atol=1e-6)
 
     def test_skin_parts(self):
         mask = np.zeros((H, W, 4), np.uint8)
@@ -269,8 +270,20 @@ class BigTextureTest(unittest.TestCase):
         out = bank.sources[i]
         np.testing.assert_array_equal(out[..., 3], np.asarray(im.resize((64, 64), Image.LANCZOS))[..., 3])
         self.assertLessEqual(int(np.abs(out[..., :3].astype(int) - (200, 180, 100)).max()), 1)
-        j = bank.image('b', im, 2, True, cap=64) - bank.first                   # (resized whole: black round it)
-        self.assertGreater(int(np.abs(bank.sources[j][..., :3].astype(int) - (200, 180, 100)).max()), 100)
+
+    def test_clear_texels_hold_the_colour_beside_them(self):
+        # as TTT2's own alpha textures do: else the filter and the mips draw a dark rim round what is drawn
+        from PIL import Image
+        img = np.zeros((96, 96, 4), np.uint8)
+        img[30:60, 20:70] = (200, 180, 100, 255)
+        img[70:90, 20:70] = (40, 60, 80, 255)
+        bank = model.TextureBank()
+        out = bank.sources[bank.image('a', Image.fromarray(img, 'RGBA'), 2, True, cap=64) - bank.first].astype(int)
+        self.assertEqual(int(out[2, 2, 3]), 0)
+        self.assertLessEqual(int(np.abs(out[2:18, 10:50, :3] - (200, 180, 100)).max()), 8)     # (a resize overshoots)
+        self.assertLessEqual(int(np.abs(out[62, 20:40, :3] - (40, 60, 80)).max()), 2)
+        solid = bank.sources[bank.image('b', Image.fromarray(img, 'RGBA'), 0, False, cap=64) - bank.first]
+        self.assertTrue((solid[..., 3] == 255).all() and (solid[2, 2, :3] == 0).all())       # (no alpha: as it is)
 
 
 def card(length, width, normal, along, centre, rows=4):

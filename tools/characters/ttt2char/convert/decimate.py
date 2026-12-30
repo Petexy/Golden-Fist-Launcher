@@ -70,6 +70,9 @@ How (decimate.c):
   A piece's floor counts vertices, not where they go: with her straps held, her bikini top's bounded points took
   its whole floor and its cups flattened by 14 mm. Bounded, a piece gives what it can spare and keeps what its
   shape needs (past its floor: the others give up the rest), and the skin puts its floor where it curves.
+* Trimmings (classes' 'few'): a material drawn on no more triangles than that keeps them all. Noctis's rows of studs, a
+  strip of 57 triangles 1.5 mm over his jacket's chest, came down to 8 as cards: flat across the round chest, half of
+  it in the leather, a ribbed scrap over his pocket.
 * Skin under the pieces (_skin_under): each point stayed near where it was, but the skin's long new triangles still
   rise through what lies on them at places; those last few are taken back under the piece.
 * Hair strands (classes' 'strands'): a hair card is a strip, a UV grid two to four vertices across (STRAND_COLUMNS) and
@@ -146,6 +149,7 @@ FOLD_BEND = 90.0                # degrees: a group whose joint the test poses tu
 POSE_WEIGHT = 1.0               # what the bent poses add to the bind pose's error, in the cost (summed over the poses)
 MOST_REMOVED = 0.95             # a part gives up at most this share of its vertices in a pass
 PASSES = 6                      # passes at most: a part that cannot reach its quota passes the rest to the others
+SHADE_NAMES = re.compile(r'_eye_ao', re.I)   # the lids' shadow over the eyes: no piece that lies on the skin
 SKIN_NAMES = re.compile(r'skin', re.I)  # a part's bare skin (classes' 'skin': the arms', legs', hands', feet', body's)
 BIG_PIECE = 100.0               # mm: a connected piece of a material this long or longer is one of its part's large
                                 # pieces (classes' 'big': a bikini top, a sarong, a jacket; not a bead or a buckle)
@@ -253,7 +257,9 @@ def _is_card(prim, ptris):
 
 def _live_by_part(tri, wpart, nparts):
     """The wedges live triangles use, per part."""
-    return np.bincount(wpart[np.unique(tri[tri[:, 0] >= 0])], minlength=nparts).astype(np.int64)
+    live = np.zeros(len(wpart), bool)
+    live[tri[tri[:, 0] >= 0]] = True
+    return np.bincount(wpart[live], minlength=nparts).astype(np.int64)
 
 
 def _quotas(sizes, share, target, stuck, floor=None):
@@ -407,6 +413,7 @@ def surface_gap(points, corners, normals, near, owner=None, tri_owner=None, unde
     sign = np.zeros(len(points))
     todo = np.nonzero(last > first)[0]
     chunk = 1 << 20                  # (pairs at a time)
+    low, high = corners.min(1), corners.max(1)
     i = 0
     while i < len(todo):
         n = np.cumsum(last[todo[i:]] - first[todo[i:]])
@@ -415,12 +422,19 @@ def surface_gap(points, corners, normals, near, owner=None, tri_owner=None, unde
         cnt = last[pts] - first[pts]
         pp = np.repeat(pts, cnt)
         tt = tri[np.repeat(first[pts], cnt) + np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt)]
+        # (most pairs are out before the closest point is known: its triangle's plane too far, or the triangle beside)
+        at = points[pp]
+        side = np.einsum('ij,ij->i', at - corners[tt, 0], normals[tt])
+        maybe = (side >= -under - 1e-3) & (np.abs(side) <= near + 1e-3)
+        maybe[maybe] = ((np.maximum(np.maximum(low[tt[maybe]] - at[maybe], at[maybe] - high[tt[maybe]]), 0.0) ** 2
+                         ).sum(1) <= (near + 1e-3) ** 2)
+        if owner is not None:
+            maybe &= owner[pp] != tri_owner[tt]
+        pp, tt = pp[maybe], tt[maybe]
         q = _closest(points[pp], corners[tt])
         dist = np.linalg.norm(points[pp] - q, axis=1)
         side = np.einsum('ij,ij->i', points[pp] - q, normals[tt])
         keep = (np.abs(side) >= LIE_COS * dist) & (side >= -under)
-        if owner is not None:
-            keep &= owner[pp] != tri_owner[tt]
         pp, tt, dist, side = pp[keep], tt[keep], dist[keep], side[keep]
         # each point's closest pair (a tie between triangles meeting at an edge: the farthest-out side wins, so a
         # point over a convex edge is not taken for one under it)
@@ -520,12 +534,17 @@ def _skin_under(streams, new_prims, kept, pid, prims, pos, nrm, classes, cards, 
     of a part with 'lying' lies under any part's new skin though it lay over the skin before (or under it by LIE_UNDER at
     most: an end tucked deeper into the skin stays tucked), the skin is taken back to UNDER_CLEAR below it: the
     triangle's corners go back along their normals, the least that clears it, UNDER_MOST at most (a point's wedges
-    together) -> the vertices moved. What hides under a piece is not seen; what is seen beside it is a few mm deeper."""
+    together) -> the vertices moved. What hides under a piece is not seen; what is seen beside it is a few mm deeper.
+    A point the skin shares with another material stays (the piece begins there, at no height over the skin: taken
+    back, the closed seam opened, Angel Jin's all along his jaw and neck, his wings' gold shining through in dashes),
+    and what lies nearer such points than the triangle's others asks for nothing.
+    The lids' shadow over the eyes (SHADE_NAMES) is no such piece: it took Angel Jin's lids back by 5 mm (his head is of
+    his body's part), and his lashes stood off them."""
     on = {t for t, own in classes.items() if own.get('lying') is not None}
 
     def tris(which, skin):
         got = [q['tris'] for q in which if q['material'] not in cards and (q['part'] in on or skin) and
-               bool(SKIN_NAMES.search(q['material'])) == skin]
+               not SHADE_NAMES.search(q['material']) and bool(SKIN_NAMES.search(q['material'])) == skin]
         return np.concatenate(got).astype(np.int64) if got else np.zeros((0, 3), np.int64)
     skin, cloth = tris(new_prims, True), tris(new_prims, False)
     if not len(skin) or not len(cloth):
@@ -549,8 +568,14 @@ def _skin_under(streams, new_prims, kept, pid, prims, pos, nrm, classes, cards, 
     used = np.unique(skin)
     point = np.full(len(new), -1, np.int64)
     point[used] = np.unique(pid[kept[used]], return_inverse=True)[1].reshape(-1)
+    others = [q['tris'].reshape(-1) for q in new_prims if q['material'] in cards or
+              not SKIN_NAMES.search(q['material'])]
+    seam = np.isin(pid[kept], pid[kept[np.concatenate(others)]])             # (where another material begins)
     normal = streams['nrm'].astype(np.float64)
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+    along = np.zeros((int(point.max()) + 1, 3))                              # (a point's wedges go one way together)
+    np.add.at(along, point[used], normal[used])
+    along /= np.maximum(np.linalg.norm(along, axis=1, keepdims=True), 1e-12)
     moved = np.zeros(len(new))
     for _ in range(UNDER_ROUNDS):
         c = now[skin]
@@ -566,11 +591,13 @@ def _skin_under(streams, new_prims, kept, pid, prims, pos, nrm, classes, cards, 
         den = np.maximum(aa * bb - ab * ab, 1e-12)
         w1, w2 = (bb * da - ab * db) / den, (aa * db - ab * da) / den
         w = np.stack([1.0 - w1 - w2, w1, w2], 1)
+        w[seam[skin[tri]]] = 0.0
+        w[w.sum(1) < 0.5] = 0.0
         need = (UNDER_CLEAR - gap)[:, None] * w / np.maximum((w * w).sum(1, keepdims=True), 1e-12)
         back = np.zeros(int(point.max()) + 1)
         np.maximum.at(back, point[skin[tri]].reshape(-1), need.reshape(-1))
         step = np.minimum(back[point[used]], UNDER_MOST - moved[used])
-        now[used] -= normal[used] * step[:, None]
+        now[used] -= along[point[used]] * step[:, None]
         moved[used] += step
     new[used] = now[used]
     done = int((moved[used] > 0).sum())
@@ -927,23 +954,26 @@ class _Strands:
         return np.ascontiguousarray(np.concatenate([tri[~mine[tri[:, 0]]], new.astype(np.int32)]), np.int32)
 
 
-def decimate(model, target, part_weights=None, log=print, poses=None, classes=None):
+def decimate(model, target, part_weights=None, log=print, poses=None, classes=None, known=None):
     """model: model.load_tekken7_model's dict (every prim the same vertex arrays); target: vertices at most (count()).
     poses: test poses of its skeleton ([(bones, 4, 4) changes]: skeleton.bend_poses) whose folds must be kept, or
     None. classes: {part tag: {'skin': share, 'big': share, 'small': vertices per mm, 'lying': share, 'reach': mm,
-    'skin_reach': mm, 'strands': mm, 'tubes': mm}} or None: its hair cards' strips are reduced as strands, its wires
-    as whole rings (see Hair strands and Wires above: with part_weights only), in that part each skin material
+    'skin_reach': mm, 'strands': mm, 'tubes': mm, 'few': triangles}} or None: its hair cards' strips are reduced as
+    strands, its wires as whole rings (see Hair strands and Wires above: with part_weights only), a material (hair's
+    apart) of no more than 'few' triangles stays whole (Trimmings above), in that part each skin material
     (SKIN_NAMES) and each large piece (BIG_PIECE) keeps at least that share of its vertices while anything else can
     give (the floors), each small piece (SMALL_PIECE) goes down to SMALL_LEAST + that many vertices per mm of its
     length first, a point of a piece lying on the skin or another piece moves by at most that share of its height over
     it, a point of a piece not small or of the skin by at most the reaches ('lying' switches these on: see Pieces
     lying on others and Reach above), and the skin ends under the pieces on it (_skin_under: the kept skin vertices
-    move). -> a new model dict: compacted streams (shared by the prims
+    move). known: a dict keeping what its decimations to other targets measure alike (drop_errors, _bounds). -> a new
+    model dict: compacted streams (shared by the prims
     again), the prims' triangles on them (a prim left with none is dropped), 'parts' entries' 'first' = the part's
     first vertex in the new streams (vertex numbers of a part's own mesh, such as its sections' base vertices, no
     longer apply), 'source' = each new vertex's index in the old streams. The model itself is returned when it is
     within the target already."""
     t0 = time.time()
+    known = {} if known is None else known
     prims = model['prims']
     before = count(model)
     if before <= target or not prims:
@@ -1023,7 +1053,8 @@ def decimate(model, target, part_weights=None, log=print, poses=None, classes=No
         k *= math.sqrt(CARD_UV_WEIGHT if card else UV_WEIGHT)
         mine = wprim == i
         attr[mine, :2] = uv[wvert[mine]] * k
-        if share[prim_part[i]] <= 0:
+        few = ((classes or {}).get(p['part']) or {}).get('few', 0)
+        if share[prim_part[i]] <= 0 or (len(p['tris']) <= few and not CARD_NAMES.search(p['material'])):
             lock[np.unique(pt[sel])] = 1
     # exactly doubled triangles (the same three points) stay as they are
     _, inv, dup = np.unique(np.sort(pt, 1), axis=0, return_inverse=True, return_counts=True)
@@ -1051,8 +1082,10 @@ def decimate(model, target, part_weights=None, log=print, poses=None, classes=No
         near = ((corners.max(1) >= lo) & (corners.min(1) <= hi)).all(1)
         tstrip = wstrip[tri[:, 0]]
         length = np.array([np.linalg.norm(np.diff(pos[rep[wpos[g[0]]]].mean(1), axis=0), axis=1).sum() for g in grids])
-        drop = drop_errors(corners[near], np.where(tstrip >= 0, tstrip, len(grids) + tprim)[near],
-                           ~is_card[tprim][near], tstrip[near], length)
+        drop = known.get('drop')
+        if drop is None:
+            drop = known['drop'] = drop_errors(corners[near], np.where(tstrip >= 0, tstrip, len(grids) + tprim)[near],
+                                               ~is_card[tprim][near], tstrip[near], length)
     # wires (Wires above): the same, whole rings
     wtube = np.full(len(wvert), -1, np.int64)         # the wires' wedges: their wire
     wires = []
@@ -1141,7 +1174,9 @@ def decimate(model, target, part_weights=None, log=print, poses=None, classes=No
     bound = np.full(npos, 1e300)
     lying = 0
     if classes and any(key in own for own in classes.values() for key in ('lying', 'reach', 'skin_reach')):
-        mm = _bounds(prims, pid, npos, pos, nrm, classes, set(cards), piece_of, length)
+        mm = known.get('bounds')
+        if mm is None:
+            mm = known['bounds'] = _bounds(prims, pid, npos, pos, nrm, classes, set(cards), piece_of, length)
         lying = int(np.isfinite(mm).sum())
         bound[np.isfinite(mm)] = mm[np.isfinite(mm)] * scale
     dev = np.zeros(npos)

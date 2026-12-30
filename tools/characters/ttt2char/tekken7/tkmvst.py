@@ -23,7 +23,6 @@ from ..lz4 import decompress_block
 from ..movesets import T7, TABLE_ORDER, Moveset, read_table
 
 BLOCKS = ['info', 'table', 'motalists', 'name', 'moveset', 'animation', 'mota', 'movelist']
-FACE_MOTA = 4                   # the MOTA list's face animations
 
 
 def decompress(d):
@@ -71,19 +70,7 @@ def read(path):
     m.anim_offsets = offs
     m.anim_size = dict(zip(offs, [b - a for a, b in zip(offs, offs[1:] + [len(m.animbuf)])]))
     m.movelist = d[ab[7]:ab[8]]           # the displayable command list (MVLT), if TKMovesets2 saved it
-    m.motabuf = d[ab[6]:ab[7]]
-    m.motalist = list(struct.unpack_from('<13Q', d, ab[2])) if ab[3] - ab[2] >= 104 else []
     return m
-
-
-def face_animations(m):
-    """The face animations of a read moveset: [values (frames, 90, 3)] (animation.decode's), [] if it has none."""
-    from ..ttt2 import animation, motion          # (numpy: the launcher reads movesets without it)
-    if len(m.motalist) <= FACE_MOTA or m.motalist[FACE_MOTA] >= len(m.motabuf):
-        return []
-    at = m.motalist[FACE_MOTA]
-    endian, offs = motion.mota_offsets(m.motabuf, at)
-    return [animation.decode(m.motabuf, endian, at + o)['values'] for o in offs]
 
 
 def saved_movesets(folder):

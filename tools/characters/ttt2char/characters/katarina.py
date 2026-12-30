@@ -2,7 +2,8 @@
 
 Only names, paths and rules live here; every byte of her model, textures and moveset is read from the player's own
 Tekken 7 and Tekken Tag Tournament 2 files when the importer runs. Her materials are classified by the importer
-(model.classify); MATERIALS lists only exceptions. Her sunglasses (a static mesh on a socket) are not converted.
+(model.classify); MATERIALS lists only exceptions. Her sunglasses (a static mesh on a socket, named by a blueprint)
+come with the costume (model.socket_items).
 """
 NAME = 'Katarina Alves'
 SHORT_NAME = 'KATARINA'

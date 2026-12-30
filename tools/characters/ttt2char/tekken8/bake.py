@@ -26,7 +26,10 @@ colour output):
   Sheer cloth (the subsurface stockings, MI_CH_ITM_SS_*: ShadingModel Subsurface): the game shows the leg through it
   where it faces the camera (towards its SSS_InSideColor) and darkens it towards the edges (SSS_OutSideColor); baked
   opaque it would be dark brown, so a flat albedo takes SHEER of the way from the cloth's colour to the leg skin's
-  (SheerSkinColor, the mean of the costume's body skin: costume.py; SSS_InSideColor without one). Checked on the
+  (SheerSkinColor, the mean of the costume's body skin: costume.py; SSS_InSideColor without one). Feathers and crystal
+  have the shading model too, but let their own colour through by 'BaseColor SSSColor Blend' (Azucena's 0.8, the stone
+  of Clive's ear ring 1; Angel Jin's wings 0, their gold): with all of the inside colour, a grey brown, her coral and
+  orange feathers were beige. Checked on the
   game's own 1P and 2P pictures of Reina: stockings 130-147, 107-115, 100-103 (sRGB, lit) on the thighs, 87 69 62 on
   the shin in shadow; without the pictures' lighting (~1.1 in linear, as the costume colours measure) about 136 106 96
   against 133 93 80 baked: as bright, a little warmer (the game's sheen greys it).
@@ -62,49 +65,44 @@ Hair, eyebrows, lashes (M_Hair*): no colour texture. The base colour, from the c
     hides that, white hair turns to black-and-white speckle. So the drawn texels' sRGB spread comes down to HAIR_SPREAD
     round their mean, that mean comes up to HAIR_LEVEL, the undrawn texels take the colour of the drawn ones near them (fill_under: bilinear filtering
     and the box-filtered mips would darken every strand's edge), and the strands grow by HAIR_THICKEN texels a side (a thin beard's more).
-Eyes (M_CH_Eyes): the Sclera texture x ScleraTint with the IrisColor texture scaled to 1 / UV_Scale of the square in
-    its middle (estimate). Inner mouth (M_Ch_Skin_Simple): its BaseColor as it is.
-Cloth shine (specular): TTT2's cloth materials take their shine from their third texture (R = specular strength,
-    G = how much of the environment map it reflects, A = gloss; TTT2's jackets: R 40-150, G only on metal and shiny
-    parts, A 190-235), Tekken 8's from RMA_A (R = roughness, G = metallic, B = ambient occlusion) and, on its satin
-    (the _ANS costume shader: Reina's coat and sleeves), an anisotropic highlight per ID (IDnn_AnisoPower: 0.7 on the
-    coat's black and purple, 1 on its white tape, 0 on matte cloth and leather) with a Fresnel-weighted reflection of
-    its own studio cube map. That satin is what lights her coat in Tekken 8: by roughness (0.70-0.75) it is as matte as
-    her leather shorts (0.61-0.65), so a shine from roughness alone gave the coat ~57 of 255, no more than the
-    template's average it replaced (74, the same on every cloth texel), and in game the coat showed no sheen at all
-    (black parts 27 sRGB flat where Tekken 8's pictures show grey satin highlights along every fold). specular():
-    R = (SPECULAR (1 - roughness) + SATIN AnisoPower) lerp(1, AO, 0.5) (the coat's satin ~150, its tape 255, leather
-    ~70, matte cloth ~20-40), G = REFLECTION metallic (1 - roughness), A = GLOSS_TOP - GLOSS_SLOPE roughness. Checked in
-    game (Fiji, a mirror match): the strength channel alone at 255 doubles the coat's black (27 -> 50 sRGB, the 95th
-    percentile 59 -> 83) with highlights along the folds of its normal map; 0 takes her shorts' highlights away
-    (95th percentile 154 -> 85).
-Satin cloth (satin_cloth, satin_colour, layer_colour): a costume material with 'Use 3D Iridescent' (of Reina, Azucena,
-    Miary Zo and Victor Chevalier only his suit, trousers and waistcoat: pale, half metal, near mirror-free) is bright
-    in Tekken 8 by the reflections on its satin IDs (IDnn_AnisoPower near 1): his 1P suit bakes at 90 sRGB and shows 140,
-    his 2P 55 and shows 85, greyer than it bakes. A 2P colour layer draws it in TTT2, and the game takes the layer's
-    shade and palette colour as encoded colours and multiplies them as linear ones, 2 s^2.2 A^2.2 where colours.fit
-    takes 2 s A: at s = 0.5 the layer is LAYER_GAIN darker in linear than the colour it was fitted to (in game his suit
-    75 sRGB under the layer, 130 without it, the same frame). So the palette holds a satin group's colour as
-    SATIN_GAIN x + SATIN_ADD in linear (the add is the neutral reflection, which is why 2P gets more), measured in
-    game against Tekken 8's own pictures of both players; the material's other group, as LAYER_GAIN x, or if it is metal
-    (his tie, lining, pocket square: metallic 0.84-0.95, baked 78, 73, 102, dark in Tekken 8 but for reflections) as
-    SATIN_METAL_COLOUR x. The palette colour rules here: the layer's shade changes the game's result far less than the
-    product suggests (his tie's shades at a third left it as bright, his suit's at x1.46 rose by 13 of 255 sRGB).
+Eyes (M_CH_Eyes): the shader's (bake_eye). Inner mouth (M_Ch_Skin_Simple): its BaseColor as it is.
+Cloth shine (specular): convert/fabric.py's rule for both games. Tekken 8 gives a costume's roughness, metal and ambient
+    occlusion in RMA_A and, on its satin (the _ANS costume shader: Reina's coat and sleeves), an anisotropic highlight
+    per ID (IDnn_AnisoPower: 0.7 on the coat's black and purple, 1 on its white tape, 0 on matte cloth and leather)
+    with a Fresnel-weighted reflection of its own studio cube map. That satin is what lights her coat in Tekken 8: by
+    roughness (0.70-0.75) it is as matte as her leather shorts (0.61-0.65), so it adds to the strength (fabric.SATIN).
+Satin cloth (satin_cloth, satin_look): a costume material with 'Use 3D Iridescent' (of Reina, Azucena, Miary Zo and
+    Victor Chevalier only his suit, trousers and waistcoat: pale, half metal, near mirror-free) is bright in Tekken 8
+    by the reflections on its satin IDs (IDnn_AnisoPower near 1): his 1P suit bakes at 90 sRGB and shows 140, his 2P
+    55 and shows 85, greyer than it bakes. So its colours are SATIN_GAIN x + SATIN_ADD in linear (the add is the
+    neutral reflection, which is why 2P gets more), measured in the game against Tekken 8's own pictures of both
+    players; the material's other IDs SATIN_OTHER_GAIN x, or where they are metal (his tie, lining, pocket square:
+    metallic 0.84-0.95, baked 78, 73, 102, dark in Tekken 8 but for reflections) SATIN_METAL_GAIN x.
+Dark cloth and leather (film_darks): Unreal's film curve takes what is dark down to black before it lifts the rest, and
+    TTT2 has no such curve: its lamps showed Clive's leather mantle (bakes at 45 of 255) at 76 to 88, a mid grey, where
+    Tekken 8 shows 15 to 20 under highlights of 60, and Reina's black coat (48) at 59, hers 19. So a costume's texels
+    take the curve's darks (FILM_DARKS: the curve at twice the light, over its value for a mid grey 128), as one gain on
+    a texel's three channels: from 100 up nothing changes. Not satin (satin_look, measured in the game itself).
 
 Written for this project from the files themselves (no third-party code).
 """
 import numpy as np
 from PIL import Image
 
+from ..convert import fabric
+from ..convert.srgb import hue_turn
+
 LUMA = np.array([0.299, 0.587, 0.114], np.float32)      # the costume shader's luma weights
 COSTUME_BASES = ('M_CH_ITM_id_RGBA',)          # the costume shader family (_ANS, ... variants share the formula)
 HAIR_BASES = ('M_Hair',)                        # M_Hair_Ver7: hair, eyebrows and lashes
 SKIN_BASES = ('M_CH_skin', 'M_Ch_skin')         # M_CH_skin_V3 (face; arm/body/hand skins are its instances)
-# not drawn in TTT2: the invisible calculation mesh, the cloth simulation proxy, the eye shadow and tear line films
-LEFT_OUT_BASES = ('M_CalculationMesh', 'M_Eye_Blur_AO', 'M_Add_Tear', 'M_CH_sim_mesh_material')
-LEFT_OUT_NAMES = ('tear', 'tealine', 'cal_mesh', 'sim_mesh', 'eye_ao')
-OVERLAY_NAMES = ('lash', 'brow', 'eyeblow')     # hair materials drawn as overlays on the face: eyelashes, eyebrows
-                                                # (also spelt eyeblow: Miary Zo's MI_CH_wkz_eyeblow)
+# not drawn in TTT2: the invisible calculation mesh, the cloth simulation proxy, the tear line films
+LEFT_OUT_BASES = ('M_CalculationMesh', 'M_Add_Tear', 'M_CH_sim_mesh_material')
+LEFT_OUT_NAMES = ('tear', 'tealine', 'cal_mesh', 'sim_mesh')
+EYE_SHADOW_BASE = 'M_Eye_Blur_AO'   # the lids' shadow over the eyes (bake_eye_shadow)
+EYE_SHADOW_SIZE = 64
+OVERLAY_NAMES = ('lash', 'brow', 'eyeblow', 'eyehair')  # hair materials drawn as overlays on the face: eyelashes,
+                                                        # eyebrows (MI_CH_wkz_eyeblow, Clive's MI_CH_okm_eyehair)
 AB_OVERLAY = 12                     # AB_BlendMode default: Unreal's overlay
 IDS_PER_CHANNEL = 4                 # IDs an ID map channel holds at most (16 per material)
 NO_ID_COLOUR = {'r': 0.5, 'g': 0.5, 'b': 0.5}     # IDnn_Color's default in the base materials
@@ -112,7 +110,8 @@ SHADING_SUBSURFACE = 2              # EMaterialShadingModel MSM_Subsurface (the 
 SHEER = 0.4                         # how far a sheer cloth's flat colour goes towards the skin under it
 SHEER_COLOUR = 'SheerSkinColor'     # (the vector parameter costume.py gives sheer cloth: the leg skin's colour)
 HOLES = 0.02                        # a masked cloth with more than this share cut away has holes (as model.HOLES)
-IRIS_EDGE = 0.08                    # soft limbus edge (share of the iris radius)
+IRIS_RADIUS = 0.15                  # the iris's radius in an eye's texture before its IrisScaleByCenter (the shader's)
+IRIS_GLOW = 3.0                     # an iris's IrisEmissive counts up to this
 EYE_SIZE = 256                      # eyes are small in TTT2 (its own have 128-256)
 # TTT2's look of a Tekken 8 hair colour C (linear): grey(HAIR_GAIN (C + HAIR_LIFT) ** HAIR_POWER, HAIR_GREY) (the
 # module notes); the strands' shading by depth to the HAIR_STRANDS power (as much as TTT2's own hair textures have)
@@ -125,15 +124,15 @@ HAIR_STRANDS = 2.5
 HAIR_BRIGHT, HAIR_SPREAD, HAIR_LEVEL = 90 / 255.0, 24 / 255.0, 170 / 255.0
 HAIR_THICKEN, HAIR_THICKEN_MOST, HAIR_COVER = 1, 3, 0.25
 HAIR_LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
-# a cloth's shine in TTT2 (specular(); the module notes): strength, reflection, gloss at roughness 0 and its slope;
-# what a satin ID's anisotropic highlight (IDnn_AnisoPower) adds to the strength; the shine texture's size at most
-# (TTT2's own are 128-512)
-SPECULAR, REFLECTION, GLOSS_TOP, GLOSS_SLOPE = 1.0, 0.6, 0.95, 0.3
-SATIN = 0.75
-SPECULAR_SIZE = 256
-# satin_cloth: the AnisoPower from which an ID is satin; its palette colours in a 2P layer, and the others' (module notes)
-SATIN_ID, SATIN_GAIN, SATIN_ADD, LAYER_GAIN = 0.5, 1.6, np.array((0.105, 0.106, 0.13)), 2.33
-SATIN_METAL, SATIN_METAL_COLOUR = 0.7, 0.74    # satin_lift: the other group as metal from what metallic, its palette colour
+SPECULAR_SIZE = 256                 # a cloth's shine texture's size at most (TTT2's own are 128-512)
+# satin_look: the AnisoPower from which an ID is satin, its colours' gain and what is added to them; the other IDs'
+# gain, and theirs from what metallic (the module notes)
+SATIN_ID, SATIN_GAIN, SATIN_ADD, SATIN_OTHER_GAIN = 0.5, 1.6, np.array((0.105, 0.106, 0.13)), 2.33
+SATIN_METAL, SATIN_METAL_GAIN = 0.7, 0.52
+FILM_DARKS = ((0, 15, 25, 35, 45, 60, 80, 100), (0, 4, 11, 21, 32, 51, 77, 100))    # film_darks: a texel's luma as it
+                                    # bakes and as it is stored (sRGB)
+SATIN_SHARE = 0.4                   # is_satin: from what mean AnisoPower (Reina's coat 0.54, Victor's suit 0.66,
+                                    # Azucena's leggings 0.45; her jacket 0.07)
 ID_MAP_SIZE = 1 << 16               # an ID map is read at its top mip (Tekken 8 cooks one): a smaller mip's averaged
                                     # texels would mix IDs
 DONT_COLOUR_OFF = 4.0               # IDnn_DontColorOP at or above this colours the ID after all (the shader's test)
@@ -272,9 +271,13 @@ def bake_costume(eff, textures):
         anyid = (idmap.astype(np.int32).sum(-1, keepdims=True) > 0).astype(np.float32)
         out = D + anyid * (X - D)
     out = np.clip(out, 0, 1)
-    sheer = v.get(SHEER_COLOUR, v.get('SSS_InSideColor'))
-    if eff['overrides'].get('ShadingModel') == SHADING_SUBSURFACE and sheer is not None:
-        out = out + SHEER * (_col(sheer) - out)
+    through = v.get(SHEER_COLOUR, v.get('SSS_InSideColor'))
+    if eff['overrides'].get('ShadingModel') == SHADING_SUBSURFACE and through is not None:
+        # (what comes through: the skin under a stocking; through feathers and crystal their own colour, by the blend)
+        own = 0.0
+        if SHEER_COLOUR not in v and not is_sheer(eff):
+            own = float(np.clip(s.get('BaseColor SSSColor Blend', 0.0), 0, 1))
+        out = out + SHEER * (1 - own) * (_col(through) - out)
     alpha = None
     if 'AlphaThreshold' in s and textures.exists(t.get('OBD')):
         obd, _ = textures.linear(t['OBD'])
@@ -283,7 +286,8 @@ def bake_costume(eff, textures):
 
 
 def bake_skin(eff, textures, grey=False):
-    """Skin (M_CH_skin*): colour texture x TintColor, the scalp painted."""
+    """Skin (M_CH_skin*): colour texture x TintColor, the scalp painted (the hair's as dark as Tekken 8's film curve
+    makes it, FILM_DARKS: Miary Zo's brown showed as a row of pale dots along her parting, TTT2's skin light on it)."""
     t, v = eff['textures'], eff['vectors']
     rgb, _ = _texture(textures, t['tx01_BaseColor'], grey)
     tint = v.get('TintColor')
@@ -300,7 +304,8 @@ def bake_skin(eff, textures, grey=False):
         for channel, colour in paints:
             if colour in v and img[..., channel].any():
                 m = _resize(img[..., channel].astype(np.float32) / 255.0, shape)[..., None]
-                rgb = rgb + m * (_col(v[colour]) - rgb)
+                paint = _col(v[colour])
+                rgb = rgb + m * ((_deep(paint) if channel == 3 else paint) - rgb)
     return np.clip(rgb, 0, 1).astype(np.float32), None
 
 
@@ -328,14 +333,6 @@ def skin_parts(eff, textures, shape, spec):
         if cover.any():
             decal = (np.broadcast_to(colour, shape + (3,)).astype(np.float32), cover)
     return other, decal
-
-
-def hue_turn(rgb, angle):
-    """Colours (..., 3) turned by `angle` (radians, (...)) about the grey axis (the hair shader's hue variation)."""
-    grey = rgb.mean(-1, keepdims=True)
-    d = rgb - grey
-    turned = np.stack([d[..., 2] - d[..., 1], d[..., 0] - d[..., 2], d[..., 1] - d[..., 0]], -1) / np.sqrt(3.0)
-    return grey + d * np.cos(angle)[..., None] + turned * np.sin(angle)[..., None]
 
 
 def hair_colour(eff, textures):
@@ -371,7 +368,7 @@ def bake_hair(eff, textures):
     head hair (not the eyebrows and lashes, drawn as overlays) as TTT2's hair textures look (hair_look). Alpha from
     the ADI map's red."""
     rgb, alpha, adi = hair_colour(eff, textures)
-    if adi is not None and not any(x in eff['name'].lower() for x in OVERLAY_NAMES):
+    if adi is not None and not is_strands(eff['name']):
         rgb = hair_look(rgb, adi, alpha, eff)
         if is_bright_hair(rgb, alpha, eff):
             rgb, alpha = bright_hair(rgb, alpha, eff)
@@ -404,7 +401,8 @@ def hair_look(rgb, adi, alpha, eff):
     return np.clip(out, 0, 1).astype(np.float32)
 
 
-def _hair_clip(eff):
+def hair_clip(eff):
+    """The alpha a hair material's texels are cut at."""
     return eff['overrides'].get('OpacityMaskClipValue', eff['scalars'].get('AlphaThreshold', 0.5))
 
 
@@ -413,7 +411,7 @@ def is_bright_hair(rgb, alpha, eff):
     at HAIR_BRIGHT or above."""
     if alpha is None:
         return False
-    drawn = alpha >= _hair_clip(eff)
+    drawn = alpha >= hair_clip(eff)
     return bool(drawn.any()) and float((linear_to_srgb(rgb[drawn]) @ HAIR_LUMA).mean()) >= HAIR_BRIGHT
 
 
@@ -422,14 +420,10 @@ def fill_under(rgb, drawn):
     pyramid); the drawn texels stay as they are."""
     weights, colours = [np.asarray(drawn, np.float32)], [rgb * np.asarray(drawn, np.float32)[..., None]]
     while min(weights[-1].shape) > 1:
-        w, c = weights[-1], colours[-1]
-        h, x = (w.shape[0] + 1) // 2, (w.shape[1] + 1) // 2
-        at_y, at_x = np.arange(w.shape[0]) // 2, np.arange(w.shape[1]) // 2
-        sw, sc = np.zeros((h, x), np.float32), np.zeros((h, x, 3), np.float32)
-        np.add.at(sw, (at_y[:, None], at_x[None, :]), w)
-        np.add.at(sc, (at_y[:, None], at_x[None, :]), c)
-        weights.append(sw)
-        colours.append(sc)
+        odd = [(0, n % 2) for n in weights[-1].shape]
+        w, c = np.pad(weights[-1], odd), np.pad(colours[-1], odd + [(0, 0)])
+        weights.append(w[::2, ::2] + w[1::2, ::2] + w[::2, 1::2] + w[1::2, 1::2])
+        colours.append(c[::2, ::2] + c[1::2, ::2] + c[::2, 1::2] + c[1::2, 1::2])
     out = colours[-1] / np.maximum(weights[-1], 1e-6)[..., None]
     for w, c in zip(reversed(weights[:-1]), reversed(colours[:-1])):
         up = out[np.arange(w.shape[0]) // 2][:, np.arange(w.shape[1]) // 2]
@@ -450,7 +444,7 @@ def thicken(alpha, texels):
 
 def bright_hair(rgb, alpha, eff):
     """A bright head hair's look and alpha made solid, as TTT2's hair textures are (the module notes)."""
-    drawn = alpha >= _hair_clip(eff)
+    drawn = alpha >= hair_clip(eff)
     encoded = linear_to_srgb(rgb).astype(np.float32)
     luma = encoded @ HAIR_LUMA
     mean, spread = float(luma[drawn].mean()), float(luma[drawn].std())
@@ -460,7 +454,7 @@ def bright_hair(rgb, alpha, eff):
     out = fill_under(srgb_to_linear(np.clip(encoded, 0, 1)).astype(np.float32), drawn)
     grown = thicken(alpha, HAIR_THICKEN)
     for texels in range(HAIR_THICKEN + 1, HAIR_THICKEN_MOST + 1):
-        if (grown >= _hair_clip(eff)).mean() >= HAIR_COVER:
+        if (grown >= hair_clip(eff)).mean() >= HAIR_COVER:
             break
         grown = thicken(alpha, texels)
     return out, grown
@@ -470,27 +464,84 @@ def thick_hair(rgb, alpha, eff, texels):
     """A dark head hair (a definition's TEKKEN8['hair_thick']) with its strands grown by `texels` at the ADI map's size, the
     colour under the new texels its neighbours': Tekken 8 draws thin lines over and over and blends them, an alpha test
     cuts them to wire with the background between (Clive's hair: a frizz where Tekken 8 has clumps)."""
-    return fill_under(rgb, alpha >= _hair_clip(eff)), thicken(alpha, texels)
+    return fill_under(rgb, alpha >= hair_clip(eff)), thicken(alpha, texels)
+
+
+def iris_width(eff):
+    """The iris's width in an eye's (M_CH_Eyes) texture, of the texture's."""
+    return 2 * IRIS_RADIUS * float(eff['scalars'].get('IrisScaleByCenter', 1.0))
 
 
 def bake_eye(eff, textures, size=EYE_SIZE):
-    """Eye (M_CH_Eyes): the sclera with the iris scaled to 1 / UV_Scale in the middle (estimate)."""
+    """Eye (M_CH_Eyes), by its compiled base-pass pixel shader: the whole eye scaled about its middle by
+    IrisScaleByCenter; the Sclera texture x ScleraTint, and in its middle, within IRIS_RADIUS (soft over
+    LimbusUVWidthColor inside it), the IrisColor texture x IrisBrightness, its pupil drawn PupilScale tight and its
+    edge (the limbus) tinted from LimbusColor_Inside to LimbusColor_OutSide by (LimbusDarkScale r) ^ LimbusPow. An iris
+    that glows (iris_glow: IrisEmissive x its colour on top of the light) is that much brighter, over 1: TTT2's eyes
+    have no light of their own.
+    (UV_Scale, UV_Offset_*, Sph_UV_* and UV_Blend place the painted glint, FakeSpecular: the template's own is drawn.
+    Taken for the iris's size they gave Reina an iris 17.7 mm wide on her eyeball and Clive 7.3; by this shader the
+    seven fighters' are 10.1-13.4 mm, as TTT2's own 10.3-13.2, and Azazel's 17.6.)"""
     t, v, s = eff['textures'], eff['vectors'], eff['scalars']
-    sc, _ = textures.linear(t['Sclera'], size)
-    sc = sc * (_col(v['ScleraTint']) if 'ScleraTint' in v else 1.0)
+    sclera = textures.linear(t['Sclera'], 2 * size)[0]
+    scale = max(float(s.get('IrisScaleByCenter', 1.0)), 1e-3)
+    at = ((np.arange(size) + 0.5) / size - 0.5) / scale
+    y, x = np.meshgrid(at, at, indexing='ij')
+    out = _bilinear(sclera, x + 0.5, y + 0.5) * (_col(v['ScleraTint']) if 'ScleraTint' in v else 1.0)
     if not textures.exists(t.get('IrisColor')):
-        return np.clip(sc, 0, 1).astype(np.float32), None
-    iris, _ = textures.linear(t['IrisColor'], size)
-    h, w = sc.shape[:2]
-    d = max(2, int(round(w / max(s.get('UV_Scale', 3.0), 1.0))))
-    iris = _resize(iris, (d, d))
-    yy, xx = np.mgrid[0:d, 0:d]
-    r = np.hypot(xx - (d - 1) / 2.0, yy - (d - 1) / 2.0) / (d / 2.0)
-    a = np.clip((1.0 - r) / IRIS_EDGE, 0, 1)[..., None]
-    y0, x0 = (h - d) // 2, (w - d) // 2
-    sc = sc.copy()
-    sc[y0:y0 + d, x0:x0 + d] = sc[y0:y0 + d, x0:x0 + d] * (1 - a) + iris * a
-    return np.clip(sc, 0, 1).astype(np.float32), None
+        return np.clip(out, 0, 1).astype(np.float32), None
+    r = np.hypot(x, y)
+    width = max(float(s.get('LimbusUVWidthColor', 0.023)), 1e-3)
+    m = np.clip(1.0 - (r - (IRIS_RADIUS - width)) / width, 0, 1)
+    m = (m * m * (3.0 - 2.0 * m))[..., None]
+    p = r / (2 * IRIS_RADIUS)                       # 0 .. 0.5 over the iris
+    q = 0.5 * (1.0 - np.clip((1.0 - 2.0 * p) * s.get('PupilScale', 1.0), 0, 1))
+    turn = np.where(r > 1e-6, q / np.maximum(r, 1e-6), 0.0)
+    iris = _bilinear(textures.linear(t['IrisColor'], 2 * size)[0], x * turn + 0.5, y * turn + 0.5)
+    edge = (np.maximum(q * s.get('LimbusDarkScale', 2.0), 0.0) ** s.get('LimbusPow', 8.0))[..., None]
+    white = {'r': 1.0, 'g': 1.0, 'b': 1.0}
+    inside, outside = _col(v.get('LimbusColor_Inside', white)), _col(v.get('LimbusColor_OutSide', white))
+    limbus = 1.0 + edge * (inside + edge * (outside - inside) - 1.0)
+    iris = np.clip(iris * s.get('IrisBrightness', 1.0) * limbus, 0, 1) * (1.0 + iris_glow(eff))
+    out = np.clip(out, 0, 1)
+    return (out + m * (iris - out)).astype(np.float32), None
+
+
+def iris_glow(eff):
+    """How much light an eye's iris has of its own, against what falls on it: Angel Jin's 3, Miary Zo's 0.5 (Azazel's
+    1300, for the bloom, counts as IRIS_GLOW)."""
+    return float(np.clip(eff['scalars'].get('IrisEmissive', 0.0), 0.0, IRIS_GLOW))
+
+
+def bake_eye_shadow(eff, size=EYE_SHADOW_SIZE):
+    """The lids' shadow over the eyes (M_Eye_Blur_AO, a shell in front of the eyeball), by its compiled pixel shader: it
+    multiplies the light by 1 - amount x (1 - (1 - top (1 - v) ^ te)(1 - bottom v ^ be)(1 - inner u ^ ie)(1 - outer (1 -
+    u) ^ oe)), black under 0 (and blurs the eye's rim a little). Here a black layer over the finished picture, its alpha
+    what darkens that as much (the encoding's 1 / 2.2). Reina's is 0.9 at the lid's edge, 0.5 a sixth of the way down,
+    0.25 at a third and 0.14 half way; TTT2's own, a texture, 0.8, 0.6, 0.2 and 0.1."""
+    s = eff['scalars']
+    at = (np.arange(size, dtype=np.float32) + 0.5) / size
+    v, u = np.meshgrid(at, at, indexing='ij')
+    lit = np.ones((size, size), np.float32)
+    for side, far in (('top', 1 - v), ('bottom', v), ('inner corner', u), ('outer corner', 1 - u)):
+        lit = lit * (1 - s.get('Shadow ' + side, 0.0) * far ** s.get('Shadow %s exponent' % side, 1.0))
+    left = np.clip(1 - s.get('Shadow amount', 0.5) * (1 - lit), 0, 1)
+    return np.zeros((size, size, 3), np.float32), (1 - left ** (1 / 2.2)).astype(np.float32)
+
+
+def is_strands(name):
+    """Whether a hair material is an eyebrow's or eyelashes' (drawn over the face), by its name."""
+    return any(x in name.lower() for x in OVERLAY_NAMES)
+
+
+def _bilinear(a, u, v):
+    """The texture a ((H, W, 3), clamped at its edges) at u, v (arrays, 0..1), bilinear."""
+    h, w = a.shape[:2]
+    x, y = np.clip(u * w - 0.5, 0, w - 1), np.clip(v * h - 0.5, 0, h - 1)
+    x0, y0 = np.floor(x).astype(int), np.floor(y).astype(int)
+    x1, y1 = np.minimum(x0 + 1, w - 1), np.minimum(y0 + 1, h - 1)
+    fx, fy = (x - x0)[..., None], (y - y0)[..., None]
+    return (a[y0, x0] * (1 - fx) + a[y0, x1] * fx) * (1 - fy) + (a[y1, x0] * (1 - fx) + a[y1, x1] * fx) * fy
 
 
 def id_values(eff, textures, name, shape):
@@ -532,7 +583,9 @@ def dark_metal(rgb, eff, textures, look):
 def specular(eff, textures, size=SPECULAR_SIZE, dark=None, least_metal=None):
     """A costume material's shine as TTT2's cloth materials take it (their third texture; the module notes): (H, W, 4)
     uint8 RGBA, or None without an RMA map. dark: dark_metal's look, (metal's colour, strength, reflection, others'
-    colour): its metal's strength (R) and reflection (G) x these; least_metal: an id4 look's (bake_id4)."""
+    colour[, others' strength[, width]]): its metal's strength (R) and reflection (G) x these, the strength of what is
+    no metal x the fifth, all its highlights as much narrower as `width` is under 1 (A); least_metal: an id4 look's
+    (bake_id4)."""
     t = eff['textures']
     if not textures.exists(t.get('RMA_A')):
         return None
@@ -545,14 +598,46 @@ def specular(eff, textures, size=SPECULAR_SIZE, dark=None, least_metal=None):
             metal = np.maximum(metal, float(least_metal))
     satin = id_values(eff, textures, 'AnisoPower', rough.shape)
     satin = np.zeros_like(rough) if satin is None else np.clip(satin, 0, 1)
-    out = np.zeros(rma.shape[:2] + (4,), np.float32)
-    out[..., 0] = (SPECULAR * (1.0 - rough) + SATIN * satin) * (0.5 + 0.5 * ao)
-    out[..., 1] = REFLECTION * metal * (1.0 - rough)
+    out = fabric.shine(rough, metal, 0.5 + 0.5 * ao, satin)
     if dark is not None:
-        out[..., 0] *= 1.0 - metal * (1.0 - dark[1])
+        out = out.astype(np.float32)
+        others = dark[4] if len(dark) > 4 else 1.0
+        out[..., 0] *= others + metal * (dark[1] - others)
         out[..., 1] *= dark[2]
-    out[..., 3] = GLOSS_TOP - GLOSS_SLOPE * rough
-    return (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)
+        out[..., 3] *= dark[5] if len(dark) > 5 else 1.0
+        out = np.clip(out + 0.5, 0, 255).astype(np.uint8)
+    return out
+
+
+def is_sheer(eff):
+    """Whether a costume material is sheer cloth that goes dark at its edges (stockings: Reina's, with a Fresnel colour
+    of 0.016). Feathers, crystal and Azazel's hide have the shading model too, but edges as bright or none."""
+    edge, fresnel = eff['vectors'].get('Fresnel Color'), (eff.get('switches') or {}).get('Use Fresnel')
+    return bool(eff['overrides'].get('ShadingModel') == SHADING_SUBSURFACE and fresnel
+                and edge is not None and float(np.max(_col(edge))) < 0.1)
+
+
+def is_satin(eff, textures):
+    """Whether a costume material is mostly satin: its highlight is in its own colour (fabric.WOVEN)."""
+    satin = id_values(eff, textures, 'AnisoPower', (128, 128))
+    return satin is not None and float(satin.mean()) >= SATIN_SHARE
+
+
+def film_darks(rgb, eff):
+    """A costume material's linear colours (H, W, 3) with its darks as deep as Tekken 8's film curve makes them (the
+    module notes); any other material's, stockings' and satin's as they are."""
+    if not (eff['base'] or '').startswith(COSTUME_BASES) or is_sheer(eff) \
+            or (eff.get('switches') or {}).get('Use 3D Iridescent'):
+        return rgb
+    return _deep(rgb)
+
+
+def _deep(rgb):
+    """Linear colours (..., 3) through FILM_DARKS, by their luma."""
+    luma = np.maximum(rgb @ np.array((0.2126, 0.7152, 0.0722), np.float32), 1e-6)
+    deep = srgb_to_linear(np.interp(linear_to_srgb(np.minimum(luma, 1)) * 255, *FILM_DARKS) / 255)
+    gain = np.where(luma < srgb_to_linear(FILM_DARKS[0][-1] / 255), deep / luma, 1)
+    return (rgb * gain[..., None]).astype(np.float32)
 
 
 def satin_cloth(eff, textures, shape):
@@ -564,27 +649,18 @@ def satin_cloth(eff, textures, shape):
     return None if satin is None else satin >= SATIN_ID
 
 
-def satin_lift(eff, textures, shape):
-    """colours.fit's lift for a satin material of `shape`: (group: 0 satin, its colour (encoded), its texels (H, W) bool)
-    -> what a 2P layer's palette holds for it (the module notes)."""
-    def lift(group, rgb, texels):
-        if group == 0:
-            return satin_colour(rgb)
-        metal = np.zeros(shape, np.float32)
-        if textures.exists(eff['textures'].get('RMA_A')):
-            metal = _resize(textures.image(eff['textures']['RMA_A'], max(shape))[0][..., 1].astype(np.float32) / 255.0, shape)
-        return rgb * SATIN_METAL_COLOUR if metal[texels].mean() >= SATIN_METAL else layer_colour(rgb)
-    return lift
-
-
-def satin_colour(rgb):
-    """A satin group's colour (encoded, as colours.fit has it) -> what a 2P layer's palette holds for it."""
-    return np.clip(linear_to_srgb(SATIN_GAIN * srgb_to_linear(rgb) + SATIN_ADD), 0, 1)
-
-
-def layer_colour(rgb, gain=LAYER_GAIN):
-    """The same for the other group of a satin material; gain: a definition's own (TEKKEN8['layer_lift'])."""
-    return np.clip(linear_to_srgb(gain * srgb_to_linear(rgb)), 0, 1)
+def satin_look(rgb, eff, textures):
+    """A costume material's linear colours (H, W, 3) as TTT2 needs them for Tekken 8's look (the module notes): itself
+    where it is not bright by its reflections."""
+    satin = satin_cloth(eff, textures, rgb.shape[:2])
+    if satin is None:
+        return rgb
+    metal = np.zeros(rgb.shape[:2], np.float32)
+    if textures.exists(eff['textures'].get('RMA_A')):
+        rma = textures.image(eff['textures']['RMA_A'], max(rgb.shape[:2]))[0]
+        metal = _resize(rma[..., 1].astype(np.float32) / 255.0, rgb.shape[:2])
+    other = np.where((metal >= SATIN_METAL)[..., None], SATIN_METAL_GAIN, SATIN_OTHER_GAIN)
+    return np.clip(np.where(satin[..., None], SATIN_GAIN * rgb + SATIN_ADD, other * rgb), 0, 1).astype(np.float32)
 
 
 # ------------------------------------------------------------------------------------------------ the API
@@ -601,6 +677,8 @@ def bake_albedo(eff, textures, grey=False):
         return bake_hair(eff, textures)
     if base == 'M_CH_Eyes' and textures.exists(t.get('Sclera')):
         return bake_eye(eff, textures)
+    if base == EYE_SHADOW_BASE:
+        return bake_eye_shadow(eff)
     if base.startswith(SKIN_BASES) and textures.exists(t.get('tx01_BaseColor')):
         return bake_skin(eff, textures, grey)
     for slot in ('BaseColor', 'tx01_BaseColor', 'BaseColor_A', 'Diffuse', 'Color'):
@@ -621,7 +699,9 @@ def classify(name, base, alpha, share=None):
         base = base['base']
     base, n = base or '', name.lower()
     if base.startswith(LEFT_OUT_BASES) or any(x in n for x in LEFT_OUT_NAMES):
-        return None                                   # calculation and cloth proxies, eye shadow, tear line
+        return None                                   # calculation and cloth proxies, tear line
+    if base == EYE_SHADOW_BASE:
+        return ('shade', False, True)
     if base.startswith(GLOW_BASES) and share is not None and share >= GLOW_SHARE:
         return ('glow', False, False)                 # a glowing summon (bake_emissive)
     if base == 'M_CH_Eyes' or n.endswith(('_eye_l', '_eye_r', '_eyes', '_eye')):
@@ -633,7 +713,7 @@ def classify(name, base, alpha, share=None):
     if base.startswith(SKIN_BASES) or '_skin' in n:
         return ('skin', True, False)
     if base.startswith(HAIR_BASES):
-        return ('overlay', False, True) if any(x in n for x in OVERLAY_NAMES) else ('hair', False, True)
+        return ('overlay', False, True) if is_strands(name) else ('hair', False, True)
     holes = alpha is not None and float((alpha < 0.5).mean()) > HOLES
     return ('cloth', True, holes)
 

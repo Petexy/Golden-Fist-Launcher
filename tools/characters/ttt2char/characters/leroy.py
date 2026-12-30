@@ -50,9 +50,11 @@ MESHES = {
     'fah': ('nsb_fah', 'ATAMA_jnt_assist', 4),
 }
 
-MATERIALS = {}
-# his lenses: a tinted-glass shader without a colour texture; drawn in its tint
-FLAT = {'MI_CH_nsb_gra_tr_1p_2': 'Color01'}
+_LENS = 'MI_CH_nsb_gra_tr_1p_2'
+# his lenses: a tinted glass without a colour texture, blended over his eyes in its tint. Its shader's opacity runs from
+# 2.14 at the top (Translucent_UP) to 0.35 below; in his own picture they are a near black with a hint of his cheeks
+MATERIALS = {_LENS: ('lens', False, True)}
+FLAT = {_LENS: ('Color02', 0.9)}
 
 # the material templates: Jun's (they are only shaders; the textures are his)
 TEMPLATES = {
@@ -60,6 +62,7 @@ TEMPLATES = {
     'mouth': ('jun.nud', 'cha:kao_O_OBJ', 0),
     'eye': ('jun.nud', 'cha:kao_O_OBJ', 2),
     'overlay': ('jun.nud', 'cha:kao_O_OBJ', 7),
+    'lens': ('bry.nud', 'kubiA_O_OBJ', 2),        # a plain blended layer, as Victor's lenses
     'cloth': (0xD4F28D09, 'jun_upb_1p_b', 0),
     'hair': (0x5F412CA4, 'jun_hed_1p', 1),
     'colour': (0xD4F28D09, 'jun_upb_1p_b', 2),

@@ -27,7 +27,7 @@ sys.path.insert(0, HERE)
 import launcher                                       # noqa: E402
 from ttt2char import InputError, importer, pack, source   # noqa: E402
 from ttt2char.characters import CHARACTERS, definition, game_of   # noqa: E402
-from ttt2char.convert import art, decimate, model, skeleton, skin   # noqa: E402
+from ttt2char.convert import art, decimate, model, skeleton   # noqa: E402
 from ttt2char.movesets import TABLE_ORDER             # noqa: E402
 from ttt2char.tekken7 import autodump                 # noqa: E402
 from ttt2char.tekken8 import autodump as dump8        # noqa: E402
@@ -153,24 +153,6 @@ class Sources(unittest.TestCase):
             self.assertEqual(s.material_paths([('fac', 'a'), ('har', 'b')]),
                              {'MI_CH_zbr_face_skin': '/Game/x/MI_CH_zbr_face_skin.MI_CH_zbr_face_skin',
                               'MI_CH_zbr_har_1p': '/Game/y/MI_CH_zbr_har_1p'})
-
-    def test_skin_faces_of_her_sex(self):
-        store = mock.Mock()
-        store.exists.side_effect = lambda path: 'gone' not in path
-        faces = [('jun', '/Game/jun'), ('hei', '/Game/hei'), ('nin', '/Game/gone'), ('ask', '/Game/ask')]
-        with mock.patch('ttt2char.tekken8.skin.reference_faces', return_value=faces):
-            s = source.Tekken8Source(store)
-            self.assertEqual(s.skin_faces('female'), [('jun', '/Game/jun'), ('ask', '/Game/ask')])
-            self.assertEqual(s.skin_faces('male'), [('hei', '/Game/hei')])
-
-    def test_skin_gain_asks_the_source(self):
-        src = mock.Mock(NO_COLOURS=None)
-        src.skin_faces.return_value = [('jun', '/Game/jun')]
-        materials = mock.Mock()
-        materials.effective.side_effect = KeyError('none')
-        skin.gain(src, None, 'female', materials, None)
-        src.skin_faces.assert_called_once_with('female')
-        materials.effective.assert_called_once_with('/Game/jun', None)
 
 
 def donor_moveset():
@@ -415,7 +397,7 @@ class Tekken8Model(unittest.TestCase):
         d = types.SimpleNamespace(TEKKEN8={'costume': '1p'}, MATERIALS={'MI_fac_tealine': None})
         calls = []
 
-        def reduce(k, target, weights, log, poses=None, classes=None):
+        def reduce(k, target, weights, log, poses=None, classes=None, known=None):
             calls.append((target, [p['material'] for p in k['prims']], classes))
             return dict(k, prims=k['prims'][:2 + len(calls)], source=np.arange(12))
         cache = {}
@@ -436,7 +418,7 @@ class Tekken8Model(unittest.TestCase):
         """TEKKEN8['part_classes'] replaces only the keys it names (Miary Zo's 'reach')."""
         seen = []
 
-        def reduce(k, target, weights, log, poses=None, classes=None):
+        def reduce(k, target, weights, log, poses=None, classes=None, known=None):
             seen.append(classes)
             return dict(k, source=np.arange(12))
         d = types.SimpleNamespace(TEKKEN8={'part_classes': {'reach': 1.5}})
@@ -451,7 +433,7 @@ class Tekken8Model(unittest.TestCase):
         """TEKKEN8['face_classes'] goes to the face's parts; without it the face has no classes."""
         seen = []
 
-        def reduce(k, target, weights, log, poses=None, classes=None):
+        def reduce(k, target, weights, log, poses=None, classes=None, known=None):
             seen.append(classes)
             return dict(k, source=np.arange(12))
         k = small_model([('fac', 'f'), ('bdf', 'b')])
@@ -468,7 +450,7 @@ class Tekken8Model(unittest.TestCase):
         """Every hair part gets HAIR_CLASSES; TEKKEN8['hair_classes'] replaces only the keys it names."""
         seen = []
 
-        def reduce(k, target, weights, log, poses=None, classes=None):
+        def reduce(k, target, weights, log, poses=None, classes=None, known=None):
             seen.append(classes)
             return dict(k, source=np.arange(12))
         k = small_model([('har', 'h'), ('har_2p', 'g'), ('bdf', 'b')])
@@ -491,7 +473,7 @@ class Tekken8Model(unittest.TestCase):
                    dict(total=56400, budget=56000, layers={'x': 1}, counts={}, target=45900, room=-500),
                    ('nud', 'nut', 'bon', None, None)]
 
-        def made(source, archives, d, slot, log, standing, weapons, cache, fill=None, stance8=None):
+        def made(source, archives, d, slot, log, standing, weapons, cache, fill=None, stance8=None, **_):
             fills.append(None if fill is None else (fill['target'], fill['last']))
             log('try %d' % len(fills))
             return replies[len(fills) - 1]
@@ -528,7 +510,7 @@ class Tekken8Model(unittest.TestCase):
         src.costume.return_value = {'parts': [], 'merge_order': [], 'colours': 'c'}
         src.load_model.return_value = small_model(parts)
         d = types.SimpleNamespace(TEKKEN8={'parts': parts, 'costume': '1p', 'part_weights': {'bdu': 0.5}})
-        with mock.patch.object(decimate, 'decimate', side_effect=lambda k, t, w, log, poses=None, classes=None: k) as reduce, \
+        with mock.patch.object(decimate, 'decimate', side_effect=lambda k, t, w, log, **_: k) as reduce, \
                 mock.patch.object(skeleton, 'repose', side_effect=lambda k, donor, log: k):
             _, worn, colours, colours_2p = model.tekken8_model(src, d, {}, log=lambda s: None)
         self.assertEqual((worn, colours, colours_2p), (parts, 'c', None))

@@ -9,7 +9,8 @@ and skeleton (.bon). Everything goes into the body files, no costume parts.
    (four per vertex); triangles become strips; each material is a copy of one of the donor's materials (flags,
    shader properties, texture slots) with new textures: the baked albedo, the normal map, and flat textures of the
    template's own average colour for the other slots.
-Textures are at most 512 texels on a side, with at most 3 mip levels (longer chains make the game bind garbage).
+Textures are at most 512 texels on a side, a cloth's 1024 where its surface asks for them (sizes.py), with at most 3
+mip levels (longer chains make the game bind garbage).
 
 A Tekken 8 fighter's side comes from its source (source.py, tekken8/: the same model dict, effective materials and
 bakes): its costume's meshes have one level of detail of ~78k vertices, reduced to the budget (decimate.py, the
@@ -30,28 +31,38 @@ import copy
 import hashlib
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from .. import source as sources
 from ..tekken7 import mesh as t7mesh
-from ..tekken7.material import short_ref
+from ..tekken7.material import short_ref, tell_apart
 from ..tekken7.staticmesh import StaticMesh
 from ..tekken7.texture import Texture2D
 from ..tekken7.uasset import export_properties, load
 from ..ttt2 import bone, nud, nut
 from ..ttt2.archive import key_of
-from . import chains as hanging, cloth, colours as colours2p, skeleton, skin, strips, summonfade, tiger
+from . import backs, chains as hanging, cloth, colours as colours2p, creases, eyes, fabric, hair7, lashes, lids, mouths
+from . import occlusion, plates, sizes, skeleton, skin, skinmaps, strips, summonfade, tiger, tintblocks
 from . import weapons as weapons_mod
+from .covered import hair_under
+from .srgb import hue_turn, linear_to_srgb, srgb_to_linear
 
 GIDX_BASE = 0x10408000          # texture ids above every id the game's own textures use (0x10404fac at most)
 SLOT_GIDX = 0x1000              # each place's added fighter its own range of texture ids (they meet in fights)
-MAX_TEX = 512                   # longest side of a converted texture
+MAX_TEX = 512                   # longest side of a converted texture (a cloth's: sizes.py)
+EYE_TEX = 256                   # .. of an eye's (the title's own have 128-256)
+CLEAR = 32                      # an alpha texture's texel under this alpha has no colour of its own (TextureBank.image)
 MIPS = 3                        # mip levels per texture (the game's own fighter textures have 3 or 1)
-# a fighter's texture bytes at most: the game's own fighters have 3.4-4.7 MB (a fight's memory is sized for them;
-# 12 MB showed a black model on busy stages); the largest textures are halved (normal maps first) until they fit
-TEXTURE_BUDGET = 4 << 20
+ENCODE_THREADS = 4              # TextureBank: the threads the textures are encoded on
+# The bytes of a fighter's textures a fight loads, at most (TextureBank.total; the title's own have 3.4-4.7 MB). A
+# fight's stage, models, textures and skinning buffers share one heap of the title's, 384 MiB, and what does not fit is
+# silently not drawn. With the four heaviest fighters of 9 MiB (Miary Zo, Azazel, Clive, Angel Jin) the fullest stage
+# (Dusk after the Rain) leaves 23 MiB of it, 10 at the end of its loading, which takes 13 more for a while; at 20 MiB
+# each (16 MB of textures, those of both halves of a costume twice) Germany stood without its houses.
+TEXTURE_BUDGET = 9 << 20
 M_TO_MM = 1000.0
 
 
@@ -161,14 +172,27 @@ def dependency_meshes(items):
     return [short_ref(ci['DependencyMesh']).split('.')[0] for ci in items if short_ref(ci.get('DependencyMesh'))]
 
 
-def socket_items(items):
+def socket_items(items, blueprint=lambda path: None):
     """The costume's static meshes worn on a socket (Leroy's sunglasses): [(static mesh path, ItemOffsets)]. Items
     without a SocketPosition sit on the head: Tekken 7 models them in its body axes about the Head joint (glasses
     without offsets are modelled 12 cm in front of it), the offsets (UE transform: scale, rotation, translation) in
-    those axes."""
-    return [(short_ref(ci['SourceStaticMesh']).split('.')[0], ci.get('ItemOffsets') or {}) for ci in items
-            if ci.get('MeshType') == 'StaticMeshSocket' and short_ref(ci.get('SourceStaticMesh')) and
-            ci.get('SocketPosition', 'UNSET_SOCKET') == 'UNSET_SOCKET']
+    those axes. blueprint(path) -> the mesh of an item that names a blueprint instead of a mesh (blueprint_mesh:
+    Katarina's sunglasses)."""
+    out = []
+    for ci in items:
+        if ci.get('MeshType') != 'StaticMeshSocket' or ci.get('SocketPosition', 'UNSET_SOCKET') != 'UNSET_SOCKET':
+            continue
+        mesh = short_ref(ci.get('SourceStaticMesh')) or (
+            short_ref(ci.get('ItemBlueprint')) and blueprint(short_ref(ci['ItemBlueprint']).split('.')[0]))
+        if mesh:
+            out.append((mesh.split('.')[0], ci.get('ItemOffsets') or {}))
+    return out
+
+
+def blueprint_mesh(paks, path):
+    """The static mesh (object path) an item's blueprint starts with, from its StaticMeshComponent; None without."""
+    return next((short_ref(p['StaticMesh']) for _, p in export_properties(load(paks, path))
+                 if p and short_ref(p.get('StaticMesh'))), None)
 
 
 def worn_parts(parts, dependencies):
@@ -229,18 +253,21 @@ def load_tekken7_model(paks, parts, merge_order):
         pos.append(geo['positions'])
         nrm.append(geo['normals'])
         tan.append(geo['tangents'])
-        uvs.append(geo['uvs'][:, 0])
+        uv = geo['uvs'][:, 0].copy()
+        for s in m.lods[0].sections:             # (a cloth copy's lie up to two tiles off: halves, a NUD's uvs, have
+            if s.cloth_mapping:                  # a texel of 1024 between two numbers there)
+                own = slice(s.base_vertex, s.base_vertex + s.num_vertices)
+                uv[own] -= np.floor(np.median(uv[own], 0))
+        uvs.append(uv)
         j, w = remaps[tag][geo['joints']], geo['weights']
         if w.shape[1] == 4:
             j = np.concatenate([j, np.zeros_like(j)], 1)
             w = np.concatenate([w, np.zeros_like(w)], 1)
         jnt.append(j)
         wts.append(w)
-        for si, s in enumerate(m.lods[0].sections):
-            if s.cloth_mapping:                  # the cloth simulation's copy of a disabled section
-                continue
-            ref = m.materials[s.material_index]['material']
-            sections.append((tag, short_ref(ref).split('.')[-1] if ref else 'None', geo['triangles'][si] + base))
+        for si in m.drawn():                     # (cloth: the mesh Tekken 7 draws, not its simulation's)
+            ref = short_ref(m.materials[m.lods[0].sections[si].material_index]['material'] or '') or None
+            sections.append((tag, ref, geo['triangles'][si] + base))
         base += n
     # the precision of the vertex streams: float32 metres, normalised float32 weights
     p = _ue_to_ttt2_points(np.concatenate(pos)).astype(np.float64) * M_TO_MM
@@ -253,8 +280,8 @@ def load_tekken7_model(paks, parts, merge_order):
     weights = weights / np.maximum(weights.sum(1, keepdims=True), 1e-8)
     joints = np.where(weights > 0, np.concatenate(jnt), 0).astype(np.uint16).astype(np.int64)
     streams = dict(pos=p, nrm=nr, tan=tg.astype(np.float64), uv=uv, joints=joints, weights=weights.astype(np.float64))
-    prims = [dict(part=tag, material=mat, tris=tri.astype(np.uint32)[:, [0, 2, 1]].astype(np.int64), **streams)
-             for tag, mat, tri in sections]
+    prims = [dict(part=tag, material=ref.split('.')[-1] if ref else 'None', ref=ref,
+                  tris=tri.astype(np.uint32)[:, [0, 2, 1]].astype(np.int64), **streams) for tag, ref, tri in sections]
     # bind matrices: the inverse bind matrices are kept in float32
     g = t7mesh.global_matrices(merged['pose'], merged['parents'])
     ibm = np.linalg.inv(_ue_to_ttt2_matrix(g)).astype(np.float32)
@@ -301,27 +328,22 @@ MASK_MATERIALS = ('M_CH_Aniso', 'M_CH_aniso', 'M_CH_Base', 'M_CH_Base_mask', 'M_
                   'M_CH_Base_machieru')
 
 
-def srgb_to_linear(x):
-    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
-
-
-def linear_to_srgb(x):
-    x = np.clip(x, 0, 1)
-    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
-
-
 class Textures:
-    """Tekken 7 textures by object path, decoded once."""
+    """Tekken 7 textures by object path, decoded once; a path with a window (Materials.windows) is that part of one."""
 
     def __init__(self, paks):
         self.paks = paks
         self._cache = {}
 
     def exists(self, path):
-        return bool(path) and self.paks.find(path) is not None
+        return bool(path) and self.paks.find(path.partition('@')[0]) is not None
 
     def get(self, path):
         """-> (RGBA uint8 array, sRGB flag)"""
+        whole, _, window = path.partition('@')
+        if window:
+            image, srgb = self.get(whole)
+            return sizes.part(image, [int(x) for x in window.split(',')]), srgb
         if path not in self._cache:
             t = Texture2D(load(self.paks, path))
             self._cache[path] = (t.decode(), t.srgb)
@@ -346,41 +368,78 @@ def _resize_to(a, shape):
     return np.stack([_resize_to(a[..., c], shape) for c in range(a.shape[-1])], -1)
 
 
+# a helmet's lamps (Gigas's six): their colour, Color04 (1 0.17 0, linear), x GLOW x the glow map. TTT2 has no glow
+# round them: the map with HALO of itself, spread over HALO_WIDTH of the texture. After fabric.light an amber of
+# 237 189 0 with an orange rim, in his pictures 255 200 20 to 255 160 30; at 8, the middle was clipped to a plain yellow
+GLOW, HALO, HALO_WIDTH = 2.1, 0.6, 14 / 1024
+BLUE_GREY = np.array([0.80, 1.0, 1.22], np.float32)    # linear: with Noctis's own colours (0.061, 0.059, 0.07) his
+                                                      # shirt's 51 59 68 and 47 49 59 (sRGB) in his two pictures
+
+
+def hair_colour(eff, textures, shape):
+    """What a Tekken 7 hair's colour texture of `shape` (H, W) is multiplied by -> (its colours, how much of each texel
+    (H, W) is of another than Color01), or (Color01, None) for a hair of one colour. The *_mask hair shaders have up to
+    four, by a mask as the colour-customisable materials: Kunimitsu's hair is black (Color01) with violet and crimson
+    ends (Color02, Color03), her tail's half crimson."""
+    v = eff['vectors']
+    one = _col(v['Color01'])
+    if not eff['base'].endswith('_mask') or not textures.exists(eff['textures'].get('MaskMap')):
+        return one, None
+    M = _resize_to(textures.linear(eff['textures']['MaskMap'])[0], shape)
+    C = _col(v['Color02'])[None, None] + M[..., 0:1] * (one - _col(v['Color02']))
+    own = M[..., 0]
+    for i, name in ((1, 'Color03'), (2, 'Color04')):
+        C = C + M[..., i:i + 1] * (_col(v[name]) - C)
+        own = own * (1 - M[..., i])
+    C = C * np.maximum(1.0, 1.0 + 20.0 * (C.max(-1, keepdims=True) - 0.9))
+    apart = np.abs(C - one).max(-1)
+    if apart.max() < 0.02:
+        return one, None
+    return C, (1 - own) * np.clip(apart / 0.1, 0, 1)          # (two of its colours can be one: Leroy's)
+
+
 def bake_albedo(eff, textures, grey=False):
     """Linear albedo (H, W, 3) and alpha (H, W) of a material instance with its parameters in effect, or (None,
     None) without a colour texture.
 
     Colour-customisable materials (MF_CH_ColorCustomize):
         C = lerp(lerp(lerp(Color02, Color01, M.r), Color03, M.g), Color04, M.b)    (M = mask texture)
-        k = max(1, 1 + 20 (max(M.r, M.g, M.b) - 0.9))
+        k = max(1, 1 + 20 (max(C.r, C.g, C.b) - 0.9))
         albedo = D (1 - M.a) + k D C M.a          (the pattern layer is empty in default costumes)
       The *_machieru ones also multiply by Multiply * lerp(DetalDiffuse(uv * Detail_Normal_Scale), 1,
-      detail_diffuse_pow).
+      detail_diffuse_pow). M_CH_Base_machieru_face (Gigas's helmet) calls D its Diffuse, and its glow map, a grey
+      mask, lights it: + GLOW Color04 (Emissive + its halo) (his amber eyes; without the colours the dark helmet was a
+      white one).
     Hair (pass 1): lo = sat(BaseLowerContrast); s = (min(Up, 0) + min(Lo, 0) + 1) / (1 - (sat(Up) + sat(Lo)));
-        albedo = sat((T - lo) s - min(Lo, 0)) * Color01; Noctis's (HairTipsAdd, a fixed gradient texture G):
-        albedo = sat(T + HairTipsAdd G) * Color01.
-    Skin (M_CH_skin_wet_SSP): lerp(D, luma(D), Desaturation) * Multiply (the view-dependent terms left out).
-        The other skin bases with the same terms (its _metallic one, M_CH_skin_wet, M_CH_skin_wet_ao_SSP) are baked
-        as the texture alone, as every released pack was: Tekken 7 draws Leroy (0.18) and Akuma (0.4) darker and
-        Noctis (0.8) warmer, but taking their terms changes how those fighters look in their own outfits, which
-        the wardrobe must not do (Noctis came out tanned); that is a change of its own.
+        albedo = sat((T - lo) s - min(Lo, 0)) * Color01 (hair_colour: of the *_mask ones, up to four colours).
+        Noctis's (HairTipsAdd, a fixed gradient texture G): his shader adds HairTipsAdd G to the light, which TTT2's
+        hair has no place for: here sat(T + HairTipsAdd G) * Color01. Not for a beard or a brow (Metallic 0: Negan's,
+        with 5 there), whose base colour it is not.
+    Skin (every M_CH_skin_wet* base): D turned about grey by Hue (of a full turn), lerp(D, luma(D), Desaturation) *
+        Multiply * Specular.b (its folds' shade; the _ao base has another map there); the view-dependent terms left
+        out. Multiply is how Tekken 7 makes a skin dark on a light texture (Leroy's 0.18, Akuma's 0.4). A negative
+        Desaturation goes no further than skin.desaturation lets it.
+    Eyes (M_CH_Eye_IN and its kin): eyes.tekken7_colour.
+    Brows, lashes, stubble (M_CH_trans, M_CH_simple_trans): D * Color01.
     Anything else: its colour texture as it is.
-    grey: a colour-customisable material's colour texture taken by its brightness alone (D's luma), its colours giving
-    the hue (a definition's GREY: Noctis's outfit, blue-grey in Tekken 7 where its textures are mauve)."""
+    grey: a colour-customisable material's colour texture taken by its brightness alone (D's luma), its colours and
+    BLUE_GREY giving the hue (a definition's GREY: Noctis's outfit, blue-grey in Tekken 7 where its textures are
+    mauve)."""
     base = eff['base']
     t, v, s = eff['textures'], eff['vectors'], eff['scalars']
-    masked = base in MASK_MATERIALS or (not base.startswith('M_CH_AnisoHair') and t.get('DiffuseMap')
+    colour = t.get('DiffuseMap') or t.get('Diffuse')
+    masked = base in MASK_MATERIALS or (not base.startswith('M_CH_AnisoHair') and colour
                                         and t.get('MaskMap') and 'Color01' in v and 'Color02' in v)
     if masked:                               # (M_CH_Aniso_mask, M_CH_Base_machieru_mask and the like too)
-        D, Da = textures.linear(t['DiffuseMap'])
+        D, Da = textures.linear(colour)
         if grey:
-            D = np.repeat((D * np.array([0.2126, 0.7152, 0.0722], np.float32)).sum(-1, keepdims=True), 3, -1)
+            D = (D * np.array([0.2126, 0.7152, 0.0722], np.float32)).sum(-1, keepdims=True) * BLUE_GREY
         M, Ma = textures.linear(t['MaskMap'])
         M, Ma = _resize_to(M, D.shape[:2]), _resize_to(Ma, D.shape[:2])
         C = _col(v['Color02'])[None, None] + M[..., 0:1] * (_col(v['Color01']) - _col(v['Color02']))
         C = C + M[..., 1:2] * (_col(v['Color03']) - C)
         C = C + M[..., 2:3] * (_col(v['Color04']) - C)
-        k = np.maximum(1.0, 1.0 + 20.0 * (M.max(-1, keepdims=True) - 0.9))
+        k = np.maximum(1.0, 1.0 + 20.0 * (C.max(-1, keepdims=True) - 0.9))
         out = D * (1 - Ma[..., None]) + k * D * C * Ma[..., None]
         if 'machieru' in base and t.get('DetalDiffuse'):
             det, _ = textures.linear(t['DetalDiffuse'])
@@ -391,6 +450,11 @@ def bake_albedo(eff, textures, grey=False):
             dt = det[yy][:, xx]
             p = s.get('detail_diffuse_pow', 0.0)
             out = out * s.get('Multiply', 1.0) * (dt + p * (1 - dt))
+        if 'machieru' in base and textures.exists(t.get('Emissive')):
+            lamps = _resize_to(textures.linear(t['Emissive'])[0], D.shape[:2])
+            spread = Image.fromarray((lamps[..., 0] * 255 + 0.5).astype(np.uint8)).filter(
+                ImageFilter.GaussianBlur(HALO_WIDTH * D.shape[1]))
+            out = out + GLOW * _col(v['Color04']) * (lamps + HALO / 255 * np.asarray(spread, np.float32)[..., None])
         return np.clip(out, 0, 1), Da
     if base.startswith('M_CH_AnisoHair'):
         T, Ta = textures.linear(t['ColorTexture'])
@@ -399,15 +463,25 @@ def bake_albedo(eff, textures, grey=False):
         sc = (min(up_, 0) + min(lo_, 0) + 1) / (1 - (np.clip(up_, 0, 1) + np.clip(lo_, 0, 1)))
         T = np.clip((T - lo) * sc - min(lo_, 0), 0, 1)
         tips = [x for x in eff.get('fixed', []) if textures.exists(x)]
-        if s.get('HairTipsAdd') and tips:        # lighter tips: a gradient along the strands (Noctis's hair shader)
+        if s.get('HairTipsAdd') and tips and s.get('Metallic', 1.0) > 0:     # lighter tips: a gradient along them
             G, _ = textures.linear(tips[0])
             T = np.clip(T + s['HairTipsAdd'] * _resize_to(G, T.shape[:2]), 0, 1)
-        return T * _col(v['Color01']), Ta
-    if base == 'M_CH_skin_wet_SSP':
+        return np.clip(T * hair_colour(eff, textures, T.shape[:2])[0], 0, 1).astype(np.float32), Ta
+    if base.startswith('M_CH_skin_wet'):
         D, Da = textures.linear(t['Diffuse'])
+        if s.get('Hue'):
+            D = hue_turn(D, np.float32(2 * np.pi * s['Hue']))
         luma = (D * np.array([0.3, 0.59, 0.11], np.float32)).sum(-1, keepdims=True)
-        out = (D + s.get('Desaturation', 0.0) * (luma - D)) * s.get('Multiply', 1.0)
+        grey = skin.desaturation(D, s.get('Desaturation', 0.0))
+        out = (D + grey * (luma - D)) * s.get('Multiply', 1.0)
+        if '_ao' not in base and textures.exists(t.get('Specular')):
+            out = out * _resize_to(textures.linear(t['Specular'])[0][..., 2], D.shape[:2])[..., None]
         return np.clip(out, 0, 1), Da
+    if eyes.is_tekken7(eff) and textures.exists(t.get('Diffuse')):
+        return eyes.tekken7_colour(eff, textures)
+    if base in ('M_CH_trans', 'M_CH_simple_trans') and textures.exists(t.get('Diffuse')) and 'Color01' in v:
+        D, Da = textures.linear(t['Diffuse'])
+        return np.clip(D * _col(v['Color01']), 0, 1), Da
     for slot in ('DiffuseMap', 'Diffuse', 'Diffuse_Map', 'Color', 'ColorTexture'):    # (Diffuse_Map: M_CH_Prop's)
         if textures.exists(t.get(slot)):
             return textures.linear(t[slot])
@@ -417,9 +491,11 @@ def bake_albedo(eff, textures, grey=False):
     return None, None
 
 
-def albedo_image(rgb, alpha):
-    """The baked albedo as an 8-bit sRGB image (RGBA only where some texel is not opaque)."""
-    a = (linear_to_srgb(rgb) * 255 + 0.5).astype(np.uint8)
+def albedo_image(rgb, alpha, power=None):
+    """The baked albedo as an 8-bit image (RGBA only where some texel is not opaque), encoded as sRGB or, with a
+    power, as linear ** power."""
+    a = linear_to_srgb(rgb) if power is None else np.clip(rgb, 0, 1) ** power
+    a = (a * 255 + 0.5).astype(np.uint8)
     if alpha is not None and (alpha < 1).any():
         a = np.concatenate([a, (np.clip(alpha, 0, 1) * 255 + 0.5).astype(np.uint8)[..., None]], -1)
     return Image.fromarray(a)
@@ -434,65 +510,159 @@ def pow2_size(w, h, cap=MAX_TEX):
 
 
 class TextureBank:
-    """The new textures, numbered from `first` in the order they are made; identical requests share one."""
+    """The new textures, numbered from `first` in the order they are made; requests of one key and of the same texels
+    share one. They are encoded once they are read (`textures`), on ENCODE_THREADS threads: what fit() halves is encoded
+    at the size it ends with only."""
 
     def __init__(self, first=GIDX_BASE):
-        self.first, self.textures, self.by_key = first, [], {}
-        self.sources, self.normals = [], set()          # each texture's image; the normal maps' indices
+        self.first, self.by_key = first, {}
+        self.sources, self.formats = [], []             # each texture's image and its block format (nut.py)
+        self.reliefs = set()                            # the normal, shine and light maps' indices
         self.kept = set()                               # the indices of textures fit() halves after all others
         self.solid = {}                                 # index -> make_texture's solid (image(): bright hair)
+        self.surface = {}                               # index -> mm2 of the body it is drawn on (drawn_on)
+        self.pairs = {}                                 # index -> the indices fit() halves with it (together)
+        self.copies = {}                                # index -> how often a fight loads it (load_copies; else once)
+        self.tints = {}                                 # a tint's colour's index -> its mask's, its palette colours
+        self.encoded, self.same = {}, {}                # index -> its texture; texels -> index
 
     def add(self, key, rgba, fmt, solid=None):
         if key not in self.by_key:
-            self.by_key[key] = self.first + len(self.textures)
-            if key[0] == 'nrm':
-                self.normals.add(len(self.textures))
-            if solid is not None:
-                self.solid[len(self.textures)] = solid
-            self.sources.append(np.asarray(rgba, np.uint8))
-            self.textures.append(nut.make_texture(rgba, self.by_key[key], fmt, mips=MIPS, solid=solid))
+            image = np.ascontiguousarray(np.asarray(rgba, np.uint8))
+            relief = key[0] in ('nrm', 'shine', 'light')
+            texels = (fmt, relief, solid, image.shape, hashlib.sha1(image).digest())
+            if texels not in self.same:
+                self.same[texels] = len(self.sources)
+                if relief:
+                    self.reliefs.add(len(self.sources))
+                if solid is not None:
+                    self.solid[len(self.sources)] = solid
+                self.sources.append(image)
+                self.formats.append(fmt)
+            self.by_key[key] = self.first + self.same[texels]
         return self.by_key[key]
+
+    def tint(self, name, colour, second, ends):
+        """A tint's colour texture (the texture id `colour`, player 1's colours) and its mask -> their ids. second:
+        player 2's colours (H, W, 3) uint8, of its size; ends: the two palette colours (colours.tint). Until they are
+        encoded, together (tintblocks.py), the mask's texels are player 2's colours, which fit() halves as 1's."""
+        i = colour - self.first
+        first = self.sources[i]
+        second = np.concatenate([second, np.full(second.shape[:2] + (1,), 255, np.uint8)], -1)
+        texels = ('tint', self.formats[i], np.asarray(ends).tobytes(), hashlib.sha1(first).digest(),
+                  hashlib.sha1(np.ascontiguousarray(second)).digest())
+        if texels not in self.same:                     # (its own copy: another material may draw player 1's as it is)
+            self.same[texels] = len(self.sources)
+            self.tints[len(self.sources)] = len(self.sources) + 1, ends
+            self.sources += [first.copy(), second]
+            self.formats += [self.formats[i], 0]
+        i = self.first + self.same[texels]
+        self.by_key[('tint-colour', name)], self.by_key[('tint', name)] = i, i + 1
+        return i, i + 1
+
+    @property
+    def textures(self):
+        """The textures as nut.write takes them."""
+        masks = {mask for mask, _ in self.tints.values()}
+
+        def made(i):
+            if i in self.tints:
+                mask, ends = self.tints[i]
+                return tintblocks.textures(self.sources[i], self.sources[mask], *ends, self.formats[i], self.first + i,
+                                           self.first + mask, MIPS)
+            return nut.make_texture(self.sources[i], self.first + i, self.formats[i], mips=MIPS,
+                                    solid=self.solid.get(i), fine=i not in self.reliefs),
+        todo = [i for i in range(len(self.sources)) if i not in self.encoded and i not in masks]
+        todo.sort(key=lambda i: (i not in self.tints, -self.sources[i].size))       # (what takes longest first)
+        if len(todo) > 1:                               # (the encoder's numpy arithmetic lets go of the interpreter)
+            with ThreadPoolExecutor(ENCODE_THREADS, thread_name_prefix='encode') as pool:
+                done = list(pool.map(made, todo))
+        else:
+            done = [made(i) for i in todo]
+        self.encoded.update({t['gidx'] - self.first: t for made_one in done for t in made_one})
+        return [self.encoded[i] for i in range(len(self.sources))]
+
+    def drawn_on(self, ids, surface):
+        """The textures `ids` are drawn on `surface` mm2 of the body (one on several materials: the most of them)."""
+        for i in ids:
+            self.surface[i - self.first] = max(surface, self.surface.get(i - self.first, 0.0))
+
+    def size(self, i, times=0):
+        """Texture i's bytes with its mips, halved `times` times."""
+        h, w = (n >> times for n in self.sources[i].shape[:2])
+        return sum(nut.mip_size(self.formats[i], max(1, w >> k), max(1, h >> k)) for k in range(MIPS)
+                   if k == 0 or min(w, h) >> (k - 1) > 1)
+
+    def together(self, ids):
+        """The textures `ids` are read as one (a colour and the mask that says how it is mixed): fit() halves them
+        together."""
+        group = {i - self.first for i in ids}
+        group |= {j for i in group for j in self.pairs.get(i, ())}
+        for i in group:
+            self.pairs[i] = group
+
+    def load_copies(self, files):
+        """What a fight loads: `files`, the sets of texture ids its files hold. A texture in several of them is loaded
+        once for each (a part of a model finds its textures in its own file only: wardrobe.py)."""
+        self.copies = collections.Counter(i - self.first for ids in files for i in ids)
+
+    def total(self):
+        """The bytes of the textures a fight loads."""
+        return sum(self.size(i) * self.copies.get(i, 1) for i in range(len(self.sources)))
+
+    def forget(self, key):
+        """The next image asked for under `key` is another (a model's next try: image() would give the last one's)."""
+        self.by_key = {k: v for k, v in self.by_key.items() if k[:2] != ('img', key)}
 
     def keep(self, ids):
         """Keeps only the textures `ids` (numbered again from `first`, in their order) -> {old id: new id}."""
         order = sorted(set(ids))
         new = {old: self.first + i for i, old in enumerate(order)}
-        at = [old - self.first for old in order]
-        self.textures = [dict(self.textures[i], gidx=new[old]) for i, old in zip(at, order)]
+        at = {old - self.first: i for i, old in enumerate(order)}
         self.sources = [self.sources[i] for i in at]
-        self.normals = {j for j, i in enumerate(at) if i in self.normals}
-        self.kept = {j for j, i in enumerate(at) if i in self.kept}
-        self.solid = {j: self.solid[i] for j, i in enumerate(at) if i in self.solid}
+        self.formats = [self.formats[i] for i in at]
+        self.reliefs = {at[i] for i in self.reliefs if i in at}
+        self.kept = {at[i] for i in self.kept if i in at}
+        self.solid = {at[i]: v for i, v in self.solid.items() if i in at}
+        self.surface = {at[i]: v for i, v in self.surface.items() if i in at}
+        self.pairs = {at[i]: {at[j] for j in v if j in at} for i, v in self.pairs.items() if i in at}
+        self.copies = {at[i]: v for i, v in self.copies.items() if i in at}
+        self.tints = {at[i]: (at[mask], ends) for i, (mask, ends) in self.tints.items() if i in at}
+        self.encoded = {at[i]: dict(t, gidx=self.first + at[i]) for i, t in self.encoded.items() if i in at}
+        self.same = {k: at[i] for k, i in self.same.items() if i in at}
         self.by_key = {key: new[v] for key, v in self.by_key.items() if v in new}
         return new
 
     def fit(self, budget, dry=False):
-        """Halves the largest textures (a normal map before an image of its size; the kept ones last) until all fit in
-        `budget` bytes -> how many were halved; dry: none, only {index: how many times fit would halve it} (each
-        halving takes a quarter of a texture's bytes: its smallest mip level is 16 texels or more)."""
-        sizes = {i: sum(len(m) for m in t['mips']) for i, t in enumerate(self.textures)}
-        sides = {i: (t['w'], t['h']) for i, t in enumerate(self.textures)}
-        total, halved, times = sum(sizes.values()), 0, collections.Counter()
+        """Halves textures until what a fight loads of them (total) fits in `budget` bytes, each time the one with the
+        most bytes for each mm2 of the body it is drawn on (drawn_on; a normal or shine map counts twice: a colour's
+        edges are seen before a fold's; the kept ones last), with those read with it (together) -> how many were
+        halved; dry: none, only {index: how many times fit would halve it}."""
+        sizes = {i: self.size(i) * self.copies.get(i, 1) for i in range(len(self.sources))}
+        sides = {i: min(a.shape[:2]) for i, a in enumerate(self.sources)}
+        groups = {i: self.pairs.get(i) or {i} for i in sides}
+        total, times = sum(sizes.values()), collections.Counter()
+
+        def spent(i):
+            return (i not in self.kept, sum(sizes[j] for j in groups[i]) * (2 if i in self.reliefs else 1) /
+                    self.surface.get(i, 1.0), i)
         while total > budget:
-            big = [i for i in sides if min(sides[i]) > 64]
+            big = [i for i in sides if sides[i] > 64]
             if not big:
                 break
-            i = max(big, key=lambda i: (i not in self.kept, sizes[i] * (2 if i in self.normals else 1), i))
-            before = sizes[i]
-            if dry:
-                sizes[i] = before // 4
-            else:
-                t = self.textures[i]
-                self.sources[i] = self.halved(i, 1)
-                self.textures[i] = dict(nut.make_texture(self.sources[i], t['gidx'], t['fmt'], mips=len(t['mips']),
-                                                         solid=self.solid.get(i)),
-                                        **{k: v for k, v in t.items() if k not in ('fmt', 'w', 'h', 'mips', 'gidx')})
-                sizes[i] = sum(len(m) for m in self.textures[i]['mips'])
-            sides[i] = (sides[i][0] // 2, sides[i][1] // 2)
-            total += sizes[i] - before
-            halved += 1
-            times[i] += 1
-        return dict(times) if dry else halved
+            for i in groups[max(big, key=spent)]:
+                if sides[i] <= 64:
+                    continue
+                times[i] += 1
+                total -= sizes[i]
+                sizes[i], sides[i] = self.size(i, times[i]) * self.copies.get(i, 1), sides[i] // 2
+                total += sizes[i]
+        if dry:
+            return dict(times)
+        for i, n in times.items():
+            self.sources[i] = self.halved(i, n)
+            self.encoded.pop(i, None)
+        return sum(times.values())
 
     def halved(self, i, times):
         """Texture i's image (h, w, 4) halved `times` times as fit() halves it (each texel the mean of four)."""
@@ -512,30 +682,53 @@ class TextureBank:
         fill_under): colour and alpha resized apart (an RGBA resize weighs colours by alpha: black where it is 0), its
         mips kept opaque (nut.make_texture); apart: resized apart alone (a definition's fill_under: at the bank's size
         one texel in ten round Angel Jin's feathers came out black, grey dashes along their edges); cap: its longest
-        side at most."""
-        if ('img', key, fmt, alpha) in self.by_key:
-            return self.by_key[('img', key, fmt, alpha)]
+        side at most. The others' clear texels take the drawn ones' colour beside them after the resize, as TTT2's own
+        textures hold it (Nina's hair 167 in its gaps, 166 beside them; ours 20 beside 51: the filter between two texels
+        and the mips drew a dark rim round every strand, hole and lash)."""
+        if ('img', key, fmt, alpha) not in self.by_key:
+            self.add(('img', key, fmt, alpha), self.sized(im, alpha, solid is not None or apart, cap), fmt, solid=solid)
+        return self.by_key[('img', key, fmt, alpha)]
+
+    @staticmethod
+    def sized(im, alpha, apart=False, cap=MAX_TEX):
+        """image()'s texels (H, W, 4) uint8."""
         im = im.convert('RGBA')
-        if solid is None and not apart:
+        if not apart:
             a = np.array(im.resize(pow2_size(*im.size, cap=cap), Image.LANCZOS))
+            if alpha and (a[..., 3] < CLEAR).any():
+                from ..tekken8 import bake as bake8
+                a[..., :3] = bake8.fill_under(a[..., :3].astype(np.float32), a[..., 3] >= CLEAR) + 0.5
         else:
             a = np.array(Image.merge('RGBA', [c.resize(pow2_size(*im.size, cap=cap), Image.LANCZOS)
                                               for c in im.split()]))
         if not alpha:
             a[..., 3] = 255
-        return self.add(('img', key, fmt, alpha), a, fmt, solid=solid)
+        return a
 
-    def normal(self, key, im):
-        """A Tekken 7 normal map (R = X, G = Y towards +v) -> TTT2's BC3 layout (A = X, G = Y towards -v)."""
-        if ('nrm', key) in self.by_key:
-            return self.by_key[('nrm', key)]
+    def normal(self, key, im, cap=MAX_TEX):
+        """A Tekken 7 normal map (R = X, G = Y towards +v) -> TTT2's BC3 layout (A = X, G = Y towards -v), its longest
+        side cap at most."""
+        if ('nrm', key, cap) in self.by_key:
+            return self.by_key[('nrm', key, cap)]
         im = im.convert('RGB')
-        w, h = pow2_size(*im.size)
+        w, h = pow2_size(*im.size, cap=cap)
         a = np.array(im.resize((w, h), Image.LANCZOS))
         out = np.zeros((h, w, 4), np.uint8)
         out[..., 3] = a[..., 0]
         out[..., 1] = 255 - a[..., 1]
-        return self.add(('nrm', key), out, 2)
+        return self.add(('nrm', key, cap), out, 2)
+
+
+def texture_files(meshes, d, bon):
+    """The sets of texture ids in the files a body's textures end in: the body's own, and its costume's upper and lower
+    half's where it is parted in two (wardrobe.own_pieces: what both halves draw is in both files)."""
+    from . import wardrobe
+    pieces = {}
+    if wardrobe.source_of(d) is not None:
+        pieces = wardrobe.own_pieces(dict(meshes=meshes), d.CODE, bon, wardrobe.splits(d))
+    worn = {id(m) for m in wardrobe.outfit_meshes(dict(meshes=meshes), d.CODE, bon)} if pieces else set()
+    parts = [[m for m in meshes if id(m) not in worn]] + list(pieces.values())
+    return [wardrobe.texture_ids(dict(meshes=p)) for p in parts]
 
 
 def find_mesh(model, name):
@@ -572,22 +765,31 @@ def load_templates(archives, templates, texture_sources):
 # draw order in a mesh ('glow_add': a summon added to the picture, 'glow_blend': one blended over it, 'glow_cut': an
 # unlit alpha-tested one, a lace model's pictures: lace8.py)
 ORDER = {'mouth': 0, 'skin': 0, 'cloth': 0, 'glow': 0, 'glow_cut': 0, 'colour': 0.5, 'eye': 1, 'hair': 2,
-         'overlay': 3, 'lens': 3, 'glow_add': 3, 'glow_blend': 3}
+         'shade': 2.5, 'overlay': 3, 'lash': 3, 'lens': 3, 'glow_add': 3, 'glow_blend': 3}
+# TTT2's own blended layers of a face, Jun's: the dark over the top of the eyes and the lashes (drawn on both sides,
+# where a definition's 'overlay', her brow, is drawn from the front alone: closing lids turn their lashes over)
+FACE_LAYERS = {'shade': ('jun.nud', 'cha:kao_O_OBJ', 4), 'lash': ('jun.nud', 'cha:kao_O_OBJ', 5)}
 WRAP_REPEAT = 1                 # a NUD texture's wrap mode that repeats (the templates' 3 clamps)
-HOLES = 0.02                    # cloth whose colour texture is transparent over more than this share has holes (lace)
+HOLES = 0.002                   # cloth cut by its alpha has holes from this share of its colour texture on (lace;
+                                # Kazumi's belt medal: 0.015)
 
 
-def normal_slot(slot, strict=True):
-    """Whether a template's texture slot (load_templates) holds a normal map (TTT2's BC3 layout: R = 0, G = Y, B = 0,
-    A = X): its mean near a flat normal's; strict = False: any BC3 texture with R and B empty (Jun's jacket's normal
-    map, the cloth template's, averages G 117: the strict test leaves the cloth without its own normal map, a flat
-    constant in its place; Tekken 8 fighters take the loose one)."""
+def normal_slot(slot):
+    """Whether a template's texture slot (load_templates) holds a normal map: any BC3 texture with R and B empty, G and
+    A near a flat normal's (TTT2's layout: R = 0, G = Y, B = 0, A = X; Jun's jacket's, the cloth template's, averages G
+    117)."""
     m = slot['mean']
     if m is None:
         return False
-    if strict:
-        return abs(m[1] - 128) < 8 and abs(m[3] - 128) < 8
     return slot['fmt'] == 2 and m[0] < 8 and m[2] < 8 and abs(m[1] - 128) < 32 and abs(m[3] - 128) < 32
+
+
+def outer_sheet(prim):
+    """A lens's section without the triangles that face the eye. Tekken 7's glasses are two sheets 0.4 mm apart (Leroy);
+    the inner one is never seen from in front, and in ray traced light the lamps' rays from the outer one hit it here
+    and there: dark specks all over the glass."""
+    outwards = prim['nrm'][prim['tris']][..., 2].sum(1) > 0
+    return dict(prim, tris=prim['tris'][outwards]) if outwards.any() else prim
 
 
 def tips_first(prim):
@@ -601,40 +803,41 @@ def tips_first(prim):
 def classify(name, base, alpha):
     """What a Tekken 7 material becomes when the definition's MATERIALS does not say: (template kind, normal map?,
     alpha-tested?) or None (left out), from its parent material `base` and its name; alpha: its colour texture's
-    alpha (None: opaque)."""
+    alpha (None: opaque, or the game does not cut the material by it)."""
     n = name.lower()
-    if base in ('M_CH_Eye_ADD', 'M_CH_tear') or 'tear' in n.split('_') or n.endswith('_add'):
-        return None                                   # reflections and wet layers over the eyes
-    if base == 'M_CH_Eye_IN' or n.endswith(('_eyes', '_eye')) or '_eyes_' in n:
+    if base in ('M_CH_Eye_ADD', 'M_CH_tear', 'M_CH_lip') or 'tear' in n.split('_') or n.endswith('_add'):
+        return None                                   # reflections and wet layers over the eyes, the lips' gloss (its
+                                                      # shader only adds light: drawn as a blended layer it hid the
+                                                      # lips painted on the face under a flat grey sheet)
+    if base.startswith('M_CH_Eye_IN') or n.endswith(('_eyes', '_eye')) or '_eyes_' in n:
         return ('eye', False, False)
     if 'teeth' in n:
         return ('mouth', False, False)
     if 'mouth' in n or 'tongue' in n:
         return ('mouth', True, False)
-    if base == 'M_CH_skin_wet_SSP' or '_skin_' in n:
+    if base.startswith('M_CH_skin_wet') or '_skin_' in n:      # (Kunimitsu II's face: MI_CH_knm_knm_face)
         return ('skin', True, False)
-    if base in ('M_CH_trans', 'M_CH_simple_trans', 'M_CH_lip'):
-        return ('overlay', False, True)                # eyebrows, lashes, shadow, lips: blended over the face
-    if base.startswith('M_CH_AnisoHair'):
-        return ('hair', False, True)
+    if base in ('M_CH_trans', 'M_CH_simple_trans', 'M_CH_trans_mrz'):
+        return ('overlay', False, True)                # eyebrows, lashes, shadow: blended over the face
+    if base.startswith('M_CH_AnisoHair'):              # (Negan's lashes too)
+        return ('overlay' if 'lash' in n else 'hair', False, True)
     holes = alpha is not None and float((alpha < 0.5).mean()) > HOLES
     return ('cloth', True, holes)
 VERTEX_BUDGET = 42000           # vertices of a fighter's model the game skins: each frame it streams the skinned
                                 # vertices of the fighters on screen (and some stages' animals) into a stream-out
                                 # buffer, 80 bytes each, and in a match's first frame those of all four (the port
-                                # makes the buffers 28 MiB: roster.cpp; its own fighters have 20-34k): over it, 2P
-                                # colour layers are left out, the largest first (a definition's VERTEX_BUDGET: its
+                                # makes the buffers 28 MiB: roster.cpp; its own fighters have 20-34k): over it, added
+                                # 2P colour layers are left out, the largest first (a definition's VERTEX_BUDGET: its
                                 # own, Noctis's with his weapons; its DECIMATE: a Tekken 7 model decimated to fit)
 ADD_BLEND = (1, 2)              # (src, dst) of an added 2P colour layer: added to the picture (the game's own lit
                                 # additive parts: uju_upb_boss, the mozi letters)
 ADD_NORMAL = (0.0, 1.0, 0.0)    # the normal an added 2P colour layer is lit by (the model's up; skinned, it turns with
                                 # its bones): stages light from above, and lit by its sheets' own normals Angel Jin's
                                 # near wing (its side away from the light) stayed gold in player 2's colours
-LAYER_OFFSET = 1.0              # mm: how far the 2P colour layer sits outside the polygon it covers (less flickers:
-                                # the depth buffer cannot tell them apart at fighting distance)
-ADD_OFFSET = 0.25               # mm: an added layer's (a sheet seen at an angle shows its layers that much aside: at
-                                # 1 mm Angel Jin's P2 feathers had a gold line along one edge, where the layer missed
-                                # its feather, and a lilac one along the other, where it added to the feather under it)
+ADD_OFFSET = 0.25               # mm: how far an added 2P colour layer sits off the polygon it covers (a sheet seen at
+                                # an angle shows its layers that much aside: at 1 mm Angel Jin's P2 feathers had a gold
+                                # line along one edge, where the layer missed its feather, and a lilac one along the
+                                # other, where it added to the feather under it)
 # a Tekken 8 part's share of the vertices it gives up to the budget against the body's 1 (decimate.decimate's
 # part_weights; by the tag's first three letters, a definition's TEKKEN8['part_weights'] first): the face's eyes,
 # lips and nose keep their shapes at 0.3, the hair's cards their strands at 0.7 (Reina 77.8k -> 26.9k: body 10.4k,
@@ -653,6 +856,7 @@ PART_WEIGHTS = {'fac': 0.3, 'har': 0.7, 'fah': 0.2}
 # definition whose costume is most of what is seen can hold it closer (Miary Zo's 'reach'), or reduce its wires as
 # whole rings ('tubes': decimate.py's Wires; Miary Zo's necklace)
 PART_CLASSES = {'skin': 0.4, 'big': 0.25, 'small': 0.5, 'lying': 1.0, 'reach': 4.0, 'skin_reach': 1.0}
+TRIMMINGS = 100                 # (a Tekken 7 costume's: 'few')
 # the classes of a Tekken 8 costume's hair (decimate.decimate's; a definition's TEKKEN8['hair_classes'] over them): its
 # cards' strips are reduced as strands (decimate.py's Hair strands), their rows within 5 mm of the bends (centre
 # parting, curved fringe, crown) while anything else can give. Collapsed like any surface, Miary Zo's 440 strips
@@ -884,8 +1088,8 @@ def weapon_parts(weapons):
 
 
 def colours_over(colours, overrides):
-    """A costume's colours object (tekken8.material's costume_colours) with a definition's {material name: {parameter:
-    value}} put over it (TEKKEN8['colours_2p']), the costume's own left as it is."""
+    """A costume's colours object (either game's material.costume_colours) with a definition's {material name:
+    {parameter: value}} put over it (TEKKEN8['colours_2p'], TEKKEN7['colours']), the costume's own left as it is."""
     out = {k: dict(v) if isinstance(v, dict) else v for k, v in (colours or {}).items()}
     for name, params in overrides.items():
         out.setdefault(name, {}).update(params)
@@ -894,16 +1098,16 @@ def colours_over(colours, overrides):
 
 def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None):
     """A Tekken 8 fighter's costume (d.TEKKEN8: its 'costume' and 'costume_2p', tekken8.costume's names, or 'parts'
-    and 'merge_order'; 'colours_2p': player 2's colours over player 1's, colours_over) as the model dict
+    and 'merge_order'; 'colours_2p': its own of player 2's colours, colours_over) as the model dict
     (load_tekken7_model's shape), with its weapons' meshes (weapon_parts), reduced to the vertex budget (leaving room
     for the 2P colour layers: decimate.vertex_target) and posed like the donor's skeleton (skeleton.repose) -> (model,
     parts [(tag, mesh path)], player 1's colours, player 2's or None).
     cache: a dict keeping the model as loaded for a second call (convert's), with `fill` (_fill_target)."""
-    from . import decimate
+    from . import decimate, rims
     if cache is not None and 'tekken8' in cache:
         k, parts, colours, colours_2p, weights, target, poses, source_index = cache['tekken8']
-        return _tekken8_decimated(k, d, donor, log, weights, target, poses, source_index, fill), parts, \
-            colours, colours_2p
+        return _tekken8_decimated(k, d, donor, log, weights, target, poses, source_index, fill,
+                                  cache['measured']), parts, colours, colours_2p
     spec = d.TEKKEN8
     worn = {}
     if spec.get('parts'):
@@ -921,8 +1125,8 @@ def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None
                 log('  %s (%s): a rigid item of the costume, left out (the definition\'s MESHES do not name it)' % (
                     path.split('/')[-1], tag))
     colours_2p = source.costume(d, spec['costume_2p'])['colours'] if spec.get('costume_2p') else None
-    if colours_2p is None and spec.get('colours_2p'):   # (a fighter Tekken 8 gives no 2P colours: the definition's)
-        colours_2p = colours_over(colours, spec['colours_2p'])
+    if spec.get('colours_2p'):      # (the definition's: over player 1's where Tekken 8 has none, else over player 2's)
+        colours_2p = colours_over(colours_2p or colours, spec['colours_2p'])
     armed = weapon_parts(weapons)                # (bound to other rigs: re-bound to the costume's as its parts)
     twice = drawn_elsewhere(d, parts, armed)
     parts = [p for p in parts if p[0] not in twice]
@@ -934,6 +1138,7 @@ def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None
     left = {name for name, kind in getattr(d, 'MATERIALS', {}).items() if kind is None}
     if any(p['material'] in left for p in k['prims']):
         k = dict(k, prims=[p for p in k['prims'] if p['material'] not in left])
+    k = rims.close(k, log)
     log('  Tekken 8 model: %d bones, %d sections, %d vertices (%s)' % (
         len(k['bones']['names']), len(k['prims']), decimate.count(k),
         ', '.join('%s %d' % (tag, decimate.count({'prims': [p for p in k['prims'] if p['part'] == tag]}))
@@ -945,7 +1150,7 @@ def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None
     budget -= snakes8.vertices(d)
     from . import prefabs8                       # (its summoned creatures' meshes: convert/prefabs8.py)
     budget -= prefabs8.vertices(d)
-    target = decimate.vertex_target(k, budget=budget)
+    target = decimate.vertex_target(k, spec.get('layer_add', ()), budget=budget)
     log('  vertex target %d (the budget %d less room for 2P colour layers; part weights %s)' % (
         target, budget, ', '.join('%s %.1f' % (tag, weights[tag]) for tag, _ in parts)))
     # a small part the passes would leave a sliver of (each pass takes up to decimate.MOST_REMOVED of every part not
@@ -979,11 +1184,12 @@ def tekken8_model(source, d, donor, log=print, weapons=(), cache=None, fill=None
         if cache is not None:
             cache['shown'] = shown
     if spec.get('skin_occlusion') and cache is not None:     # (skin the costume shades: occlusion.py)
-        from . import occlusion
         cache['occlusion'] = occlusion.mark(k, spec['skin_occlusion'], log=log)
     if cache is not None:
         cache['tekken8'] = (k, parts, colours, colours_2p, weights, target, poses, source)
-    return _tekken8_decimated(k, d, donor, log, weights, target, poses, source), parts, colours, colours_2p
+    measured = cache.setdefault('measured', {}) if cache is not None else None
+    return (_tekken8_decimated(k, d, donor, log, weights, target, poses, source, known=measured), parts, colours,
+            colours_2p)
 
 
 def _counts(k):
@@ -1022,11 +1228,11 @@ def _fill_target(decimated, target, fill, log):
     return k
 
 
-def _tekken8_decimated(k, d, donor, log, weights, target, poses, source, fill=None):
+def _tekken8_decimated(k, d, donor, log, weights, target, poses, source, fill=None, known=None):
     """tekken8_model's loaded model k decimated to `target` (the costume's parts but the face, the hair and the
     weapons with PART_CLASSES, the face with the definition's TEKKEN8['face_classes'] if any, the hair with
     HAIR_CLASSES; with `fill` to the target _fill_target finds) and re-posed; source: its vertices' numbers as loaded,
-    or None when they are k's."""
+    or None when they are k's; known: decimate's."""
     from . import decimate
     spec = d.TEKKEN8
     own = dict(PART_CLASSES, **spec['part_classes']) if 'part_classes' in spec else PART_CLASSES
@@ -1037,7 +1243,7 @@ def _tekken8_decimated(k, d, donor, log, weights, target, poses, source, fill=No
     classes.update((tag, hair) for tag in weights if tag[:3] in ('har', 'fah'))
 
     def decimated(t):
-        out = decimate.decimate(k, t, weights, log=log, poses=poses, classes=classes)
+        out = decimate.decimate(k, t, weights, log=log, poses=poses, classes=classes, known=known)
         if 'free' in k and out is not k:         # (a definition's TEKKEN8['covered'])
             from . import covered
             out = covered.trim(out, k['free'], k.get('under'))
@@ -1143,7 +1349,8 @@ def weapons_frame(k, joint):
     return weapons_mod.joint_frame(k['bones'], joint)
 
 
-def convert(source, archives, d, slot=0, log=print, standing=None, weapons=None, stance8=None):
+def convert(source, archives, d, slot=0, log=print, standing=None, weapons=None, stance8=None,
+            texture_bytes=TEXTURE_BUDGET):
     """_convert. A Tekken 8 fighter's target leaves room for its 2P colour layers by an estimate (vertex_target: as if
     they took all the vertices of their materials); trimmed to the triangles they draw they take less (Miary Zo: 10k
     of 16.4k), so when the model ends more than LAYER_SLACK under the budget (or over it) it is made again, its loaded
@@ -1154,7 +1361,8 @@ def convert(source, archives, d, slot=0, log=print, standing=None, weapons=None,
     source = sources.of(source)
     cache, lines = {}, []
     t0 = time.time()
-    out = _convert(source, archives, d, slot, lines.append, standing, weapons, cache, stance8=stance8)
+    out = _convert(source, archives, d, slot, lines.append, standing, weapons, cache, stance8=stance8,
+                   texture_bytes=texture_bytes)
     tries = 0
     while isinstance(out, dict):
         log('  model: %d vertices of the budget %d with the 2P colour layers trimmed to what they draw (%d of them; '
@@ -1163,14 +1371,15 @@ def convert(source, archives, d, slot=0, log=print, standing=None, weapons=None,
         tries += 1
         out['last'] = tries == 2
         lines = []
-        out = _convert(source, archives, d, slot, lines.append, standing, weapons, cache, out, stance8)
+        out = _convert(source, archives, d, slot, lines.append, standing, weapons, cache, out, stance8,
+                       texture_bytes=texture_bytes)
     for line in lines:
         log(line)
     return out
 
 
 def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None, cache=None, fill=None,
-             stance8=None):
+             stance8=None, texture_bytes=TEXTURE_BUDGET):
     """source: the fighter's game (source.py; Tekken 7's paks as such too: outfits.py's), d: the character definition,
     slot: its number (pack.place), standing: the fighter's standing pose (cloth.standing; the cloth rests outside its
     legs there), weapons: its weapons (None: the definition's WEAPONS; a Tekken 8 fighter's with its root points:
@@ -1181,7 +1390,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     model): a Tekken 8 model more than LAYER_SLACK off the budget returns its measures instead (fill None: the first
     try), or is decimated to fill it by them (fill: those measures), returning its own when it ends over the budget
     (unless fill['last']). stance8: a Tekken 8 fighter's stance (tekken8/cloth.py stance), when its definition's
-    dynamic-bone chains lie on the floor in it.
+    dynamic-bone chains lie on the floor in it. texture_bytes: its textures' bytes at most.
     A Tekken 8 fighter (tekken8_model) has none of what only Tekken 7's reading makes: costume items worn with
     others, socket items, hanging chains or a tiger; its cloth is the strands its source finds, its weapons
     (tekken8_weapons) the meshes of its definition's WEAPONS, made parts of its model, and hit-only points."""
@@ -1222,6 +1431,9 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                                                                                    now.split('/')[-1]))
         k = load_tekken7_model(paks, worn, list(t7['merge_order']) + [tag for tag, _ in extra])
         log('  Tekken 7 model: %d bones, %d sections' % (len(k['bones']['names']), len(k['prims'])))
+        hair_under(k, log)
+        for tail in getattr(d, 'FULLER', ()):    # (a tail of two tubes without a step between them: Chloe's)
+            hanging.fuller(k, *tail)
         chains = [(part, hanging.find(k, part, root, renamed=True), directions)
                   for part, root, directions in getattr(d, 'CHAINS', [])]
         chains += [(part, bones, None) for part, bones in hanging.locks(k, [bones for _, bones, _ in chains])]
@@ -1233,6 +1445,8 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         cloths = cloth.find(paks, k, worn, log) if getattr(d, 'CLOTH', True) else []
         for c in cloths if getattr(d, 'CLOTH_SLEEVES', ()) else ():
             c['sleeves'] = tuple(d.CLOTH_SLEEVES)    # (a coat's sleeves along these arm joints: not draped, cloth.rig)
+        for c in cloths if getattr(d, 'CLOTH_BACK', 0) else ():
+            c['back'] = d.CLOTH_BACK                 # (mm what is under it is held back from it: cloth.rig)
     if cloths:                                   # (the room the other extra bones leave: weapons up to 4 each)
         from . import snakes8, prefabs8          # (a definition's own SKELETON_BONES: Miary Zo's, with her snakes')
         room = getattr(d, 'SKELETON_BONES', cloth.SKELETON) - len(donor['names']) - sum(
@@ -1276,7 +1490,8 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
             body[c['vertices']] = False
         body = s0['pos'][body]
         if standing is not None:                 # (resting outside the legs as the fighter stands)
-            turned, moved = cloth.settle(k, cloth_chains, skel, parents, standing, body)
+            turned, moved = cloth.settle(k, cloth_chains, skel, parents, standing, body,
+                                         (getattr(d, 'CLOTH_LEGS', None) or {}).get('settle', cloth.SETTLE_MARGIN))
             log('  cloth: %d links turned off the legs in the standing pose (%d vertices moved)' % (turned, moved))
         if stance8 is not None and any(c.get('floor') is not None for c in cloth_chains):
             from ..tekken8 import cloth as cloth8    # (a Tekken 8 chain resting on the floor in the stance)
@@ -1290,7 +1505,8 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 wm[c['bones']] = new
         if (getattr(d, 'TEKKEN8', None) or {}).get('long_cloth'):
             cloth.long_cloth(cloth_chains, d.TEKKEN8['long_cloth'])
-        cloth_springs = dict(cloth_springs or {}, **cloth.springs(skel, made, cloth_chains, body))
+        cloth_springs = dict(cloth_springs or {}, **cloth.springs(skel, made, cloth_chains, body,
+                                                                       getattr(d, 'CLOTH_LEGS', None)))
         log('  cloth: %d chains, %d bones (OPT %d..), %d capsules (%s), %d pairs, %d links between chains' % (
             len(made), sum(map(len, made)), cloth.OPT_FIRST, len(cloth_springs['capsules']),
             ', '.join('%s %s' % (skel['names'][b][4:], '/'.join('%.0f' % x for x in size))
@@ -1328,12 +1544,16 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     if shrink:                                   # (a definition's: a model too big to skin every frame, Noctis's)
         from . import decimate
         weights = {tag: PART_WEIGHTS.get(tag[:3], 1.0) for tag, _ in worn}
-        k = decimate.decimate(k, shrink['body'], weights, log=log)
+        # (the classes of a Tekken 8 costume: without them Noctis's calves came down from 468 to 85 triangles, whose
+        # corners stood through his trousers' hems, skin over an area six times his own game's; with them 1.7 times)
+        classes = {tag: dict(PART_CLASSES, few=TRIMMINGS) for tag in weights if tag[:3] not in PART_WEIGHTS}
+        k = decimate.decimate(k, shrink['body'], weights, log=log, classes=classes)
         if 'source' in k:                        # the masks above on the streams left
             hidden = hidden[k['source']] if hidden is not None else None
             covered = {part: front[k['source']] for part, front in covered.items()}
     parts, prims = list(worn), list(k['prims'])
-    sockets = [('item%d' % n, path, offsets) for n, (path, offsets) in enumerate(socket_items(items))]
+    sockets = [('item%d' % n, path, offsets) for n, (path, offsets) in enumerate(
+        socket_items(items, lambda path: blueprint_mesh(paks, path)))]
     for tag, path, offsets in sockets:           # static meshes worn on the head (glasses): rigid on its Head joint
         prims += load_socket_item(paks, k, tag, path, offsets)
         weight_maps[tag] = skeleton.weight_map(k['bones'], skel['names'], lambda i, tag=tag: tag)[0]
@@ -1409,10 +1629,10 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         prims = [cross_cards(p, cross[p['material']], log=log) if p['material'] in cross else p for p in prims]
     names = [n[4:] if n.startswith('cha:') else n for n in skel['names']]
     bidx = {n: i for i, n in enumerate(names)}
-    templates = load_templates(archives, d.TEMPLATES, d.TEMPLATE_TEXTURES)
+    templates = load_templates(archives, dict(FACE_LAYERS, **d.TEMPLATES), d.TEMPLATE_TEXTURES)
     materials = source.materials()
     if source.game == 'tekken7':                 # (Tekken 8's come with its costume: tekken8_model)
-        colours = materials.costume_colours(t7['costume'])
+        colours = colours_over(materials.costume_colours(t7['costume']), t7.get('colours') or {})
         colours_2p = materials.costume_colours(t7['costume_2p']) if t7.get('costume_2p') else None
     palette = colours2p.Palette(archives.read(colours2p.KEY_GRID),
                                 [archives.read(k).decode('utf-8') for k in (colours2p.KEY_1P, colours2p.KEY_2P)]) \
@@ -1423,31 +1643,58 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         for ref in StaticMesh(load(paks, path)).materials:
             if short_ref(ref):
                 mat_paths.setdefault(short_ref(ref).split('.')[-1], short_ref(ref))
-    face = sorted((name for name in mat_paths if any(w in name.lower() for w in source.FACE_WORDS)), key=len)
-    own = None
-    if face:                                      # its face's colour picks the gain (skin.py)
-        # (a Tekken 8 face without the hair painted on its scalp, as the reference faces are measured)
-        face_colours = colours
-        if source.game == 'tekken8':
-            from ..tekken8.material import unpainted
-            face_colours = unpainted(colours)
-        rgb, _ = source.bake_albedo(materials.effective(mat_paths[face[0]], face_colours), textures)
-        own = rgb.reshape(-1, 3).mean(0) if rgb is not None else None
-    skin_gain, skin_hue = skin.gain(source, archives, d.SEX, materials, lambda eff: source.bake_albedo(eff, textures),
-                                    own=own, log=log)
-    if getattr(d, 'SKIN_HUE', None) == 'own':    # (Gigas is red)
-        skin_hue = None
-    if getattr(d, 'SKIN_GAIN', None) is not None:   # (a definition's own: Angel Jin's pale skin)
-        skin_gain = np.asarray(d.SKIN_GAIN, np.float64)
-        log('  skin: colour gain %.2f %.2f %.2f (the definition\'s)' % tuple(skin_gain))
-    bank = TextureBank(GIDX_BASE + SLOT_GIDX * slot)
-    built = {}
-    shines = {}                     # Tekken 8 cloth -> its shine texture (tekken8.bake.specular) or None
-    bright_hairs = set()            # Tekken 8 hair baked solid (tekken8.bake.bright_hair)
-    cutoffs = {}                    # hair material -> Tekken 7's alpha threshold (0..255)
-    layers, palettes = {}, {}       # material -> its 2P colour layer (fit, palette numbers); the palette entries
+    if source.game == 'tekken7':
+        twice = tell_apart(prims, mat_paths, colours, colours_2p)
+        if twice:
+            log('  materials of one name in two parts, told apart: %s' % ', '.join(twice))
+        # a cloth that shows a part of its pictures gets that part alone (not one a finer pattern is laid over)
+        cloths = {n: materials.effective(mat_paths[n]) for n in {p['material'] for p in prims} & set(mat_paths)}
+        cloths = [n for n, eff in cloths.items() if eff['base'].startswith(('M_CH_Base', 'M_CH_Aniso'))
+                  and not eff['base'].startswith('M_CH_AnisoHair') and 'machieru' not in eff['base']
+                  and list(mat_paths.values()).count(mat_paths[n]) == 1]
+        windows = sizes.windows(prims, sorted(cloths))
+        prims = sizes.windowed(prims, windows)
+        materials.windows = {mat_paths[n]: w for n, w in windows.items()}
+        for name, (left, top, width, height) in windows.items():
+            log('  %s shows a part of its pictures: %d/%d of them across, %d/%d down' % (
+                name, width, sizes.STEPS, height, sizes.STEPS))
+    skin_level = np.array(skin.LEVEL[source.game])
+    skin_gain = getattr(d, 'SKIN_GAIN', None)       # (a definition's own, a linear gain: Angel Jin's pale skin)
+    skin_even = set(getattr(d, 'SKIN_EVEN', ()))    # (its skins of one hue: skin.even)
 
-    kinds = {}
+    def level_of(rgb, gain, where=None):
+        """skin.py's level for a skin texture: the source's, or where a definition's gain takes this one."""
+        return skin_level if gain is None else skin.level_of_gain(skin.skin_colour(rgb, where), gain)
+    # what the materials are made into, kept for a Tekken 8 model's next try (convert): what build_material and
+    # layer_material fill must be one of these, a dict of its own would be empty then
+    looks = cache.setdefault('looks', {}) if cache is not None else {}
+
+    def look(what, new=dict):
+        return looks.setdefault(what, new())
+    bank = looks.setdefault('bank', TextureBank(GIDX_BASE + SLOT_GIDX * slot))
+    built = look('built')
+    baked = look('baked')           # material -> its bake, from its classification to its building
+    shines = look('shines')         # cloth, skin -> its shine map (fabric.shine, skinmaps.shine_map) or None
+    lights = look('lights')         # skin -> its light map (skinmaps.light_map: Tekken 8's)
+    shine_colours = look('shine_colours')       # skin -> its shine's colour (skinmaps.shine_colour)
+    iris = look('iris')             # eye material -> its iris's width in its texture (eyes.py)
+    sheens = look('sheens')         # Tekken 7 hair -> its sheen texture (hair7.sheen)
+    bright_hairs = look('bright_hairs', set)    # hair made solid: Tekken 8's (bake.bright_hair; hair7.clumps), all of
+                                                # Tekken 7's
+    dyes = look('dyes')             # Tekken 7 hair's Color01 -> all hair with it: mean colour, metal? (hair7_dye)
+    cutoffs = look('cutoffs')       # hair material -> Tekken 7's alpha threshold (0..255)
+    layers = look('layers')         # material -> its added 2P colour layer (fit, palette numbers)
+    tints = look('tints')           # cloth -> its two palette colours and mask (colours.tint) and palette numbers
+    palettes = look('palettes')     # the palette entries
+    made, made_layers = look('made'), look('made_layers')   # the materials of a polygon and of its 2P colour layer
+    surface = look('surface')       # material -> how large it is on the body (sizes.surfaces)
+    if not surface:
+        surface.update(sizes.surfaces(prims))
+    faces = {p['material'] for p in prims if p['part'][:3] == 'fac'}
+    # (a summoned animal's fur, in Tekken 7's hair shader: tufts in its coat's own colours, not a head's strands. Under
+    # hair7 Kazumi's tiger's lost the dark roots they join its coat with: spread by 20 levels, not 52)
+    furs = {p['material'] for p in prims if p['part'] == 'tiger'}
+    kinds = look('kinds')
     flat = getattr(d, 'FLAT', {})
     # Tekken 7 lights its fighters with rim terms besides the colour (Fresnel on M_CH_Base and its kin, its hair's)
     # that TTT2's templates do not have: an outfit and hair as dark as Noctis's (colours 0.02..0.06 of the textures')
@@ -1455,25 +1702,16 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     # gain} lifts them
     gains = dict(getattr(d, 'GAIN', {}))
     grey = set(getattr(d, 'GREY', ()))
+    deep = getattr(d, 'DEEP', 1.0)          # (a definition's: how much stronger its clothes' colours are, fabric.light)
     dark_metal = getattr(d, 'TEKKEN8', {}).get('dark_metal', {}) if source.game == 'tekken8' else {}
     # a material's metal without dark_metal's colours: (unused, its strength, its reflection, unused) x bake.specular's
     shine = getattr(d, 'TEKKEN8', {}).get('shine', {}) if source.game == 'tekken8' else {}
-    # the materials given 2P colour layers: every cloth's, or a definition's TEKKEN8['layers']
-    layered = getattr(d, 'TEKKEN8', {}).get('layers') if source.game == 'tekken8' else None
-    # layered materials whose palette makes up for the layer's darkening (bake.layer_colour), by their linear gains: a dark
-    # colour with no satin
-    layer_lift = getattr(d, 'TEKKEN8', {}).get('layer_lift', {}) if source.game == 'tekken8' else {}
     hair_thick = getattr(d, 'TEKKEN8', {}).get('hair_thick', {}) if source.game == 'tekken8' else {}
-    layer_holes = getattr(d, 'TEKKEN8', {}).get('layer_holes', ()) if source.game == 'tekken8' else ()
-    # (layerfit.py) layers fitted texel by texel, layers whose values go into their holes before sizing, and the bases under
-    # a layer brightened by a linear gain as the layer's lift brightens what it draws (where the layer is out, the base shows)
-    layer_blend = getattr(d, 'TEKKEN8', {}).get('layer_blend', ()) if source.game == 'tekken8' else ()
-    layer_bleed = getattr(d, 'TEKKEN8', {}).get('layer_bleed', ()) if source.game == 'tekken8' else ()
-    base_lift = getattr(d, 'TEKKEN8', {}).get('base_lift', {}) if source.game == 'tekken8' else {}
     # cloths whose shine's strength (its R) a gain lifts
-    shine_gain = getattr(d, 'TEKKEN8', {}).get('shine_gain', {}) if source.game == 'tekken8' else {}
     # costume IDs brought to the colours Tekken 8 shows them in (convert/idlook.py)
     id_look = getattr(d, 'TEKKEN8', {}).get('id_look', {}) if source.game == 'tekken8' else {}
+    # eye materials whose iris's linear colour takes a factor (r, g, b) (eyes.stored: Miary Zo's red ones)
+    iris_tint = getattr(d, 'TEKKEN8', {}).get('iris', {}) if source.game == 'tekken8' else {}
     # costume materials whose emission and Fresnel colour go into their colour, by a gain (bake.glowing_cloth)
     emission = getattr(d, 'TEKKEN8', {}).get('emission', {}) if source.game == 'tekken8' else {}
     # materials whose player 2 colours an ADDED layer draws (colours2p.fit_add: drawn unlit, no palette reaches them),
@@ -1487,7 +1725,6 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     big = getattr(d, 'TEKKEN8', {}).get('big', {}) if source.game == 'tekken8' else {}
     # id4 costume materials baked with a look of their own (bake.bake_id4's look: their glow's hue, metal, tint)
     id4_look = getattr(d, 'TEKKEN8', {}).get('id4_look', {}) if source.game == 'tekken8' else {}
-    added = set()                   # the materials whose layer is an added one (on both sides of their sheets)
     # materials drawn with one normal for all their vertices ({material: (x, y, z)}, the model's axes; skinned, it turns
     # with their bones): Angel Jin's unlit wings take TTT2's hit light by their normals (flat_normals)
     flat_nrm = getattr(d, 'TEKKEN8', {}).get('flat_normals', {}) if source.game == 'tekken8' else {}
@@ -1495,15 +1732,17 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     # texels round each feather; their 2P layer's colours alike)
     fill_under = set(getattr(d, 'TEKKEN8', {}).get('fill_under', ())) if source.game == 'tekken8' else set()
     # skins whose other texels (a mask: 'tx03_MTM' R, scales and metal round Angel Jin's face) keep their own colours
-    # under the skin gain and hue (x their own 'other' gain if they name one), with their decal (tx13_Decal x
-    # DecalColor) painted in, at a gain of their own (and its hue) if they name one: skin.masked, bake.skin_parts
+    # at the skin's brightness (x their own 'other' gain if they name one), with their decal (tx13_Decal x
+    # DecalColor) painted in, at a gain of their own if they name one: skin.masked, bake.skin_parts
     skin_mask = getattr(d, 'TEKKEN8', {}).get('skin_mask', {}) if source.game == 'tekken8' else {}
 
     def bake(name, eff):
         """bake_albedo, or for a material the definition's FLAT names (one without a colour texture: Leroy's lenses)
-        that colour parameter of it, flat."""
+        that colour parameter of it at that alpha, flat."""
         if name in flat:
-            return np.full((32, 32, 3), np.clip(_col(eff['vectors'][flat[name]]), 0, 1), np.float32), None
+            colour, alpha = flat[name]
+            return (np.full((32, 32, 3), np.clip(_col(eff['vectors'][colour]), 0, 1), np.float32),
+                    np.full((32, 32), alpha, np.float32))
         if prefabs8.bakes(d, eff):
             return prefabs8.bake(d, eff, textures, name)
         rgb, al = source.bake_albedo(eff, textures, grey=name in grey)
@@ -1514,6 +1753,9 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         if name in emission and rgb is not None:
             from ..tekken8 import bake as bake8
             rgb = bake8.glowing_cloth(rgb, eff, textures, emission[name])
+        elif source.game == 'tekken8' and rgb is not None and name not in dark_metal and name not in id_look:
+            from ..tekken8 import bake as bake8
+            rgb = bake8.film_darks(rgb, eff)
         return rgb, al
 
     # --- glowing parts (Tekken 8 summons: tekken8/bake.py bake_emissive), the definition's 'glow' template ---
@@ -1536,39 +1778,151 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         from ..tekken8 import bake as bake8
         return bake8.bake_emissive(eff, textures)
 
+    def painted(eff):
+        """Whether an eye has a texture of its own (else it is a flat glow: Akuma's)."""
+        return any(textures.exists(eff['textures'].get(k)) for k in ('Diffuse', 'DiffuseMap', 'Sclera', 'BaseColor',
+                                                                     'BaseColor_A'))
+
     def glow_two_sided(name):
         return bool(materials.effective(mat_paths[name], colours)['overrides'].get('TwoSided'))
     # --- end of glowing parts ---
 
+    def side_of(name, kind, size):
+        """The longest side of the textures of a material whose colours are `size` (w, h): by its surface on the body
+        (sizes.py); a definition's 'big' over it. Tekken 8's brows and lashes were made at theirs (lashes.py), and an
+        eye keeps up to EYE_TEX."""
+        if name in big:
+            return big[name]
+        if kind == 'eye':
+            return EYE_TEX
+        if name not in surface or name in sheets or name in atlas:
+            return MAX_TEX
+        if kind == 'cloth':
+            return sizes.longest(*size, surface[name][0])
+        most = hair7.side(*size, MAX_TEX) if kind == 'hair' and source.game == 'tekken7' else MAX_TEX
+        return min(most, sizes.longest(*size, surface[name][0], sizes.FINE))
+
+    def of_face(name, kind):
+        """Whether a material is one of the face's (Angel Jin's head is of his body's part)."""
+        return name in faces or kind in ('eye', 'mouth', 'shade', 'lash', 'overlay') or (
+            kind == 'skin' and skinmaps.is_face(name))
+
     def kind_of(name):
         """The definition's MATERIALS entry, else classify()."""
-        if name in d.MATERIALS:
-            return d.MATERIALS[name]
+        if name.split('@')[0] in d.MATERIALS:       # (@: one of two of this name: tell_apart)
+            return d.MATERIALS[name.split('@')[0]]
         if name not in kinds:
             eff = materials.effective(mat_paths[name], colours)
             try:
-                rgb, al = bake(name, eff)
+                rgb, al = baked[name] = bake(name, eff)
             except (KeyError, ValueError):
                 rgb, al = None, None
-            kinds[name] = source.classify(name, eff['base'], al) if rgb is not None else None   # nothing to draw
+            # (Tekken 7's own blend mode says whether an alpha means anything: M_CH_Base_mask and _dither are cut by it,
+            # M_CH_Base is not, whatever part of a texture shared with others is clear)
+            cut = None if eff.get('blend') == 'BLEND_Opaque' else al
+            kinds[name] = source.classify(name, eff['base'], cut) if rgb is not None else None   # nothing to draw
+            if source.game == 'tekken7' and kinds[name] == ('hair', False, True) \
+                    and hair7.layer(al, eff['scalars'].get('AlphaThreshold', 0.5)):
+                kinds[name] = ('overlay', False, True)      # (a shaved scalp: soft, not strands)
             if kinds[name] is not None and source.game == 'tekken8':
                 kinds[name] = glow_kind(name, eff, kinds[name])
             if kinds[name] is not None and prefabs8.bakes(d, eff):
                 kinds[name] = (kinds[name][0], False, kinds[name][2])       # (small textures: no normal map)
             if kinds[name] is not None and prefabs8.lace_kind(name) in templates:
                 kinds[name] = (prefabs8.lace_kind(name), False, True)       # (a lace model's 'kind': lace8.py)
+            if kinds[name] is None:
+                baked.pop(name, None)
             log('  material %s (%s): %s' % (name, eff['base'], kinds[name]))
         return kinds[name]
 
+    def hair_drawn(name):
+        """The texels the cards of a material are drawn at (h, w), None for all."""
+        if name not in mat_paths or (kind_of(name) or ('',))[0] != 'hair':
+            return None
+        eff = materials.effective(mat_paths[name], colours)
+        al = bake(name, eff)[1]
+        if al is None:
+            return None
+        if source.game == 'tekken7':
+            return al >= min(max(eff['scalars'].get('AlphaThreshold', 0.5), 0.0), 1.0)
+        from ..tekken8 import bake as bake8
+        return al >= bake8.hair_clip(eff)
+    hangs = [skel['names'][b].startswith('cha:OPT') for b in weight_maps['har']] if 'har' in weight_maps else []
+    scalps = occlusion.under_hair(k, log, hair_drawn,        # {the face's skin: where the hair hides it}
+                                  occlusion.far_swinging(k['bones'], hangs) if hangs else ())
+
+    def scalp_colour():
+        """The mean colour (linear) the pack gives most of the fighter's hair: its scalp's (occlusion.hide)."""
+        most = collections.Counter()
+        for p in prims:
+            if p['part'] == 'har' and (kind_of(p['material']) or ('',))[0] == 'hair':
+                most[p['material']] += len(p['tris'])
+        if not most:
+            return None
+        name = most.most_common(1)[0][0]
+        eff = materials.effective(mat_paths[name], colours)
+        if source.game == 'tekken7':
+            colour = hair7.look(hair7_dye(eff)[0])
+        else:
+            from ..tekken8 import bake as bake8
+            rgb, al = bake(name, eff)
+            colour = hair7.mean_colour([(rgb, np.ones(rgb.shape[:2]) if al is None else al, bake8.hair_clip(eff))])
+        return np.clip(colour * gains.get(name, 1.0), 0, 1)
+
+    def texel_width(name, rgb):
+        """hair7.texel_width of a material's cards for the texture `rgb` (H, W, 3)."""
+        return hair7.texel_width([p for p in prims if p['material'] == name], rgb.shape[1::-1])
+
+    def hair7_bake(name, eff, rgb=None, al=None):
+        """A Tekken 7 hair's baked colours and alpha at its texture's size in the pack, and its alpha test's cut; the
+        colours all in its Color01 (its other dyes: hair7_ends)."""
+        if rgb is None:
+            rgb, al = bake(name, eff)
+        dyes_, share = hair_colour(eff, textures, rgb.shape[:2])
+        if share is not None:
+            rgb = rgb / np.maximum(dyes_, 1e-4) * _col(eff['vectors']['Color01'])
+        w, h = rgb.shape[1::-1]
+        cut = min(max(eff['scalars'].get('AlphaThreshold', 0.5), 0.0), 1.0)
+        return (*hair7.sized(rgb, al, pow2_size(w, h, cap=hair7.side(w, h, MAX_TEX)), cut), cut)
+
+    def hair7_ends(eff, shape, size):
+        """A Tekken 7 hair's other dyes at the size (w, h) of its texture in the pack: their colours over Color01's and
+        how much of each texel has them (hair7.dyed), or None. shape: its colour texture's."""
+        dyes_, share = hair_colour(eff, textures, shape)
+        if share is None:
+            return None
+        return hair7.sized(dyes_ / np.maximum(_col(eff['vectors']['Color01']), 1e-4), share, size)
+
+    def hair7_dye(eff):
+        """The mean colour of all of a Tekken 7 fighter's hair dyed as this material's is (the same Color01), and
+        whether any of it is a metal."""
+        def colour(e):
+            return tuple(np.round(_col(e['vectors']['Color01']), 4)) if 'Color01' in e['vectors'] else None
+        key = colour(eff)
+        if key not in dyes:
+            alike = [(name, e) for name, e in ((n, materials.effective(mat_paths[n], colours)) for n in mat_paths)
+                     if colour(e) == key and name not in furs and (kind_of(name) or ('',))[0] == 'hair']
+            dyes[key] = (hair7.mean_colour([hair7_bake(name, e) for name, e in alike]),
+                         any(e['scalars'].get('Metallic', 1.0) > 0 for _, e in alike))
+        return dyes[key]
+
     def build_material(name, turned=False):
         """The material of a polygon of `name`; turned: a hair's texture upside down (its UVs turned: tips_first)."""
+        if (name, turned) in made:
+            return copy.deepcopy(made[name, turned])
         kind, use_normal, alpha = kind_of(name)
+        if kind == 'overlay' and 'lash' in name.lower():
+            kind = 'lash'
         mat, vtype, slots = templates[kind]
         if name not in built:
             eff = materials.effective(mat_paths[name], colours)
             # (a lace model's pictures, or a summon the definition's prefabs bake, drawn with a 'glow' template as
             # baked: prefabs8.bake)
-            rgb, al = bake(name, eff) if kind != 'glow' or prefabs8.lace(name) or prefabs8.bakes(d, eff) else glow_bake(eff)
+            rgb, al = baked.pop(name, None) or (None, None)     # (as kind_of baked it)
+            if kind == 'glow' and not prefabs8.lace(name) and not prefabs8.bakes(d, eff):
+                rgb, al = glow_bake(eff)
+            elif rgb is None:
+                rgb, al = bake(name, eff)
             if rgb is None:
                 raise ValueError('material %s has no colour texture' % name)
             if name in id_look:                  # (a definition's: IDs at Tekken 8's look)
@@ -1576,9 +1930,8 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 rgb = idlook.apply(rgb, eff, textures, id_look[name])
             if cache is not None and name in cache.get('shown', ()):    # (a definition's TEKKEN8['covered'])
                 from . import covered
-                rgb = covered.paint(rgb, cache['shown'][name])
+                bare, rgb = rgb, covered.paint(rgb, cache['shown'][name])
             if cache is not None and name in cache.get('occlusion', ()):    # (a definition's TEKKEN8['skin_occlusion'])
-                from . import occlusion
                 rgb = occlusion.apply(rgb, cache['occlusion'][name])
             if name in dark_metal:
                 from ..tekken8 import bake as bake8
@@ -1590,62 +1943,121 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 elif name in hair_thick:
                     rgb, al = bake8.thick_hair(rgb, al, eff, hair_thick[name])
                     bright_hairs.add(name)
+                elif al is not None:
+                    # (thin lines over and over, blended there: cut, Reina's crown was specks, Miary Zo's locks dots)
+                    cut = bake8.hair_clip(eff)
+                    rgb, al = hair7.sized(rgb, al, pow2_size(rgb.shape[1], rgb.shape[0]))
+                    rgb = hair7.filled(hair7.combed(rgb, al, cut, texel_width(name, rgb)), al, cut)
+                    al = hair7.clumps(al, cut, texel_width(name, rgb))
+                    bright_hairs.add(name)
             if kind == 'skin' and name in skin_mask:     # (a definition's: only the skin texels take the skin's colours)
                 from ..tekken8 import bake as bake8
                 other, decal = bake8.skin_parts(eff, textures, rgb.shape[:2], skin_mask[name])
-                # (a gain of its own sets its hue too: the skin hue's span would take a pale skin back to orange)
-                own_gain = skin_mask[name].get('gain')
-                rgb = skin.masked(rgb, other, decal, skin_gain if own_gain is None else own_gain,
-                                  skin_hue if own_gain is None else None, skin_mask[name].get('other'))
+                own_gain = skin_mask[name].get('gain', skin_gain)
+                rgb = skin.masked(rgb, other, decal, level_of(rgb, own_gain, other < 0.5), skin_mask[name].get('other'))
             elif kind == 'skin':                 # TTT2's skin colours (skin.py)
-                rgb = skin.hue(skin.gained(rgb, skin_gain), skin_hue)
+                rgb = skin.even(rgb, game=source.game) if name in skin_even else rgb
+                rgb = skin.stored(rgb, level_of(rgb, skin_gain), game=source.game)
+            if kind == 'skin':                   # (its shine and shade: skinmaps.py)
+                size = skinmaps.FACE_SIZE if skinmaps.is_face(name) else skinmaps.BODY_SIZE
+                shines[name] = skinmaps.shine_map(eff, textures, source.game, d.SEX, slots[2]['mean'], size)
+                if source.game == 'tekken8' and name not in (cache or {}).get('occlusion', ()):
+                    lights[name] = skinmaps.light_map(eff, textures, slots[3]['mean'], size)
+                shine_colours[name] = skinmaps.shine_colour(rgb, source.game)
+                scalp = scalp_colour() if name in scalps else None
+                if scalp is not None:
+                    rgb = occlusion.hide(rgb, scalps[name], scalp)
+            elif kind == 'eye' and painted(eff):
+                iris[name] = eyes.iris_width(eff, source.game)
+                rgb = eyes.stored(rgb, source.game, iris[name], iris_tint.get(name))
+            elif kind == 'mouth':                # TTT2's own mouths' brightness (mouths.py)
+                rgb = mouths.stored(rgb, mouths.kind(name, mat_paths))
+            elif kind == 'shade':
+                from ..tekken8 import bake as bake8
+                al = eyes.shade(al, max([bake8.iris_glow(materials.effective(mat_paths[p['material']], colours))
+                                         for p in prims if (kind_of(p['material']) or ('',))[0] == 'eye'], default=0.0))
+            elif name in sheets:                 # (Tekken 8's eyebrows, painted on the skin: lashes.sheet)
+                rgb, al = sheets[name]
+                rgb = np.clip(rgb * gains.get(name, 1.0), 0, 1)
+            elif name in atlas:                  # (its lashes: lashes.py)
+                from ..tekken8 import bake as bake8
+                rgb, al = lashes.strands(rgb, al, bake8.hair_clip(eff), *atlas[name],
+                                         strong=d.TEKKEN8.get('lash_strength', lashes.STRONG))
+            elif kind == 'lash' and source.game == 'tekken7':
+                cards = [p for p in prims if p['material'] == name]
+                al = lashes.lighter_below(al, cards, [lashes.lower_share(p, weight_maps[p['part']], skel['names'])
+                                                      for p in cards])
+            elif kind == 'hair' and source.game == 'tekken7' and name not in furs:
+                shape = rgb.shape[:2]
+                rgb, al, cut = hair7_bake(name, eff, rgb, al)
+                ends = hair7_ends(eff, shape, rgb.shape[1::-1])
+                texel = texel_width(name, rgb)
+                if slots[1]['texture'] is not None:
+                    sheens[name] = hair7.sheen(nut.decode(slots[1]['texture']), rgb, al, cut, texel)
+                dye, metal = hair7_dye(eff)
+                own, rgb = rgb, np.clip(hair7.stored(rgb, al, cut, dye, texel, metal) * gains.get(name, 1.0), 0, 1)
+                if ends is not None:
+                    rgb = hair7.dyed(rgb, own, al, cut, *ends)
+                rgb, al = hair7.filled(rgb, al, cut), hair7.clumps(al, cut, texel if metal else None)
+                al, cut = hair7.tested(al, cut)
+                cutoffs[name] = clear_of_dissolve(int(round(255 * cut)))
+                bright_hairs.add(name)
             elif name in gains or kind in gains:  # (a definition's GAIN)
                 rgb = np.clip(rgb * gains.get(name, gains.get(kind)), 0, 1)
+            if source.game == 'tekken7' and kind in ('overlay', 'lash'):
+                if name not in sheets and eff['base'].startswith('M_CH_AnisoHair'):
+                    rgb = lashes.lit_as_hair(rgb)
+                rgb = lashes.warm(rgb)
             if name in fill_under and al is not None:    # (a definition's: no dark texels round what its alpha draws)
                 from ..tekken8 import bake as bake8
                 rgb = bake8.fill_under(rgb, al >= 0.5)
-            built[name] = albedo_image(rgb, al), eff['textures'].get('Normal') if use_normal else None
-            if source.game == 'tekken8' and kind == 'cloth':
+            if source.game == 'tekken7' and kind == 'cloth':
+                rgb = rgb if lifted(name, kind) else fabric.light(rgb, deep)
+            elif kind == 'cloth':
                 from ..tekken8 import bake as bake8
-                shines[name] = (prefabs8.shine(d, eff, textures) if prefabs8.bakes(d, eff)
-                                else bake8.specular(eff, textures, dark=dark_metal.get(name) or shine.get(name),
+                rgb = fabric.sheer(rgb)[0] if bake8.is_sheer(eff) else bake8.satin_look(rgb, eff, textures)
+            built[name] = image_of(rgb, al, kind), eff['textures'].get('Normal') if use_normal else None
+            if source.game == 'tekken7' and kind == 'cloth':
+                shines[name] = fabric.shine(*fabric.surface7(eff, textures))
+            elif source.game == 'tekken8' and kind == 'cloth':
+                from ..tekken8 import bake as bake8
+                shines[name] = (fabric.sheer(rgb)[1] if bake8.is_sheer(eff)
+                                else prefabs8.shine(d, eff, textures) if prefabs8.bakes(d, eff)
+                                else bake8.specular(eff, textures, side_of(name, kind, built[name][0].size),
+                                                    dark=dark_metal.get(name) or shine.get(name),
                                                     least_metal=id4_look.get(name, {}).get('least_metal')))
-                if name in shine_gain and shines[name] is not None:     # (a definition's: a cloth's sheen)
-                    lifted = shines[name].astype(np.float32)
-                    lifted[..., 0] *= shine_gain[name]
-                    shines[name] = (np.clip(lifted, 0, 255) + 0.5).astype(np.uint8)
-            if 'AlphaThreshold' in eff['scalars']:
+            if 'AlphaThreshold' in eff['scalars'] and name not in cutoffs:
                 cutoffs[name] = clear_of_dissolve(int(round(255 * min(max(eff['scalars']['AlphaThreshold'], 0.0), 1.0))))
-            if colours_2p is not None and kind == 'cloth' and 'colour' in templates and (layered is None or name in layered):
+            if colours_2p is not None and kind == 'cloth' and shines[name] is not None:
                 eff2 = materials.effective(mat_paths[name], colours_2p)
                 rgb2, _ = bake(name, eff2)
+                if name in id_look:
+                    from . import idlook
+                    looks2 = idlook.looks_2p(bake(name, eff)[0], eff, rgb2, eff2, textures, id_look[name])
+                    rgb2 = idlook.apply(rgb2, eff2, textures, looks2)
+                if cache is not None and name in cache.get('shown', ()):     # (where player 1's are)
+                    from . import covered
+                    rgb2 = covered.paint(rgb2, cache['shown'][name], bare)
                 if name in dark_metal:
                     from ..tekken8 import bake as bake8
                     rgb2 = bake8.dark_metal(rgb2, eff2, textures, dark_metal[name])
                 rgb2 = np.clip(rgb2 * gains.get(name, gains.get(kind, 1.0)), 0, 1)
-                c1 = np.asarray(built[name][0].convert('RGB'), np.float64) / 255.0
-                c2 = np.asarray(albedo_image(rgb2, None).convert('RGB'), np.float64) / 255.0
-                # (Tekken 8's grey-detail costumes: texels two groups miss left out; Tekken 7's fitted as before)
-                satin, lift = None, None
-                if source.game == 'tekken8':
-                    from ..tekken8 import bake as bake8
-                    satin = bake8.satin_cloth(eff, textures, c1.shape[:2])
-                    lift = None if satin is None else bake8.satin_lift(eff, textures, satin.shape)
-                    if lift is None and name in layer_lift:   # (a definition's: the layer's own darkening made up for)
-                        lift = lambda group, rgb, texels, g=layer_lift[name]: bake8.layer_colour(rgb, g)
-                if name in layer_blend and satin is None:    # (a definition's: each texel its own blend of the groups)
-                    from . import layerfit
-                    f = layerfit.fit(c1, c2, palette, max_error=colours2p.MAX_ERROR, lift=lift)
+                if source.game == 'tekken7':
+                    rgb2 = rgb2 if lifted(name, kind) else fabric.light(rgb2, deep)
                 else:
-                    f = colours2p.fit(c1, c2, palette, max_error=colours2p.MAX_ERROR if source.game == 'tekken8' else None,
-                                      satin=satin, lift=lift)
-                if f is not None and name in base_lift:   # (a definition's: the base as bright as the layer draws)
-                    built[name] = albedo_image(np.clip(rgb * base_lift[name], 0, 1), al), built[name][1]
+                    from ..tekken8 import bake as bake8
+                    rgb2 = fabric.sheer(rgb2)[0] if bake8.is_sheer(eff) else bake8.satin_look(rgb2, eff2, textures)
+                side, one = side_of(name, kind, built[name][0].size), built[name][0]
+                two = image_of(rgb2, None, kind)
+                if one.mode == 'RGBA':
+                    two.putalpha(one.getchannel('A').resize(two.size, Image.LANCZOS))
+                one, two = (bank.sized(im, alpha, name in fill_under, side) for im in (one, two))     # (as the pack's)
+                places = sizes.places([p for p in prims if p['material'] == name], *one.shape[1::-1])
+                if cache is not None and name in cache.get('shown', ()):     # (its two colours for what is seen)
+                    places = covered.seen(places, cache['shown'][name], one.shape[:2])
+                f = colours2p.tint(one[..., :3] / 255.0, two[..., :3] / 255.0, palette, places)
                 if f is not None:
-                    nn = colours2p.FIRST_PALETTE + 2 * len(layers)
-                    layers[name] = (f, (nn, nn + 1))
-                    for k, (_, rgb1, _, rgb2) in enumerate(f['groups']):
-                        palettes[nn + k] = ([float(x) for x in rgb1], [float(x) for x in rgb2])
+                    tints[name] = f, palette_numbers(f, 0.0), two[..., :3]
             if colours_2p is not None and name in layer_add and 'colour' in templates:
                 # (a definition's: player 2's colours added over a material no palette reaches: colours2p.fit_add)
                 eff2 = materials.effective(mat_paths[name], colours_2p)
@@ -1656,7 +2068,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                     rgb2 = bake8.fill_under(rgb2, al >= 0.5)
                 img1 = built[name][0]
                 c1 = np.asarray(img1.convert('RGB'), np.float64) / 255.0
-                c2 = np.asarray(albedo_image(rgb2, None).convert('RGB'), np.float64) / 255.0
+                c2 = np.asarray(image_of(rgb2, None, kind).convert('RGB'), np.float64) / 255.0
                 drawn = (np.asarray(img1.getchannel('A')) >= 128) if img1.mode == 'RGBA' else np.ones(c1.shape[:2], bool)
                 rows = layer_rows.get(name)
                 most = max(g for _, g in rows) if rows else 1.0   # (the palette at the most, the shade under it)
@@ -1664,13 +2076,13 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 if f is not None and rows:
                     f['shade'] = f['shade'] * layer_rows_gain(rows, len(f['shade']))[:, None] / most
                 if f is not None:
-                    nn = colours2p.FIRST_PALETTE + 2 * len(layers)
-                    layers[name] = (f, (nn, nn + 1))
-                    added.add(name)
-                    for k, (_, rgb1, _, rgb2) in enumerate(f['groups']):
-                        palettes[nn + k] = ([float(x) for x in rgb1], [float(x) for x in rgb2])
+                    layers[name] = f, palette_numbers(f)
         albedo, normal = built[name]
         mat = copy.deepcopy(mat)
+        if kind == 'cloth' and shines.get(name) is not None:     # (its own shader and numbers: fabric.py)
+            fabric.dress(mat, shines[name], highlight(name))
+        if name in tints:
+            palette_props(mat, *tints[name][:2])
         if (kind == 'glow' or prefabs8.bakes(d, materials.effective(mat_paths[name], colours))) and glow_two_sided(name):
             mat['cull'] = 0                      # (a two-sided glowing part: the tail's fur cards)
         elif kind == 'glow_cut' and not prefabs8.lace(name) and glow_two_sided(name):
@@ -1683,36 +2095,45 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 and 'colour_alpha' in templates:
             for key in ('alpha_test', 'alpha_func', 'ref'):    # cloth with holes (lace, frills, feathers): alpha-tested
                 mat[key] = templates['colour_alpha'][0][key]
+            if name in getattr(d, 'TEKKEN8', {}).get('own_cut', ()):   # (a definition's: where Tekken 8 cuts it)
+                mat['ref'] = cutoffs[name]
             if prefabs8.lace_ref(name) is not None:            # (a dissolving lace model's: convert/lace8.py)
                 mat['ref'] = prefabs8.lace_ref(name)
-        ids = []
+        if name in shine_colours:
+            mat['props'] = [(n, shine_colours[name] + list(v[3:]) if n == 'NU_vReg_00' else v) for n, v in mat['props']]
+        ids, side = [], side_of(name, kind, albedo.size)
         for i, slot in enumerate(slots):
             if i == 0:
-                image, key = (albedo.transpose(Image.FLIP_TOP_BOTTOM) if turned else albedo), name
-                if source.game == 'tekken8':      # (materials baking alike share one: Reina's eyebrows and lashes)
-                    key = ('pixels', image.mode, image.size, hashlib.sha1(image.tobytes()).hexdigest())
-                ids.append(bank.image(key, image, 2 if alpha else 0, alpha,
+                image = albedo.transpose(Image.FLIP_TOP_BOTTOM) if turned else albedo
+                ids.append(bank.image((name, turned), image, 2 if alpha else 0, alpha,
                                       solid=cutoffs.get(name, HAIR_SOLID_REF) if name in bright_hairs else None,
-                                      cap=big.get(name, MAX_TEX), apart=name in fill_under))
+                                      cap=side, apart=name in fill_under or name in atlas))
+                if name in tints:                # (its colour and how much of it is its own: tintblocks.py)
+                    f, _, two = tints[name]
+                    ids[-1], tint_mask = bank.tint(name, ids[-1], two, f['ends'])
                 if name in big:                  # (a definition's: a picture with small detail, halved last)
                     bank.kept.add(ids[-1] - bank.first)
-                if source.game == 'tekken8' and (kind == 'hair' or (kind == 'skin' and name.endswith('face_skin'))
-                                                 or prefabs8.lace(name)):
-                    # (halved after all others: the hair's narrow cards, Tekken 8's strands would blur; the face's
-                    # painted eyes, at 256 texels Miary Zo's eyeshadow edge and winged eyeliner went to DXT blocks;
-                    # a lace summon's pictures, its pieces' holes and torn edges, at 256 texels a blur of blocks)
-                    bank.kept.add(ids[-1] - bank.first)
+            elif i == 1 and name in sheens:
+                ids.append(bank.add(('sheen', name), sheens[name], slot['fmt']))
+            elif name in iris and slot['texture'] is not None:       # (eyes.py: TTT2's own eye maps)
+                own = nut.decode(slot['texture'])
+                ids.append(bank.add(('eye', slot['texture']['gidx'], round(iris[name], 3)),
+                                    eyes.fitted(eyes.shine(own) if i == eyes.SHINE_SLOT else own, iris[name]),
+                                    slot['fmt']))
             elif kind == 'hair' and source.game == 'tekken8' and slot['texture'] is not None:
                 # Tekken 8 has nothing like the template's other textures (the hair shader's ramps from the roots
                 # along v and its highlights' noise, the same in TTT2's hair textures): the template's own
                 ids.append(bank.add(('template', slot['texture']['gidx']), nut.decode(slot['texture']), slot['fmt']))
             elif i == 2 and shines.get(name) is not None:
-                # (Tekken 8's cloth: its shine from its own roughness and metal, not the template's average)
-                ids.append(bank.add(('shine', name), shines[name], slot['fmt']))
-            elif i == 1 and normal_slot(slot, strict=source.game != 'tekken8'):
+                ids.append(shine_of(name, slot))
+            elif i == 3 and name in tints:       # (which texels keep their own colour, the rest's palette colour)
+                ids.append(tint_mask)
+            elif i == 3 and lights.get(name) is not None:
+                ids.append(bank.add(('light', name), lights[name], slot['fmt']))
+            elif i == 1 and normal_slot(slot):
                 # a normal map slot (R = 0, G = Y, B = 0, A = X)
                 if textures.exists(normal):
-                    ids.append(bank.normal(normal, Image.fromarray(textures.get(normal)[0])))
+                    ids.append(bank.normal(normal, Image.fromarray(textures.get(normal)[0]), side))
                 else:
                     ids.append(bank.constant((0, 128, 0, 128), 2))
             else:
@@ -1721,89 +2142,187 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         for t, gid in zip(mat['textures'], ids):
             t['id'] = gid
             t['wrap_s'] = t['wrap_t'] = WRAP_REPEAT        # Tekken 7 repeats textures (UVs run past 0..1)
-        return mat, vtype, kind
+        if (kind == 'hair' and name not in furs) or (kind not in ('cloth', 'glow') and of_face(name, kind)) \
+                or prefabs8.lace(name):
+            # (halved after all others: the hair's narrow cards, whose strands would blur; the face, what is looked at
+            # first: at 256 texels Miary Zo's painted eyeshadow edge and winged eyeliner went to DXT blocks; a lace
+            # summon's pictures, its pieces' holes and torn edges)
+            bank.kept.update(i - bank.first for i in ids)
+        bank.drawn_on(ids, surface.get(name, (0.0, 1.0))[1])
+        if name in tints:
+            bank.together([ids[0], ids[3]])      # (its colour and how much of it is its own: texel for texel)
+        made[name, turned] = mat, vtype, kind
+        return copy.deepcopy(made[name, turned])
+
+    def lifted(name, kind):
+        """Whether a definition's GAIN brings a material to what its own game shows already (Noctis's outfit, measured
+        on his pictures: fabric.light over it made his grey shirt, 48 49 59 there, 73 83 103)."""
+        return name in gains or kind in gains
+
+    def image_of(rgb, alpha, kind):
+        """A baked colour as TTT2 stores it (albedo_image); a cloth's at fabric.POWER."""
+        return albedo_image(rgb, alpha, fabric.POWER if kind == 'cloth' else None)
+
+    def highlight(name):
+        """The numbers of a cloth's highlight: in white, or in its own colour (woven cloth, satin, sheer cloth)."""
+        eff = materials.effective(mat_paths[name], colours)
+        if source.game == 'tekken7':
+            return fabric.WOVEN if fabric.is_woven(eff) else fabric.PLAIN
+        from ..tekken8 import bake as bake8
+        return (fabric.SHEER if bake8.is_sheer(eff)
+                else fabric.WOVEN if bake8.is_satin(eff, textures) else fabric.PLAIN)
+
+    def shine_of(name, slot):
+        """The texture of a cloth's or a skin's shine map (one colour where it hardly varies)."""
+        if fabric.is_flat(shines[name]):
+            return bank.constant(tuple(shines[name].reshape(-1, 4).mean(0).round().astype(int)), slot['fmt'])
+        return bank.add(('shine', name), shines[name], slot['fmt'])
+
+    def palette_numbers(f, *offset):
+        """The palette numbers of a tint's or an added layer's two colours -> (nn, nn + 1), written to `palettes` with
+        what the game adds to their shades (colours.Palette.place)."""
+        nn = colours2p.FIRST_PALETTE + len(palettes)
+        for k, (_, rgb1, _, rgb2) in enumerate(f['groups']):
+            palettes[nn + k] = ([float(x) for x in rgb1], [float(x) for x in rgb2]) + offset
+        return nn, nn + 1
+
+    def palette_props(mat, f, nns):
+        """`mat` with the palette colours (player 1's and the numbers the game finds a player's by) of a fit."""
+        values = {n: [float(x) for x in rgb1] + [float(colours2p.ID_BASE + nn)]
+                  for n, (_, rgb1, _, _), nn in zip(('NU_vReg_04', 'NU_vReg_07'), f['groups'], nns)}
+        mat['props'] = [(n, values.get(n, v)) for n, v in mat['props']]
 
     def layer_material(name):
-        """The colourable, alpha-tested material of a 2P colour layer."""
+        """The colourable, alpha-tested material of an added 2P colour layer (colours.fit_add)."""
+        if name in made_layers:
+            return copy.deepcopy(made_layers[name])
         f, nns = layers[name]
-        albedo, normal = built[name]
+        albedo = built[name][0]
         mat, vtype, slots = templates['colour']
         mat = copy.deepcopy(mat)
         alpha_from = templates.get('colour_alpha', templates['colour'])[0]
-        for key in ('src', 'dst', 'alpha_test', 'alpha_func', 'ref'):
+        for key in ('alpha_test', 'alpha_func', 'ref'):
             mat[key] = alpha_from[key]
-        if name in added:                        # (added to what is under it, as the game's own lit additive parts)
-            mat['src'], mat['dst'] = ADD_BLEND
-        size = pow2_size(*albedo.size)
+        mat['src'], mat['dst'] = ADD_BLEND       # (added to what is under it, as the game's own lit additive parts)
+        size = pow2_size(*albedo.size, cap=side_of(name, kind_of(name)[0], albedo.size))       # (its base's own)
 
-        def image(a, mode):
-            return np.asarray(Image.fromarray(a, mode).resize(size, Image.LANCZOS))
-        cut = f['alpha']
-        if name in layer_holes and albedo.mode == 'RGBA':   # (a definition's: the base's holes through the layer as well)
-            cut = cut * (np.asarray(albedo.getchannel('A')) >= 128)
-        shade_f, b_f = f['shade'], f['b']
-        if name in layer_bleed:              # (a definition's: no black mixed in round the holes when sized)
-            from . import layerfit
-            shade_f, b_f = layerfit.bleed(cut > 0.5, shade_f), layerfit.bleed(cut > 0.5, b_f)
-        grey = (np.clip(shade_f, 0, 1) * 255 + 0.5).astype(np.uint8)
-        if name in added and albedo.mode == 'RGBA':   # (the base's own alpha, sized as the bank sizes it: the layer
-            # covers what the base draws to the texel; cut at 128 and sized apart, gold hairlines showed at its edges)
-            cut_image = np.asarray(albedo.resize(size, Image.LANCZOS))[..., 3]
+        def image(a):
+            return np.asarray(Image.fromarray(a, 'L').resize(size, Image.LANCZOS))
+        if albedo.mode == 'RGBA':                # (the base's own alpha, sized as the bank sizes it: the layer covers
+            # what the base draws to the texel; cut at 128 and sized apart, gold hairlines showed at its edges)
+            cut = np.asarray(albedo.resize(size, Image.LANCZOS))[..., 3]
         else:
-            cut_image = image((cut * 255).astype(np.uint8), 'L')
-        shade = np.stack([image(grey, 'L')] * 3 + [cut_image], -1)
-        mask = np.zeros(shade.shape, np.uint8)
-        mask[..., 0] = 255
-        mask[..., 2] = image((np.clip(b_f, 0, 1) * 255 + 0.5).astype(np.uint8), 'L')
-        mask[..., 3] = 255
+            cut = image((f['alpha'] * 255).astype(np.uint8))
+        shade = np.stack([image((np.clip(f['shade'], 0, 1) * 255 + 0.5).astype(np.uint8))] * 3 + [cut], -1)
         ids = []
         for i, slot in enumerate(slots):
             if i == 0:
                 ids.append(bank.add(('layer-shade', name), shade, 2))
-            elif i == 1 and name in added and normal_slot(slot, strict=False):   # (flat: lit by ADD_NORMAL alone)
+            elif i == 1 and normal_slot(slot):                  # (flat: lit by ADD_NORMAL alone)
                 ids.append(bank.constant((0, 128, 0, 128), 2))
-            elif i == 1 and textures.exists(normal):
-                ids.append(bank.normal(normal, Image.fromarray(textures.get(normal)[0])))
-            elif i == 3 and name in added:                      # (one group: the mask's one colour)
+            elif i == 3:                                        # (one group: the mask's one colour)
                 ids.append(bank.constant((255, 0, 0, 255), 0))
-            elif i == 3:
-                ids.append(bank.add(('layer-mask', name), mask, 0))
-            elif i == 2 and name in added:                      # (no shine of its own: it only adds colour)
+            elif i == 2:                                        # (no shine of its own: it only adds colour)
                 ids.append(bank.constant((0, 0, 0, 255), slot['fmt']))
-            elif i == 2 and shines.get(name) is not None:       # (it shines as the cloth under it)
-                ids.append(bank.add(('shine', name), shines[name], slot['fmt']))
             else:
                 mean = slot['mean'] if slot['mean'] is not None else np.array([128, 128, 128, 255])
                 ids.append(bank.constant(tuple(mean), slot['fmt']))
         for t, gid in zip(mat['textures'], ids):
             t['id'] = gid
             t['wrap_s'] = t['wrap_t'] = WRAP_REPEAT        # Tekken 7 repeats textures (UVs run past 0..1)
-        (_, a1, _, _), (_, b1, _, _) = f['groups']
-        props = []
-        for n, v in mat['props']:
-            if n == 'NU_vReg_04':
-                v = list(a1) + [float(colours2p.ID_BASE + nns[0])]
-            elif n == 'NU_vReg_07':
-                v = list(b1) + [float(colours2p.ID_BASE + nns[1])]
-            props.append((n, [float(x) for x in v]))
-        mat['props'] = props
-        return mat, vtype
+        palette_props(mat, f, nns)
+        bank.drawn_on(ids, surface.get(name, (0.0, 1.0))[1])
+        bank.together([ids[0], made[name, False][0]['textures'][0]['id']])       # (one alpha: texel for texel)
+        made_layers[name] = mat, vtype
+        return copy.deepcopy(made_layers[name])
+
+    # Tekken 8's eyebrows and lashes (their strand cards' materials: lashes.py): the brows painted on a sheet of the
+    # face's skin {material: (rgb, alpha)}; for the others the part of their atlas they use (None: all) and
+    # their cards' size
+    sheets, atlas = {}, {}
+
+    def paint_brow(names, among, level):
+        """The eyebrow materials `names` (lowest first) painted as one, the last of them, on the skin of the
+        primitives `among`."""
+        nonlocal prims
+        layers = []
+        for n in names:
+            eff = materials.effective(mat_paths[n], colours)
+            clip = None if eff['base'].startswith('M_CH_trans') else 0.5 if source.game == 'tekken7' \
+                else bake8.hair_clip(eff)
+            rgb, al = bake(n, eff)
+            if eff['base'].startswith('M_CH_AnisoHair'):
+                rgb = lashes.lit_as_hair(rgb)
+            layers.append(([p for p in prims if p['material'] == n], rgb, al, clip))
+        sheet = lashes.sheet(layers, [p for p in among if (kind_of(p['material']) or ('',))[0] == 'skin'], level)
+        if sheet:
+            sheets[names[-1]] = sheet[1:]
+            surface.update(sizes.surfaces(sheet[:1]))
+            log('  %s: painted on the skin (%d vertices for %d)' % (
+                ' + '.join(names), len(sheet[0]['pos']), sum(len(np.unique(p['tris'])) for x in layers for p in x[0])))
+            prims = [p for p in prims if p['material'] not in names] + [sheet[0]]
+
+    if source.game == 'tekken7':                # (Negan's: strips of strands over a painted brow)
+        brows = [n for n in dict.fromkeys(p['material'] for p in prims)
+                 if 'brow' in n.lower() and (kind_of(n) or ('',))[0] == 'overlay']
+        hairs = [n for n in brows if materials.effective(mat_paths[n], colours)['base'].startswith('M_CH_AnisoHair')]
+        if hairs:
+            face = next((p['part'] for p in prims if (kind_of(p['material']) or ('',))[0] == 'eye'), None)
+            paint_brow([n for n in brows if n not in hairs] + hairs, [p for p in prims if p['part'] == face], 1.0)
+    if source.game == 'tekken8':
+        from ..tekken8 import bake as bake8
+        strands = [n for n in dict.fromkeys(p['material'] for p in prims)
+                   if bake8.is_strands(n) and (kind_of(n) or ('',))[0] == 'overlay']
+        for name in [n for n in strands if 'lash' not in n.lower()]:
+            own = [p for p in prims if p['material'] == name]
+            paint_brow([name], [p for p in prims if p['part'] == own[0]['part']], lashes.LEVEL)
+        cut = lashes.boxes(prims, [n for n in strands if n not in sheets])
+        atlas = {n: (cut.get(n), lashes.spans(prims, n)) for n in strands if n not in sheets}
+        for name in strands:                     # (made from the cards as this try has them, not as the last had)
+            built.pop(name, None)
+            made.pop((name, False), None)
+            bank.forget((name, False))
 
     meshes, dropped = {}, []
     seen = set()                    # the triangles drawn so far (a hair material's second pass draws them again)
-    for prim in bands(prims):
+
+    def second_pass(prim):
+        """Whether it is Tekken 7's blended pass over a hair (M_CH_AnisoHair_Pass2): its first pass has the colours
+        and the strands (Master Raven's braids name both, the blended one first)."""
+        return source.game == 'tekken7' and kind_of(prim['material']) is not None \
+            and '_Pass2' in materials.effective(mat_paths[prim['material']], colours)['base']
+    prims = sorted(bands(prims), key=second_pass)       # (before the numbers: `drawn` and `back` go by them)
+
+    def both_sides(name):
+        """Whether a material is cloth that Tekken 7 draws from both sides (Tekken 8's fighters fill their vertex
+        budget as they are)."""
+        return source.game == 'tekken7' and (kind_of(name) or ('',))[0] == 'cloth' and bool(
+            materials.effective(mat_paths[name], colours)['overrides'].get('TwoSided'))
+    drawn = [i for i, p in enumerate(prims) if kind_of(p['material']) is not None]
+    back = {drawn[i]: m for i, m in backs.find([prims[i] for i in drawn], both_sides, log).items()}
+    if source.game == 'tekken7':                 # (Tekken 8's sleeves: not looked at)
+        prims = creases.even(prims, drawn, [i for i in drawn if kind_of(prims[i]['material'])[0] == 'cloth'],
+                             weight_maps, skel['names'], skel['parent'], bone.world_matrices(skel), log)
+    prims = plates.under(prims, getattr(d, 'PLATES', {}), weight_maps, skel['names'], log)
+    for number, prim in enumerate(prims):
         name = prim['material']
         if kind_of(name) is None:
             dropped.append(name)
             continue
+        behind = back.get(number, np.zeros(len(prim['tris']), bool))         # (its triangles drawn from behind too)
         if hidden is not None and len(hidden) == len(prim['pos']):
-            prim = dict(prim, tris=prim['tris'][~hidden[prim['tris']].any(1)])
+            keep = ~hidden[prim['tris']].any(1)
+            prim, behind = dict(prim, tris=prim['tris'][keep]), behind[keep]
             if not len(prim['tris']):
                 continue
         if prim['part'] in covered and len(covered[prim['part']]) == len(prim['pos']):
-            prim = dict(prim, tris=prim['tris'][~covered[prim['part']][prim['tris']].any(1)])
+            keep = ~covered[prim['part']][prim['tris']].any(1)
+            prim, behind = dict(prim, tris=prim['tris'][keep]), behind[keep]
             if not len(prim['tris']):
                 continue
+        if kind_of(name)[0] == 'lens':
+            prim = outer_sheet(prim)
+            behind = np.zeros(len(prim['tris']), bool)                      # (glass: no cloth, no back)
         corners = np.sort(np.round(prim['pos'][prim['tris']], 1).reshape(len(prim['tris']), -1), 1)
         shape = hash(corners[np.lexsort(corners.T[::-1])].tobytes())
         if shape in seen:
@@ -1823,13 +2342,42 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         remap = np.full(len(prim['pos']), -1, np.int64)
         remap[used] = which.reshape(-1)
         tris = remap[prim['tris']]
-        tris = tris[(tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2])]
+        keep = (tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2])
+        tris, behind = tris[keep], behind[keep]
         used = used[first]
+        fold_nrm, edge, pleats = np.zeros((0, 3)), np.zeros(0, bool), (np.zeros(0, np.int64), np.zeros((0, 3)))
+        if both_sides(name):                     # (its folds' corners: backs.py)
+            pose = backs.opened(prim['pos'][used], weight_maps[prim['part']][prim['joints'][used]],
+                                prim['weights'][used], skel['names'], skel['parent'], bone.world_matrices(skel))
+            tris, of, fold_nrm, edge = backs.folds(prim['pos'][used], prim['nrm'][used], tris, pose)
+            used = np.concatenate([used, used[of]])
+            pleats = backs.pleats(prim['pos'][used], prim['nrm'][used], tris, edge)
+        n_own, over = len(used), np.zeros(0, np.int64)                      # (the folds' corners the last of them)
+        if behind.any():                         # (a strip hanging free: its back is no inside)
+            free = behind & backs.strips(prim['pos'][used], tris)
+            turn, over = backs.turned(tris[free], n_own)
+            tris, used = np.concatenate([tris, turn]), np.concatenate([used, used[over]])
+            behind = np.concatenate([behind & ~free, np.zeros(len(turn), bool)])
+        front, n_front = tris, len(used)
+        if behind.any():                         # (cloth seen from inside as well: backs.py)
+            turn, of = backs.turned(tris[behind], n_front)
+            tris, used = np.concatenate([tris, turn]), np.concatenate([used, used[of]])
         n = len(used)
         if n >= 0xFFFF:
             raise ValueError('section of %s has too many vertices for one NUD polygon' % name)
         pos = prim['pos'][used]
         nrm = prim['nrm'][used]
+        nrm[n_own - len(fold_nrm):n_own] = fold_nrm
+        nrm[n_own:n_front] = -nrm[over]
+        if n > n_front:                          # (the back of a fold's corner has the corner's own normal turned, a
+            lit = nrm[:n_front].copy()           # pleat's edge's the pleat's beside it)
+            lit[pleats[0]] = pleats[1]
+            nrm[n_front:] = lit[of]
+        nrm[n_front:] = backs.lean(-nrm[n_front:])
+        edge = n_own - len(edge) + np.flatnonzero(edge)                     # (the edges of its pleats)
+        nrm[edge] = backs.lean(nrm[edge])
+        if kind == 'shade':                      # (clear of the eyeball: eyes.py)
+            pos = pos + (0.0, 0.0, eyes.SHADE_OFFSET)
         # winding: TTT2's front faces are counter-clockwise around the vertex normal; orient by the normals
         g = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
         if float(((g * nrm[tris].sum(1)).sum(1) < 0).mean()) > 0.5:
@@ -1838,6 +2386,9 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         uv = prim['uv'][used]
         if turned:
             uv = uv * (1.0, -1.0) + (0.0, 1.0)
+        if name in atlas:
+            low = lashes.below(prim, lashes.lower_share(prim, weight_maps[prim['part']], skel['names']))
+            uv = lashes.moved(uv, atlas[name][0], low[used])
         # skin weights: Tekken 7 bones -> TTT2 bones, merged, the four largest, renormalised
         tj = weight_maps[prim['part']][prim['joints'][used]]
         tw = prim['weights'][used]
@@ -1890,24 +2441,30 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         verts['bones'] = bones
         verts['w'] = wts
         verts['uv'][:, 0, :] = uv
-        strip = strips.stripify(tris)
-        if not strips.check(tris, strip) or len(strip) >= 0x10000:
-            raise ValueError('could not make triangle strips for %s' % name)
-        meshes.setdefault(prim['part'], []).append(dict(vtype=vt, uvtype=0x10, pflag=4, tail=bytes(12),
-                                                        indices=np.array(strip, np.uint16), verts=verts,
-                                                        materials=[mat], _order=ORDER[kind]))
-        if name in layers and name in added:
+        halves = [(tris, verts, mat)]
+        if n > n_front:                          # (the backs in a polygon of their own: their material has no shine)
+            back_side = tris.min(1) >= n_front
+            halves = [(tris[~back_side], verts[:n_front], mat),
+                      (tris[back_side] - n_front, verts[n_front:], backs.matt(mat))]
+        for half, hverts, hmat in halves:
+            strip = strips.stripify(half)
+            if not strips.check(half, strip) or len(strip) >= 0x10000:
+                raise ValueError('could not make triangle strips for %s' % name)
+            meshes.setdefault(prim['part'], []).append(dict(vtype=vt, uvtype=0x10, pflag=4, tail=bytes(12),
+                                                            indices=np.array(strip, np.uint16), verts=hverts,
+                                                            materials=[hmat], _order=ORDER[kind]))
+        if name in layers:
             # an added layer over each side of a two-sided sheet: the second one turned (its triangles), each a hair
             # off its side (the template's vertex type: the colourable shader's tangents); both lit as a sheet facing
             # up (ADD_NORMAL: lit by its own normal, a card's side away from the stage's light added almost nothing)
             lmat, lvtype = layer_material(name)
             lvt = lvtype if (lvtype & 0xF0) == 0x10 else 0x13
-            for side, ltris in zip((1.0, -1.0), layer_sides(pos, nrm, tris)):
-                lverts = np.zeros(n, nud.vertex_dtype(lvt, 0x10))
+            for side, ltris in zip((1.0, -1.0), layer_sides(pos[:n_front], nrm[:n_front], front)):
+                lverts = np.zeros(n_front, nud.vertex_dtype(lvt, 0x10))
                 for field in verts.dtype.names:
                     if field in lverts.dtype.names:
-                        lverts[field] = verts[field]
-                lverts['pos'] = pos + side * nrm * ADD_OFFSET
+                        lverts[field] = verts[field][:n_front]
+                lverts['pos'] = pos[:n_front] + side * nrm[:n_front] * ADD_OFFSET
                 if 'pw' in lverts.dtype.names:
                     lverts['pw'] = 100.0
                 flat_normals(lverts, ADD_NORMAL)
@@ -1918,18 +2475,12 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                                                  indices=np.array(lstrip, np.uint16), verts=lverts,
                                                  materials=[copy.deepcopy(lmat)], _order=ORDER['colour'],
                                                  _layer=name, _trim=(uv, ltris)))
-        elif name in layers:
-            lmat, lvtype = layer_material(name)
-            lverts = verts.copy()
-            lverts['pos'] = pos + nrm * LAYER_OFFSET
-            meshes[prim['part']].append(dict(vtype=vt, uvtype=0x10, pflag=4, tail=bytes(12),
-                                             indices=np.array(strip, np.uint16), verts=lverts, materials=[lmat],
-                                             _order=ORDER['colour'], _layer=name, _trim=(uv, tris)))
     # each layer over the triangles it draws (colours.drawn_triangles: its alpha test passes somewhere in them, at
     # its texture's size once the textures fit their budget, LAYER_MARGIN texels round included): a layer is a copy
     # of its polygon's vertices, and over a costume whose colours change only in places most of them drew nothing
     # (Miary Zo: 16.4k layer vertices of her 54.5k, 10.1k of them drawing)
-    halvings = bank.fit(TEXTURE_BUDGET, dry=True)
+    halvings = bank.fit(texture_bytes, dry=True)
+    layers = dict(layers)                        # (those left out below come back in a next try)
     for tag in meshes:
         kept = []
         for p in meshes[tag]:
@@ -1999,11 +2550,12 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         nmeshes.append(dict(name=mname, sphere=sph, center=sph[:3], sort_bias=0.0, zero=0, boneflag=0x2c,
                             singlebind=bidx[singlebind], polys=polys))
     allp = np.concatenate([p['verts']['pos'] for m in nmeshes for p in m['polys']])
-    before = sum(len(m) for t in bank.textures for m in t['mips'])
-    halved = bank.fit(TEXTURE_BUDGET)
-    if halved:
-        log('  textures: %d KB, more than the game\'s own fighters have: %d halved (%d KB)' % (
-            before // 1024, halved, sum(len(m) for t in bank.textures for m in t['mips']) // 1024))
+    bank.load_copies(texture_files(nmeshes, d, skel))
+    asked = bank.total()
+    halved = bank.fit(texture_bytes)
+    log('  textures: %d, %d KB%s' % (len(bank.sources), bank.total() // 1024,
+                                     ' (%d KB before %d were halved to the budget)' % (asked // 1024, halved)
+                                     if halved else ''))
     if len(allp) > budget:
         log('  WARNING: %d vertices: more than the game skins for a fighter (about %d); the other fighters in a fight '
             'may break' % (len(allp), budget))
@@ -2011,9 +2563,12 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     log('  model: %d meshes, %d polygons, %d vertices, %d textures (dropped: %s)' % (
         len(nmeshes), sum(len(m['polys']) for m in nmeshes), len(allp), len(bank.textures),
         ', '.join(dropped) or 'none'))
-    if layers:
-        log('  2P colours: layers over %s; palette numbers %s' % (', '.join(sorted(layers)), sorted(palettes)))
-    out = palettes if layers else None
+    if palettes:
+        log('  2P colours: %s%s; palette numbers %s' % (
+            ', '.join(sorted(tints)), '; added layers over %s' % ', '.join(sorted(layers)) if layers else '',
+            sorted(palettes)))
+    lids.hang(model, skel)                       # (its eyes close as TTT2's face animations turn the donor's)
+    out = palettes or None
     if source.game == 'tekken8':                 # (the game's record order: convert/recordorder.py)
         from . import recordorder
         skel, model = recordorder.write(skel, model, log)

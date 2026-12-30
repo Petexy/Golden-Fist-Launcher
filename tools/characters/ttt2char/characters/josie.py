@@ -31,7 +31,11 @@ DONOR = 'jun'                 # Jun Kazama: the 139-bone female skeleton
 DONOR_ROW = 42
 
 _ITEM = '/Game/Character/Item'
+# Her hair's dye is a brown so dark (0.03 0.013 0.002) that Tekken 7's sheen over it, white, is all one sees: black in
+# her own picture (37 30 26). Raised to the level TTT2 stores black hair at (convert/hair7.py) its hue showed: 51 21 7
+_HAIR = {'r': 0.0185, 'g': 0.0145, 'b': 0.0118, 'a': 1.0}
 TEKKEN7 = {
+    'colours': {'MI_CH_mut_hair_base': {'Color01': _HAIR}, 'MI_CH_mut_hair_alf': {'Color01': _HAIR}},
     'costume': _ITEM + '/Sets/MUT/CS_MUT_DefaultCos1P',
     'costume_2p': _ITEM + '/Sets/MUT/CS_MUT_DefaultCos2P',
     'parts': [
@@ -53,6 +57,10 @@ MESHES = {
 }
 
 MATERIALS = {}
+
+# her collar is a mirror (roughness 0.01, all metal): in Tekken 7 it shows the dark room in its colour, a dark bronze
+# (62 36 10 to 95 50 18), not the colour itself (161 112 65), a pale gold in TTT2's light
+GAIN = {'MI_CH_mut_bdu_1P_02': 0.24}
 
 # the material templates: Jun's (they are only shaders; the textures are hers)
 TEMPLATES = {

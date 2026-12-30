@@ -108,9 +108,8 @@ MOVESET = {
                (r'^ju_w', 'anim', ['kt_w%02d' % k for k in range(4)])],         # win poses
 }
 
-# Tekken 7 simulates her scarf's back flap as cloth its mesh models as a sheet a metre behind her (on a rigid bone),
-# and her mask has a second copy for the moves she holds it in (on a hand attachment bone): both left out.
-MATERIALS['MI_CH_knm_bdu_1p_MufflerBack'] = None
+# her mask has a second copy for the moves she holds it in (on a hand attachment bone): left out (her scarf's two ends,
+# modelled flying a metre behind her, hang down her back on chains: convert/cloth.py)
 HIDE = [('gla', 'ATH_L_hand_mask_knm')]
 # her preset outfits' own hair (the other locks need no word here: convert/chains.py `locks`): the ropes of the fox
 # outfit's helmet, and the old outfit's two tails, modelled flying out behind her

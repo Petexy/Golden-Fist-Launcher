@@ -558,14 +558,14 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                                                                     voice_extra, opt_anims, part3, bon, log, step,
                                                                     effects, unsaid=unsaid, shown=shown)
 
-    lids = face.tekken7_lids(tkmvst.face_animations(own_moveset)) if own_moveset is not None else None
-    # (a Tekken 8 fighter: no face animations of its own to measure; its eyes' closing turn measured on the meshes)
-    meshes = (nud, archives.read_name(d.DONOR + '.nud')) if game_of(d) == 'tekken8' else None
-    moves, motions, changed, lid_scales = face.retarget(moves, motions, bone.read(bon),
-                                                        bone.read(archives.read_name(d.DONOR + '.bon')), lids, meshes)
+    moves, motions, changed, lids = face.retarget(moves, motions, bone.read(bon),
+                                                  bone.read(archives.read_name(d.DONOR + '.bon')),
+                                                  (nud, archives.read_name(d.DONOR + '.nud')),
+                                                  face.LIP_FORWARD.get(game_of(d), 0.0))
     if changed:
-        log('         face animations moved with its face joints: %d%s' % (changed, ''.join(
-            ', %s turned x%.2f' % (name.replace('_Joint', ''), sc) for name, sc in sorted(lid_scales.items()))))
+        log('         face animations moved with its face joints: %d%s' % (changed, (
+            '; its eyes close at %.0f degrees (%s\'s at %.0f), lower lids x%.2f' % (
+                lids['own'], d.DONOR, lids['donor'], lids['lower'])) if lids else ''))
 
     contents = {'.xml': xml, '.nud': nud, '.nut': nut, '.bon': bon, '.moveset': moves, '.motion': motions}
     contents.update(banks)

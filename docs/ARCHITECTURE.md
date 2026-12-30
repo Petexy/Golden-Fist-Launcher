@@ -3038,12 +3038,21 @@ which is the only time a tag partner's state is set up; a partner that does
 not fit there draws black from its tag-in on. The buffers are sized for the
 title's fighters (20,000-34,000 vertices, 7 MiB each), so the port triples
 them (`sub_08977AE8`'s configuration), and the importer keeps an added fighter
-under 42,000 vertices (leaving out 2P colour layers if it must; Noctis, whose
-model holds all his summoned weapons and his trousers, is decimated from
-89,000 to about 49,000: every vertex is skinned and drawn every frame, shown
-or not, and at full size he took three times another added fighter's GPU
-time) and its textures at 4 MB like the title's (the largest halved). The
-effect files and effect models a match copies in (the common ones, the
+under 42,000 vertices (leaving out added 2P colour layers if it must;
+Noctis, whose model holds all his summoned weapons and his trousers, is
+decimated from 89,000 to about 49,000: every vertex is skinned and drawn
+every frame, shown or not, and at full size he took three times another
+added fighter's GPU time). The stage, the models, their textures and those
+buffers (84 MiB of it) share one heap of the title's,
+`nuGraphicsAllocator/Mem2`, 384 MiB, and what does not fit there is silently
+not drawn. The importer sizes a cloth's textures by its surface (0.8 texels
+a mm like the title's own, `convert/sizes.py`; one that shows half or less of
+a picture it shares with others gets that part alone) and halves those with the
+most bytes for their surface until a fight loads 9 MiB a fighter at most, a
+texture both halves of a costume draw counted twice (`convert/model.py`
+`TEXTURE_BUDGET`): with the four heaviest fighters the fullest stage (Dusk
+after the Rain) has 10 MiB left at the end of its loading and 23 in the
+fight, and with 20 MiB a fighter Germany lost its houses. The effect files and effect models a match copies in (the common ones, the
 stage's and each fighter's) share the resource manager's 20 MiB pool
 (`sub_08A7ED8C`'s size) with textures that are loading and much else, and
 the effect library registers them in pools made for the title's fighters
@@ -3461,13 +3470,35 @@ turned): it keeps the copy, marks the colour numbers of the added fighters'
 palette rows as they are read (`sub_06839C28`) and answers a marked number
 from the copy where the title turns a number into a colour (`sub_06321C7C`).
 
+**Its clothes.** The title has no second texture for player 2: a colourable
+material mixes two colours of the select screen's grid into the cloth,
+`mix(mix(min(T + a.offset, 1) x a, min(T + b.offset, 1) x b, M.b), T, M.g)`
+with T the colour texture and M the mask of the fourth slot, and the offset
+comes from the grid's cell (the port reads the second colour of an added
+fighter's cell for it, `sub_06321C7C`; the importer writes 0). So the importer
+finds, for each cloth, a shade, a mask and two colours a player that give both
+players' baked textures at once (`convert/colours.py`, `tint`), and no second
+polygon lies on the cloth. The title then compresses the mixture itself, on the
+GPU, block by block, so the shade and the mask are encoded together, each 4 x 4
+block by what both players see of it after that (`convert/tintblocks.py`);
+encoded each by itself they came out mottled in blocks of two hues. How it shines (`convert/fabric.py`) comes from its
+own game's roughness, metal and satin: the program with the lamp's highlight
+(flags `0x24400099`) for cloth, leather and satin, the one with the room's
+mirror (`0x24600099`) for a material that is mostly smooth metal. That mirror's alpha is a
+painted lamp the title adds to the highlight; with ray traced light it is a lamp
+the ray meets, a white glint on anything that shines much, which is
+why satin is not metal here. Tekken 7's fighters' cloth, all but the black, is
+made brighter as the pictures the game's own lamps make show it
+(`fabric.light`). A pair of glasses is one sheet of the two Tekken 7 has, 0.4 mm
+apart, or the lamps' rays from the outer one met the inner one (dark specks).
+
 **Its outfits.** A pack may hold up to 14 complete bodies besides its own
 (`character.ini`'s `outfits = <code> ...`, each code's `.nud .nut .bon .xml
 .mop`, one picture each in `art/costumes.nut`): the importer makes one from
 each of Tekken 7's preset sets for the fighter (a definition's `PRESETS`,
 `convert/outfits.py`), for the fighters `--outfits` names (the launchers'
 Outfits boxes; all by default); the preset of the fighter's own costume is its own body,
-the only one with 2P colour layers (palette entries go by select id, which
+the only one with player 2's colours (palette entries go by select id, which
 outfits share). The chooser then lists the donor's costume 1 once per outfit
 and the pick (`sub_033E265C`) chooses the body; 14 entries is the chooser's
 room (its customisation rows stop there, `033E379C`: with 9 outfits all five
@@ -3687,42 +3718,116 @@ Tekken 7's pak files (version 3; every entry is flagged encrypted but
 stored plain, but for the files above, read from the saved copies) and its
 Unreal Engine 4.14 packages, the fighters' movesets
 (.tkmvst, TKMovesets2's layout) and the installed TTT2 game. The model keeps the
-donor's skeleton with the Tekken 7 joint positions (the face joints keep
-the donor's offsets, as face animations set absolute positions), skins the
+donor's skeleton with the Tekken 7 joint positions, skins the
 Tekken 7 meshes to it and bakes the costume's colours into BC1/BC3
-textures of at most three mip levels. Tekken 7's skin shader brightens its
-skin textures, which TTT2 draws as they are, so skin colours are scaled by
-a gain measured at import time on the fighters both games have (each one's
-TTT2 face texture against its Tekken 7 face, of the fighter's sex: the median
-of the five nearest in brightness to the added fighter's face, as TTT2 evens
-skin tones out); hair keeps Tekken 7's alpha cut-off rather than the
-template's. Tekken 7 also lifts its cloth and hair with rim lights TTT2's
-templates lack, which matters only for the darkest (Noctis's outfit and hair,
-their colours 0.02-0.06 of the textures'): a definition can give a material
-kind or a material a gain (`GAIN`, measured against a Tekken 7 screenshot
-relative to the skin) and take a texture's brightness alone (`GREY`: his
-outfit is blue-grey where its textures are mauve); his hair's lighter tips
-come from a gradient texture its material samples beside its parameters.
+textures of at most three mip levels. A colour is stored as the title's
+shader needs it to show what the fighter's own game shows, by one rule for
+each kind of material, measured on the fighters both games have or read from
+the shaders. Skin (`convert/skin.py`): the title draws the 2.6th power of a
+skin texture, so it holds that root of the colour Tekken 7 or 8 shows, which
+its own skin material makes of a texture (hue, desaturation, a factor that
+makes dark skins of light textures); its shine and shade come from the same
+material's maps (`convert/skinmaps.py`). Tekken 7's hair (`convert/hair7.py`)
+is mostly highlight, a metal's, which the title's hair has not: its base
+colour goes through a curve with one level for dark hair and one for light,
+its strands get the title's own contrast and its alpha clean clumps, cut
+where Tekken 7 cuts it. No width across the strands, from 0.3 to 19 mm, varies
+more than in TTT2's own hair (`EVEN`, the median of 80 of its textures):
+Tekken 7's locks with dark lines between them were cords and wood there. Of a
+head whose loose strands are finer than a pixel (Lidia, Azucena) they are
+gathered to locks (`clumps`), or an alpha test shows them as rows of dots. A
+hair dyed in several colours by a mask (Kunimitsu's
+violet and crimson ends) or painted so from root to tip keeps them. Where a fighter's own game shows what no rule gives,
+its definition says so (`GAIN` for a material, `GREY` for textures taken by
+their brightness alone: Noctis's outfit is blue-grey where its textures are
+mauve; `DEEP`, `SKIN_GAIN`).
+The face's parts follow TTT2's own, for both games (`convert/eyes.py`,
+`lashes.py`, `mouths.py`, `lids.py`, `face.py`): an eye's colours are baked
+by its own game's shader and stored for TTT2's (which draws 2 x a light map x
+the square of the texture), with TTT2's own shine, glint and light maps scaled
+to its iris (an iris that glows in Tekken 8 is stored brighter, and the shadow
+over it thinner); Tekken 8's shadow over the eye is TTT2's own such layer; its
+eyebrows, a hundred strips of strands, are painted on a sheet of the skin
+half a millimetre over it, as TTT2's are, and its lashes made as wide as
+TTT2's (a definition's `lash_strength`: how dark), those under the eye
+lighter; teeth and mouths take TTT2's brightness. TTT2's face animations,
+which are the donor's, set the face joints' absolute places and turns: each
+is moved for the fighter's own joints (the eye's and the lids' stand at its
+eyeball's centre), the lower lip goes with its own jaw joint, and the lids
+turn by the share of a closing turn the donor's have, measured on both faces
+by how much of the eyeball shows from the front. For that the upper lid's
+skin is hung anew: its margin by what each place of it needs to meet the
+lower lid in one turn, the skin over it less and less.
 Tekken 7 simulates cloth (coats, robes, ribbons, headscarves) with APEX
 clothing assets serialised after the mesh, whose physical mesh gives each
 vertex how far the cloth may move from its skinned place; TTT2 has no cloth
 simulation for fighters, only chains of spring bones (Lars's coat tails:
 nine chains of six bones, angle limits, ellipsoid capsules round his legs,
 links between neighbouring chains), so the importer makes the same from
-each asset whose cloth hangs: chains rooted along the line the free part
-hangs from, bones at its mean every 15-20 cm down it, the drawn vertices
-skinned to two neighbouring chains, cloth modelled flowing (ribbons,
-scarf tails) hung down, and capsules fitted to the fighter's hips, legs and
-trunk. The game pushes a bone that crosses a capsule's surface, not one
-wholly inside it, and a round starts with the cloth at rest on its parent
-bones, so cloth hanging where a thigh stands forward would start inside it
-and stay there: the chains' rest is draped over the fighter's own standing
+each asset whose cloth hangs: chains rooted along the line the free part hangs
+from (kept level: a point of it a row lower than its neighbours had all the
+cloth below hang from it, `cloth._without_tongues`), bones at its mean every
+15-20 cm down it, the drawn vertices skinned to two neighbouring chains, cloth
+modelled flowing (ribbons, scarf tails) hung down, and capsules fitted to the
+fighter's hips, legs and trunk. Where the mesh Tekken 7 draws is finer than
+the one it simulates
+(Noctis's jacket: 11,005 triangles on a sheet of 1,120), the drawn one comes in
+and each of its vertices moves with its place on the sheet
+(`tekken7/mesh.py`, `drawn`). The game tests the end of each link against the
+capsules paired with it and moves one that is inside to the surface, along the
+line from the capsule's middle; the cloth between two ends touches nothing.
+So the thighs are 12% fuller than the leg, the knees have a capsule of their
+own, and cloth hanging close before or behind the legs is pushed by capsules
+whose middle lies beyond the leg: from the leg's own middle two chains slid
+apart round it and it came through between them. Behind the legs each buttock
+has one too, reaching further back the closer the cloth lies (`cloth.seats`:
+Noctis's trousers came through his jacket in a high kick). Cloth that hangs wide of the
+legs, or from a thigh, keeps the legs' own capsules (`cloth.close`): the
+fuller ones blew Claudio's coat up. A jacket or skirt that ends in the upper
+40% of the thighs (Akuma's, Josie's) is kept out only of what it rests on
+(`cloth.short`): kept out of the thighs as a coat is, it stood off like a
+plate. Of these a skirt (it ends below 30%) lies on the thighs with its top
+links too: Josie's forward thigh stood through the side of hers. What lies on
+cloth that only wobbles (Eliza's coat on her skirt) moves
+with that cloth's skin weights, evened over 90 mm, 30 mm off it. Its lining
+goes no further than the face it lies behind, and what is fastened on it (the
+coat's two lowest buttons, no cloth of their own) goes with it
+(`cloth._with_the_face`, `cloth._fastened`): the lining's upper edge came out
+through the coat over them, a black hole in ray traced light.
+Nothing keeps a swinging jacket out of the shirt under it: a definition's
+`CLOTH_BACK` holds what lies under it back by so much (`cloth._held_back`:
+Noctis's shirt, 15 mm), and its `CLOTH_LEGS` lets the jacket swing
+out further, over thicker seats and thighs (his standing thigh in a high
+kick), keeps the chest's ellipsoid from growing below the waist, and makes the
+thighs thicker under a coat that hangs wide of them (his hooded one, Lidia's).
+It can also say that a loose short shirt or skirt is a coat all the same
+(Negan's, Chloe's), and how far off the thighs it rests (Negan's).
+A coat swings from the hips' joint down however far its skin follows the chest
+(Noctis's hooded one: to the upper third of the thighs), and a skirt sewn on at
+the waist hangs from the hips, not from the chest that holds the cloth above it
+(his king's jacket).
+A round starts with the cloth at rest on its parent bones: the chains' rest is draped over the fighter's own standing
 pose (its standing move's first frame), every link of cloth closed round a
-leg turned out of the thigh and shin capsules and a ball round each knee (an
-open coat's edges are left: the leg passes through the opening). The chains
-may swing out up to 1.2 rad (Lars's coat's 0.2 rad at the top held the cloth
-inside a leg), and those draped off a leg no further in than that rest: it lies
-inside the capsules, where nothing would push cloth sagging back into the leg.
+leg turned out of the leg's capsules (an open coat's edges are left: the leg
+passes through the opening). The chains may swing out up to 1.2 rad a link,
+close on the legs 2.2 at the top and 0.25 below (as far as a thigh comes up in
+a crouch; with 1.2 the link stopped inside it), and those draped off a leg no
+further in than that rest. Chest and belly are fuller only for cloth hung from
+them: a coat hung from the hips was thrown up by them (Katarina's). At a bent
+elbow a wide sleeve's weights change over
+as much length as the bend takes (`convert/creases.py`), or its rows pass each
+other in the crook and show their unlit side.
+TTT2 draws no body polygon from both sides, so the backs that show of cloth
+Tekken 7 draws so are there as a polygon of their own (`convert/backs.py`):
+turned round, without shine, their normals leaned down, because the select
+screen's red and blue lamps behind a fighter shine through him into the folds.
+The narrow edges of pleats are lit the same way (the back of one with its
+inner sheet's normals, or it glows red where a pleat is pulled open: Geese),
+the back of a free strip (a scarf's end) like its front. What lies folded
+between the legs keeps its normals if it is no fold with the legs apart
+(`backs.opened`: Akuma's trousers looked torn in a squat).
+Stiff plates worn on the skin (a definition's `PLATES`: Gigas's armour) carry the skin under them along
+(`convert/plates.py`), but for where it is sewn to something else.
 An item that another item of the costume depends on (`DependencyItems`:
 Noctis's trousers and boots, worn with his jacket) is worn too when the
 definition says so (`DEPENDENCY_ITEMS`). A fighter's character effects are found by bare names its item
@@ -3816,11 +3921,10 @@ pictures (the title's own lettering), with the shadow measured on them; the
 costume chooser's picture is its Tekken 7 costume-slot picture cut out of its
 grey panel and stood in the room the title's own pictures share.
 Player 2's colours: TTT2 tints "colourable" cloth per player
-(2 x grey x lerp(A, B, mask)) from two palette entries per material; the
-fighter's cloth that changes between Tekken 7's 1P and 2P costumes gets an
-alpha-tested colourable layer over the changing texels, with colours fitted
-to both costumes and placed in grid cells no other fighter uses (the pack
-carries the colour grid and both palettes). The pack holds Namco's assets:
+from two palette entries per material; the fighter's cloth that changes
+between his own game's 1P and 2P costumes is such a material, with colours
+fitted to both costumes and placed in grid cells no other fighter uses (the
+pack carries the colour grid and both palettes). The pack holds Namco's assets:
 the importer refuses to write it inside this repository, and `.gitignore`
 keeps the games' file types out.
 

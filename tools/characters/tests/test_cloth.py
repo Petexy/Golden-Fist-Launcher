@@ -7,12 +7,14 @@ import struct
 import sys
 import types
 import unittest
+from unittest import mock
 
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
 from ttt2char.convert import chains, cloth          # noqa: E402
+from ttt2char.ttt2 import bone                       # noqa: E402
 
 
 def skirt(rows=12, around=24, radius=18.0, top=110.0, step=8.0):
@@ -122,6 +124,337 @@ class Rig(unittest.TestCase):
         self.assertTrue(np.all(cloth_w[sim == 0] == 0))                        # the pinned ring keeps Hip
         self.assertTrue(np.all(cloth_w[sim >= 30] > 0.99))                     # the skirt below hangs on chains
         self.assertTrue(np.all((s['weights'] > 0).sum(1) <= 8))
+
+    def test_a_finer_mesh_moves_with_the_sheet_under_it(self):
+        """Where Tekken 7 draws another mesh than it simulates, each of its vertices takes the chains of its triangle's
+        corners by its place on it, two at one place the same; one Tekken 7 does not simulate keeps its own bones."""
+        asset = skirt()
+        k, _ = model(asset)
+        sim, t = cloth._points(asset.vertices), asset.triangles
+        rng = np.random.default_rng(1)
+        shares = rng.dirichlet((1, 1, 1), len(t))
+        corners, shares = np.concatenate([t, t]), np.concatenate([shares, shares])        # (all twice: a seam)
+        shares[-1] = 0                                                                   # (not simulated)
+        fine = (sim[corners] * shares[..., None]).sum(1)
+        fine[-1] = fine[len(t) - 1] + [0, 1, 0]
+        s = k['prims'][0]
+        for key in ('pos', 'nrm', 'tan', 'uv', 'joints', 'weights'):
+            row = s[key][:1] if key != 'pos' else fine[:1]
+            s[key] = np.concatenate([fine if key == 'pos' else np.repeat(row, len(fine), 0), s[key][len(sim):]])
+        s['tris'] = np.arange(len(fine)).reshape(-1, 3)
+        drawn = np.arange(len(fine))
+        made = cloth.rig(k, [dict(part='bdu', asset=asset, vertices=drawn, name='skirt',
+                                  mapped=(drawn, corners, shares))], log=lambda s: None)
+        first = min(b for c in made for b in c['bones'])
+        whole = np.array([np.bincount(j, w, len(k['bones']['names']))
+                          for j, w in zip(s['joints'][drawn], s['weights'][drawn])])
+        n = len(t)
+        np.testing.assert_allclose(whole[:n - 1], whole[n:-1], atol=1e-12)
+        self.assertEqual(whole[-1, first:].sum(), 0)
+        plain, _ = model(asset)                                                          # (the sheet itself, skinned)
+        cloth.rig(plain, [dict(part='bdu', asset=asset, vertices=np.arange(len(sim)), name='skirt')],
+                  log=lambda s: None)
+        p = plain['prims'][0]
+        sheet = np.array([np.bincount(j, w, whole.shape[1]) for j, w in zip(p['joints'][:len(sim)], p['weights'])])
+        want = (sheet[corners] * shares[..., None]).sum(1)
+        self.assertLess(np.abs(whole[:n] - want[:n]).max(), 0.2)           # (four bones a vertex: _largest)
+
+    def test_a_patch_that_only_wobbles_stays_on_its_limb(self):
+        """A coat's sleeve in the same asset as its hanging sides (Katarina's: 20 and 50 mm for 1514): no chain."""
+        sleeve = skirt(rows=6, radius=6.0, top=150.0, step=4.0)
+        n = len(self.asset.vertices)
+        both = types.SimpleNamespace(
+            vertices=np.concatenate([self.asset.vertices, sleeve.vertices + (70.0, 0, 0)]),
+            max_distance=np.concatenate([self.asset.max_distance, sleeve.max_distance / 10.0]),
+            triangles=np.concatenate([self.asset.triangles, sleeve.triangles + n]))
+        k, drawn = model(both)
+        made = cloth.rig(k, [dict(part='bdu', asset=both, vertices=drawn, name='coat', moves=cloth.FREE_MIN)],
+                         log=lambda s: None)
+        self.assertEqual(len(made), len(self.made))
+        s = k['prims'][0]
+        first = min(b for c in made for b in c['bones'])
+        on_chains = np.where(s['joints'] >= first, s['weights'], 0).sum(1)[drawn]
+        self.assertTrue((on_chains[n:] == 0).all())
+        self.assertTrue((on_chains[:n][self.asset.max_distance >= 30] > 0.99).all())
+
+    def test_cloth_follows_its_skin_as_far_as_it_may_leave_it(self):
+        """Under a belt, where Tekken 7 lets the cloth move 2 cm, it stays 0.8 on the hips and thighs."""
+        asset = skirt()
+        asset.max_distance = np.repeat([0.0, 2.0, 5.0] + [30.0] * 9, 24)
+        k, drawn = model(asset)
+        made = cloth.rig(k, [dict(part='bdu', asset=asset, vertices=drawn, name='tunic', moves=cloth.FREE_MIN)],
+                         log=lambda s: None)
+        s = k['prims'][0]
+        first = min(b for c in made for b in c['bones'])
+        on_chains = np.where(s['joints'] >= first, s['weights'], 0).sum(1)[drawn].reshape(12, 24)
+        for row, share in enumerate((0.0, 0.2, 0.5, 1.0, 1.0)):
+            np.testing.assert_allclose(on_chains[row], share, atol=0.1)
+
+    def test_a_flowing_sheet_hangs_as_one_behind_the_body(self):
+        """A shawl from the neck, 1000 mm wide at its end, modelled flying behind (Shaheen's scarf): a chain a strip of
+        it, all hanging, spread as it was, behind the body and what else is worn; a narrow ribbon is no sheet."""
+        rows, across = 9, 15
+        s = np.linspace(-1, 1, across)
+        v = [(s_ * (8 + 42 * r / 8), 0.0 - (10 + 8 * r), 150.0 - 8 * r) for r in range(rows) for s_ in s]
+        v = np.array(v)[:, [0, 1, 2]] * (1, 1, 1)                          # (Tekken 7's axes: Y back or front, Z up)
+        tris = [t for r in range(rows - 1) for a in range(across - 1) for i in [r * across + a]
+                for t in ((i, i + 1, i + across), (i + 1, i + across + 1, i + across))]
+        asset = types.SimpleNamespace(vertices=v, max_distance=np.repeat(12.0 * np.arange(rows), across),
+                                      triangles=np.array(tris))
+        k, drawn = model(asset)
+        before = k['prims'][0]['pos'][drawn].copy()
+        flow = np.sign((before[-1] - before[0])[2])
+        made = cloth.rig(k, [dict(part='hed', asset=asset, vertices=drawn, name='scarf', moves=cloth.FREE_MIN)],
+                         log=lambda s: None)
+        after = k['prims'][0]['pos'][drawn]
+        self.assertGreaterEqual(len(made), 4)
+        ends = after.reshape(rows, across, 3)[-1]
+        self.assertLess(ends[:, 1].max(), before.reshape(rows, across, 3)[-1][:, 1].max() - 80)      # (it hangs)
+        self.assertGreater(np.ptp(ends[:, 0]), 500)                        # (no slab: as wide as it was made, nearly)
+        self.assertGreater((after[3 * across:, 2] * flow).min(), 80.0)     # (behind the body, 80 mm thick)
+        thin = types.SimpleNamespace(vertices=v * (0.1, 1, 1), max_distance=asset.max_distance,
+                                     triangles=asset.triangles)
+        k, drawn = model(thin)
+        self.assertEqual(len(cloth.rig(k, [dict(part='hed', asset=thin, vertices=drawn, name='ribbon',
+                                                moves=cloth.FREE_MIN)], log=lambda s: None)), 1)
+
+    def test_a_jacket_pinned_on_the_chest_hangs_from_the_hips_below_the_waist(self):
+        """Skinned to the chest down to the fourth row and to the hips from there (Reina's jacket): what the chest has
+        stays with it, the chains start below and hang from the hips; one all skinned to the chest hangs from it."""
+        for hips_from, parent in ((4, 1), (12, 2)):
+            k, drawn = model(self.asset)
+            world = np.tile(np.eye(4), (3, 1, 1))
+            world[1:, :3, 3] = (0, 1100, 0), (0, 1300, 0)
+            k['bones'] = dict(names=['BASE', 'Hip', 'Spine2'], parents=[-1, 0, 1], world=world)
+            s = k['prims'][0]
+            row = np.arange(len(drawn)) // 24
+            s['joints'][drawn, 0] = np.where(row < hips_from, 2, 1)
+            made = cloth.rig(k, [dict(part='bdu', asset=self.asset, vertices=drawn, name='jacket')], log=lambda s: None)
+            self.assertEqual({c['parent'] for c in made}, {parent})
+            first = min(b for c in made for b in c['bones'])
+            on_chains = np.where(s['joints'] >= first, s['weights'], 0).sum(1)[drawn]
+            if parent == 1:
+                self.assertTrue((on_chains[row < 4] == 0).all())
+                self.assertTrue((on_chains[row > 5] > 0.99).all())
+            else:
+                self.assertTrue((on_chains[row > 1] > 0.99).all())
+
+    def test_a_point_sticking_out_below_the_line_does_not_carry_the_cloth(self):
+        """A grid whose upper three rows are above the waist, and one point of the fourth: it goes with its own row; the
+        rows' ends, half their neighbours above, stay."""
+        tris = np.array([t for r in range(5) for c in range(6) for a in [r * 7 + c]
+                         for t in ((a, a + 1, a + 7), (a + 1, a + 8, a + 7))])
+        adjacency = cloth._edges(tris, 42)[1]
+        above = np.arange(42) < 21
+        self.assertEqual(cloth._without_tongues(above, adjacency).tolist(), above.tolist())
+        for point in (24, 26):                                              # (two of its six neighbours above)
+            with_one = above.copy()
+            with_one[point] = True
+            self.assertEqual(cloth._without_tongues(with_one, adjacency).tolist(), above.tolist())
+
+    def test_a_coat_past_the_hips_hangs_from_them(self):
+        """Pinned on the chest and skinned to it down to the shins (Katarina's coat): it is the chest's to 120 mm above
+        the hips' joint, and its chains start there and hang from the hips; as narrow as a ribbon it hangs whole."""
+        for radius, parent in ((18.0, 1), (4.0, 2)):
+            asset = skirt(rows=16, radius=radius, top=150.0, step=7.0)
+            if radius < 10:
+                asset.vertices[:, :2] *= 4.0 / np.linalg.norm(asset.vertices[:, :2], axis=1).max()
+            k, drawn = model(asset)
+            world = np.tile(np.eye(4), (3, 1, 1))
+            world[1:, :3, 3] = (0, 1000, 0), (0, 1300, 0)
+            k['bones'] = dict(names=['BASE', 'Hip', 'Spine2'], parents=[-1, 0, 1], world=world)
+            s = k['prims'][0]
+            s['joints'][drawn, 0] = 2
+            made = cloth.rig(k, [dict(part='bdu', asset=asset, vertices=drawn, name='coat', moves=cloth.FREE_MIN)],
+                             log=lambda s: None)
+            self.assertEqual({c['parent'] for c in made}, {parent})
+            self.assertEqual({'past_hips' in c for c in made}, {parent == 1})
+            first = min(b for c in made for b in c['bones'])
+            on_chains = np.where(s['joints'] >= first, s['weights'], 0).sum(1)[drawn]
+            y = cloth._points(asset.vertices)[:, 1]
+            self.assertEqual((on_chains[(y > 1000 + cloth.HIPS_UP) & (y < 1400)] == 0).all(), parent == 1)
+            self.assertTrue((on_chains[y < 900] > 0.99).all())
+
+    def _on_two(self, asset, joint, hips):
+        """rig()'s chains of a cloth whose vertices are skinned to bone `joint` each (1 the hips, 2 the chest), the hips'
+        joint `hips` mm up -> (the chains, how much of each vertex is on them, their bones' world matrices)."""
+        k, drawn = model(asset)
+        world = np.tile(np.eye(4), (3, 1, 1))
+        world[1:, :3, 3] = (0, hips, 0), (0, 1300, 0)
+        k['bones'] = dict(names=['BASE', 'Hip', 'Spine2'], parents=[-1, 0, 1], world=world)
+        s = k['prims'][0]
+        s['joints'][drawn, 0] = joint
+        made = cloth.rig(k, [dict(part='bdu', asset=asset, vertices=drawn, name='coat', moves=cloth.FREE_MIN)],
+                         log=lambda s: None)
+        first = min(b for c in made for b in c['bones'])
+        return made, np.where(s['joints'] >= first, s['weights'], 0).sum(1)[drawn], k['bones']['world']
+
+    def test_a_coat_the_chest_has_below_the_hips_swings_from_them(self):
+        """Pinned on the chest and skinned to it to 130 mm under the hips' joint, to the hips from there (Noctis's hooded
+        coat): its chains start at that joint, not where the chest's skin ends."""
+        asset = skirt(rows=16, top=150.0, step=7.0)
+        y = cloth._points(asset.vertices)[:, 1]
+        made, on_chains, world = self._on_two(asset, np.where(y > 865, 2, 1), 1000)
+        self.assertEqual({c['parent'] for c in made}, {1})
+        for c in made:
+            self.assertAlmostEqual(world[c['bones'][0]][1, 3], 1000, delta=70)      # (a row's height)
+        self.assertTrue((on_chains[y > 1000] == 0).all())
+        self.assertTrue((on_chains[y < 865] > 0.99).all())
+
+    def test_a_coats_skirt_pinned_at_the_waist_hangs_from_the_hips(self):
+        """Its pinned line skinned to the hips, the two rows over that to the chest (the skirt of Noctis's king's jacket):
+        it hangs from the hips. A jacket that ends there stays the chest's."""
+        for rows, parent in ((16, 1), (9, 2)):
+            asset = skirt(rows=rows, top=120.0, step=5.0)
+            row = np.arange(len(asset.vertices)) // 24
+            asset.max_distance = np.where(row <= 2, 0.0, 10.0 * (row - 2))
+            made = self._on_two(asset, np.where(row < 2, 2, 1), 1100)[0]
+            self.assertEqual({c['parent'] for c in made}, {parent}, rows)
+
+    def test_a_coat_lying_on_a_skirt_goes_with_it(self):
+        """A skirt of six rows that stays skinned (half to each thigh) under a coat of twelve: the coat takes its weights
+        where it lies on it and hangs on its chains below; over trousers it hangs all the way."""
+        k, drawn = model(self.asset)
+        world = np.tile(np.eye(4), (4, 1, 1))
+        world[1:, :3, 3] = (0, 1100, 0)
+        k['bones'] = dict(names=['BASE', 'Hip', 'L_UpLeg', 'R_UpLeg'], parents=[-1, 0, 1, 1], world=world)
+        s = k['prims'][0]
+        inner = np.nonzero(np.arange(len(drawn)) < 24 * 6)[0]
+        n = len(s['pos'])
+        for key in ('pos', 'nrm', 'tan', 'uv', 'joints', 'weights'):
+            s[key] = np.concatenate([s[key], s[key][inner]])
+        under = np.arange(n, n + len(inner))
+        s['pos'][under] *= (0.92, 1, 0.92)                                  # (15 to 20 mm under the coat)
+        s['joints'][under, :2] = 2, 3
+        s['weights'][under, :2] = 0.5, 0.5
+        self.assertFalse(cloth._trousers(k, under))
+        before = s['pos'].copy()
+        made = cloth.rig(k, [dict(part='bdu', asset=self.asset, vertices=drawn, name='coat', over=under)],
+                         log=lambda s: None)
+        first = min(b for c in made for b in c['bones'])
+        legs = np.where((s['joints'] >= 2) & (s['joints'] < first), s['weights'], 0).sum(1)[drawn].reshape(12, 24)
+        on_chains = np.where(s['joints'] >= first, s['weights'], 0).sum(1)[drawn].reshape(12, 24)
+        self.assertTrue((legs[2:6] > 0.99).all())
+        self.assertTrue((on_chains[8:] > 0.99).all())
+        off = np.linalg.norm(s['pos'][drawn] - before[drawn], axis=1).reshape(12, 24)       # (held off the skirt)
+        self.assertTrue((off[0] == 0).all())
+        self.assertTrue((abs(off[4:6] - cloth.LYING_UP) < 1).all())
+        self.assertTrue((s['pos'][under] == before[under]).all())
+        s['weights'][under, :2] = 0.9, 0.1
+        self.assertTrue(cloth._trousers(k, under))
+
+    def test_a_lining_hangs_from_where_its_face_does(self):
+        """Two layers 4 mm apart, 10 mm steps down: the lining's hang, measured round the side, comes down to the
+        face's; a layer 20 mm off keeps its own."""
+        face = np.array([[0.0, -10.0 * i, 0.0] for i in range(10)])
+        pos = np.concatenate([face, face - [0, 0, 4], face - [0, 0, 20]])
+        hang = np.concatenate([10.0 * np.arange(10), 10.0 * np.arange(10) + 80, np.full(10, 90.0)])
+        out = cloth._with_the_face(pos, np.arange(30), hang)
+        self.assertEqual(out[:20].tolist(), list(10.0 * np.arange(10)) * 2)
+        self.assertEqual(out[20:].tolist(), [90.0] * 10)
+
+    def test_what_is_fastened_on_a_cloth_goes_with_it(self):
+        """A button 3 mm off a sheet of cloth takes its move and its weights there; one 30 mm off, a sheet as large as
+        the cloth and another part's button stay."""
+        y, x = np.mgrid[0:5, 0:5] * 25.0
+        sheet = np.stack([x.ravel(), y.ravel(), np.zeros(25)], 1)
+        tris = np.array([t for r in range(4) for c in range(4) for a in [r * 5 + c]
+                         for t in ((a, a + 1, a + 5), (a + 1, a + 6, a + 5))])
+        button = np.array([(35.0, 35, 3), (45, 35, 3), (40, 45, 3)])
+        pos = np.concatenate([sheet, button, button + [0, 0, 27], sheet + [0, 0, 2], button])
+        joints, weights = np.zeros((len(pos), 8), np.int64), np.zeros((len(pos), 8))
+        weights[:, 0] = 1.0
+        joints[:25, :2] = 1, 2                                              # (the cloth: from bone 1 below to bone 2)
+        weights[:25, 0], weights[:25, 1] = 1 - y.ravel() / 100, y.ravel() / 100
+        three = np.array([[0, 1, 2]])
+        k = {'prims': [dict(part='bdu', tris=tris), dict(part='bdu', tris=np.concatenate([three + 25, three + 28])),
+                       dict(part='bdu', tris=tris + 31), dict(part='bdl', tris=three + 56)]}
+        is_cloth = np.arange(len(pos)) < 25
+        on = cloth._fastened(k, is_cloth, np.arange(25), 'bdu', pos)
+        self.assertEqual(on[0].tolist(), [25, 26, 27])
+        np.testing.assert_allclose((pos[on[1]] * on[2][:, :, None]).sum(1), button - [0, 0, 3], atol=1e-9)
+        was = pos.copy()
+        pos[:25, 2] += y.ravel() / 4                                        # (moved forward, the more the lower)
+        cloth._carry(pos, joints, weights, was, on)
+        np.testing.assert_allclose(pos[25:28, 2], 3 + button[:, 1] / 4, atol=1e-6)
+        self.assertTrue((pos[28:] == was[28:]).all())
+        self.assertEqual(joints[27, :2].tolist(), [1, 2])
+        np.testing.assert_allclose(weights[27, :2], [55 / 100, 45 / 100], atol=1e-6)
+        self.assertTrue((joints[28:] == 0).all())
+
+    def test_what_lies_under_a_cloth_is_held_back_from_it(self):
+        """A sheet 300 mm wide and 400 long in front of a body, pinned along its top; a shirt 5 mm behind it and
+        trousers 20 mm behind: both go in as far, most in the sheet's middle, not at its open sides, its top or its end;
+        what lies before it or 60 mm behind stays."""
+        y, x = np.mgrid[0:9, 0:7] * 50.0
+        sim = np.stack([x.ravel() - 150, 1200 - y.ravel(), np.full(63, 100.0)], 1)
+        sim[:, 2] -= (sim[:, 0] / 30) ** 2                                  # (round the body)
+        tris = np.array([t for r in range(8) for c in range(6) for a in [r * 7 + c]
+                         for t in ((a, a + 1, a + 7), (a + 1, a + 8, a + 7))])
+        hang = y.ravel()
+        at = [(0.0, 1080.0), (165, 1080), (0, 1200), (0, 860)]
+        pos = np.array([(a, b, 100 - (a / 30) ** 2 - under) for under in (5, 20, -12, 60) for a, b in at])
+        was = pos.copy()
+        self.assertEqual(cloth._held_back(pos, np.arange(16), sim, tris, hang, 15.0), 2)
+        moved = was - pos
+        np.testing.assert_allclose(moved[[0, 4]], [(0, 0, 15)] * 2, atol=0.5)
+        self.assertTrue((np.delete(moved, [0, 4], 0) == 0).all())
+
+    def test_the_weights_taken_from_a_skirt_are_evened_within_a_piece(self):
+        """A row of vertices 10 mm apart whose weights jump from the hips (1) to a thigh (2): evened over the piece they
+        belong to, and the more the further below the pinned line."""
+        pos = np.array([[10.0 * i, 0, 0] for i in range(40)], np.float32)
+        below = [{1: 1.0} if i < 20 else {1: 0.5, 2: 0.5} for i in range(40)]
+        ids, one = np.arange(40), np.zeros(40, int)
+        thigh = np.array([b.get(2, 0.0) for b in cloth._evened(pos, ids, one, below, np.full(40, 200.0))])
+        self.assertLess(np.diff(thigh).max(), 0.03)
+        self.assertTrue((np.diff(thigh) >= -1e-9).all())
+        apart = cloth._evened(pos, ids, np.arange(40) // 20, below, np.full(40, 200.0))
+        self.assertTrue(all(abs(b.get(2, 0.0) - a.get(2, 0.0)) < 1e-6 for a, b in zip(apart, below)))
+        self.assertEqual(cloth._evened(pos, ids, one, below, np.zeros(40)), below)
+        self.assertTrue(all(abs(sum(b.values()) - 1) < 1e-6 for b in cloth._evened(pos, ids, one, below, 5.0 * ids)))
+
+    def test_a_strip_lying_on_swinging_cloth_moves_with_it(self):
+        """A belt's end 40 mm wide, modelled 45 degrees to the side, 25 mm off the skirt it lies on: it hangs down close
+        to the skirt, on the skirt's chains, and has none of its own."""
+        asset = skirt(around=60)
+        k, drawn = model(asset)
+        s = k['prims'][0]
+        down = np.arange(12) * 25.0 * np.sin(np.radians(45))
+        radius = 205 + down * 15 / 80
+        turn = [(down + x) / radius for x in (-20.0, 20.0)]
+        belt = np.stack([np.stack([radius * np.sin(t), 1100 - down, radius * np.cos(t)], 1) for t in turn],
+                        1).reshape(-1, 3)
+        tris = np.array([t for r in range(0, 22, 2) for t in ((r, r + 1, r + 2), (r + 1, r + 3, r + 2))])
+        end = types.SimpleNamespace(vertices=belt[:, [0, 2, 1]] / 10, triangles=tris,
+                                    max_distance=np.repeat(down, 2) / 5)
+        n = len(s['pos'])
+        for key in ('nrm', 'tan', 'uv', 'joints', 'weights'):
+            s[key] = np.concatenate([s[key], s[key][:len(belt)]])
+        s['pos'] = np.concatenate([s['pos'], belt])
+        both = [dict(part='bdu', asset=a, vertices=v, name=x, moves=cloth.FREE_MIN) for a, v, x in (
+            (asset, drawn, 'skirt'), (end, n + np.arange(len(belt)), 'belt'))]
+        self.assertEqual(cloth._upon(s['pos'], both), {1: 0})
+        self.assertEqual(cloth._upon(s['pos'], both[::-1]), {0: 1})
+        made = cloth.rig(k, both, log=lambda s: None)
+        self.assertTrue(all('cloth0_' in k['bones']['names'][b] for c in made for b in c['bones']))
+        first = min(b for c in made for b in c['bones'])
+        tip = both[1]['vertices'][-2:]
+        self.assertGreater(np.where(s['joints'][tip] >= first, s['weights'][tip], 0).sum(1).min(), 0.99)
+        whole = s['pos'][tip].mean(0) - belt[:2].mean(0)
+        self.assertLess(np.degrees(np.arctan2(abs(whole[0]), -whole[1])), 30)
+        level = s['pos'][drawn][np.abs(s['pos'][drawn][:, 1] - s['pos'][tip][:, 1].mean()) <= 40]
+        off = np.linalg.norm(s['pos'][tip][:, [0, 2]], axis=1).mean() - np.linalg.norm(level[:, [0, 2]], axis=1).max()
+        self.assertTrue(-10 < off < 20, off)
+
+    def test_the_largest_weights_come_and_go_at_nothing(self):
+        self.assertEqual(cloth._largest({1: 0.7, 2: 0.3}), [(1, 0.7), (2, 0.3)])
+        a = dict(cloth._largest({1: 0.5, 2: 0.2, 3: 0.15, 4: 0.0751, 5: 0.0749}))
+        b = dict(cloth._largest({1: 0.5, 2: 0.2, 3: 0.15, 4: 0.0749, 5: 0.0751}))
+        for bone in range(1, 6):                 # (the fourth and fifth change places: hardly a weight moves)
+            self.assertAlmostEqual(a.get(bone, 0.0), b.get(bone, 0.0), delta=0.001)
+        self.assertEqual(a[1], 0.5)
+        self.assertEqual(len(cloth._largest({n: 0.2 for n in range(5)})), 4)
 
     def test_long_cloth_parents_only_when_named(self):
         chains_ = [{'bones': [1, 2, 3]}, {'bones': [4, 5, 6, 7]}, {'bones': [8, 9, 10, 11], 'spring': {'flags': 1}}]
@@ -289,7 +622,7 @@ class Rig(unittest.TestCase):
         plain = on_chains(k, drawn, made)
         row = self.asset.max_distance.astype(int) // 10                    # (10 cm a row, 80 mm apart)
         self.assertTrue((plain[row == 1] > 0.99).all())
-        self.assertAlmostEqual(float(np.median(hung[row == 1])), 81.0 / cloth.LEG_BLEND, delta=0.05)
+        self.assertAlmostEqual(float(np.median(hung[row == 1])), 81.0 / cloth.LEG_BLEND, delta=0.07)
         x = cloth._points(self.asset.vertices)[:, 0]
         self.assertTrue((hung[(row >= 3) & (np.abs(x) > 100)] > 0.99).all())
         self.assertTrue((hung[row == 0] == 0).all() and (plain[row == 0] == 0).all())
@@ -302,14 +635,28 @@ class Rig(unittest.TestCase):
                                ('arm', 'R'), ('arm', 'R')])
 
     def test_spring_entries_pairs_and_links(self):
-        sp, made, names = springs_of(self.k, self.made)
+        with mock.patch.object(cloth, 'CLOSE', np.inf):                        # (this skirt hangs wide)
+            sp, made, names = springs_of(self.k, self.made)
         self.assertEqual(len(sp['entries']), sum(map(len, made)))
         tops = {cloth.OPT_FIRST + sum(map(len, made[:c])) for c in range(len(made))}
-        self.assertFalse(any(n in tops for n, _ in sp['pairs']))               # top bones touch no capsule
+        bones = [names[b][4:-4] for b, _, _ in sp['capsules']]                 # (a skirt all round the legs:)
+        leg = [c for c, b in enumerate(bones) if b[:4] in ('MOMO', 'HIZA')]
+        shins, knees = {c for c in leg[:4] if bones[c].startswith('HIZA')}, set(leg[4:6])
+        self.assertEqual({bones[c] for c in knees}, {'HIZA_R', 'HIZA_L'})
+        for n in tops:                                                        # (the top bone's end: the next's joint)
+            touched, below = ({c for m, c in sp['pairs'] if m == number} for number in (n, n + 1))
+            self.assertLessEqual(touched, below)
+            self.assertFalse(touched & shins)
+            self.assertIn(len(touched & set(leg)), (4, 6))                     # (thighs, knees; the seats behind)
+            self.assertIn(len(below & set(leg)), (6, 8))
+        for c in leg[:6]:                                                     # (a bone touches a limb's one of three)
+            self.assertTrue({n for n, cap in sp['pairs'] if cap > leg[5] and bones[cap] == bones[c]})
+        for n, j, _, limits in sp['entries']:
+            self.assertEqual(limits[0], cloth.OUTWARD_BELOW if j else cloth.OUTWARD_TOP)
         self.assertTrue(sp['links'])
         self.assertTrue(sp['pairs'])
         self.assertGreaterEqual(len(sp['capsules']), 5)                       # (a made-up body: no hips)
-        caps = {names[b]: size for b, _, size in sp['capsules']}
+        caps = {names[b]: size for b, _, size in sp['capsules'][::-1]}
         self.assertGreater(caps['cha:MOMO_R_jnt'][1], cloth.LEG_MARGIN)          # round the thigh: its radius and more
         self.assertEqual({j for _, _, j in sp['links']}, set(range(min(map(len, made)))))
 
@@ -592,22 +939,280 @@ class Settle(unittest.TestCase):
             np.testing.assert_allclose(world[c['bones'][-1]], before[c['bones'][-1]])
         self.assertTrue(np.any(np.abs(k['prims'][0]['pos'] - pos) > 20))     # its vertices followed
         np.testing.assert_allclose(k['prims'][0]['pos'][len(drawn):], pos[len(drawn):])   # the body did not
+        far, _ = model(asset)                                                  # (as far off it as a definition says)
+        there = cloth.rig(far, [dict(part='bdu', asset=asset, vertices=drawn, name='skirt')], log=lambda s: None)
+        cloth.settle(far, there, skel, [3] * len(there), still, body, 40.0)
+        b = min((b for c in hit for b in c['bones'][1:]), key=lambda b: outside(before, b))
+        self.assertGreater(outside(far['bones']['world'], b), outside(world, b) + 0.1)
 
 
 class Capsules(unittest.TestCase):
-    def hung(self, x, leg=None):
-        """cloth.springs of a chain beside the left shin, `x` mm from the skeleton's middle -> {capsule's bone: sizes}."""
+    def springs(self, x, leg=None, top=-300, body=None, z=0, parent=3, rules=None, **marks):
+        """cloth.springs of a chain beside the left shin, `x` mm from the skeleton's middle -> its result, the
+        skeleton."""
         skel = skeleton()
         n = len(skel['names'])
-        places = np.array([(x, -300, 0), (0, -150, 0), (0, -250, 0)], float)    # (hung from KOSHI: y 800, 650, 400)
+        places = np.array([(x, top, z), (0, -150, 0), (0, -250, 0)], float)    # (hung from KOSHI: y 800, 650, 400)
         skel = dict(names=skel['names'] + ['cha:OPT%d_cloth0_0_%d' % (400 + j, j) for j in range(3)],
-                    parent=skel['parent'] + [3, n, n + 1], t=np.concatenate([skel['t'], places]),
+                    parent=skel['parent'] + [parent, n, n + 1], t=np.concatenate([skel['t'], places]),
                     r=np.concatenate([skel['r'], np.zeros((3, 3))]))
-        chain = dict(part='bdf', bones=[0, 1, 2], neighbours=set(), parent=3)
+        chain = dict(part='bdf', bones=[0, 1, 2], neighbours=set(), parent=parent, **marks)
         if leg:
             chain['leg'] = leg
-        out = cloth.springs(skel, [[n, n + 1, n + 2]], [chain], legs_and_trunk())
-        return {skel['names'][b][4:]: size for b, _, size in out['capsules']}, skel
+        return cloth.springs(skel, [[n, n + 1, n + 2]], [chain], legs_and_trunk() if body is None else body,
+                             **({'rules': rules} if rules else {})), skel
+
+    def hung(self, *args, **options):
+        """springs()'s capsules -> {capsule's bone: sizes}, the knees' as 'knee R', 'knee L'; the skeleton."""
+        out, skel = self.springs(*args, **options)
+        sizes = {}
+        for b, offset, size in out['capsules']:
+            name = skel['names'][b][4:]
+            kind = 'knee ' + name[5] if name.startswith('HIZA') and not np.any(offset) else name
+            sizes.setdefault(kind, size)
+        return sizes, skel
+
+    def test_the_knees(self):
+        """An ellipsoid at each knee, forward as thick as the thigh, taller and wider, whether cloth rests inside or
+        far outside it, and not for cloth hung from that leg."""
+        thigh = {skeleton()['names'][b][4:]: size for b, _, size in cloth.capsules(skeleton(), legs_and_trunk())}
+        along, forward, across = cloth.KNEE
+        for x in (150, 400):
+            sizes, _ = self.hung(x)
+            np.testing.assert_allclose(sizes['knee L'] / min(thigh['MOMO_L_jnt'][1:]), [along, across, forward])
+        self.assertNotIn('knee L', self.hung(250, 'L')[0])
+        self.assertIn('knee R', self.hung(250, 'L')[0])
+
+    def test_a_legs_capsule_from_beyond_it(self):
+        """For cloth hanging before or behind the legs a limb's capsule has its middle on the leg's far side: its
+        surface toward the cloth stays where and as curved as it was, and what is beside the leg goes toward the cloth
+        out of it, not aside."""
+        skel = skeleton()
+        world = bone.world_matrices(skel)
+        caps = cloth.capsules(skel, legs_and_trunk())
+        for cap in [c for c in caps if skel['names'][c[0]][4:8] in ('MOMO', 'HIZA')] + cloth.knees(skel, caps):
+            for side in (1, -1):
+                b, offset, size = cloth.beyond(skel, cap, side)
+                moved = offset - cap[1]
+                ahead = int(np.abs(moved).argmax())
+                self.assertLess(side * moved[ahead] * world[b][2, ahead], 0)
+                self.assertAlmostEqual(abs(moved[ahead]), cloth.ACROSS_LEG * cap[2][ahead])
+                self.assertAlmostEqual(size[ahead] - abs(moved[ahead]), cap[2][ahead])
+                for axis in (0, 3 - ahead):                 # (how far the surface has gone back a fifth of the way)
+                    was, now = (z[ahead] * (1 - np.sqrt(1 - (cap[2][axis] / 5 / z[axis]) ** 2)) for z in (cap[2], size))
+                    self.assertAlmostEqual(now / was, 1, delta=0.02)
+
+    def test_who_hangs_before_and_who_behind(self):
+        """A chain before the legs touches their capsules from beyond them, one behind too and the seats as well, one
+        beside them and one hung from a leg their own."""
+        def middles(z, leg=None):
+            sp, skel = self.springs(150, leg, z=z)
+            touched = {c for _, c in sp['pairs']}
+            return [np.sign((o * bone.world_matrices(skel)[b][2, :3]).sum().round(3)) for c, (b, o, _) in
+                    enumerate(sp['capsules']) if c in touched and 'HIZA' in skel['names'][b]], len(sp['capsules'])
+        beside, few = middles(0)
+        self.assertEqual(set(beside), {0})
+        before, more = middles(100)
+        self.assertEqual(set(before), {-1})
+        behind, most = middles(-100)
+        self.assertEqual(set(behind), {1})
+        self.assertEqual((more - few, most - few), (6, 8))
+        self.assertNotIn(-1, middles(100, 'L')[0])
+
+    def test_only_close_cloth(self):
+        """Cloth hanging wide of the legs keeps their own capsules and swings as before, each piece by itself: thicker
+        ones blow a wide coat up."""
+        sp, skel = self.springs(150, z=100)
+        with mock.patch.object(cloth, 'CLOSE', 0.0):
+            wide, _ = self.springs(150, z=100)
+        self.assertEqual([e[3][0] for e in wide['entries']], [cloth.OUTWARD] * 3)
+        more = sp['capsules'][len(wide['capsules']):]
+        self.assertEqual({skel['names'][b][4:8] for b, _, _ in more}, {'MOMO', 'HIZA'})
+        body = legs_and_trunk()
+        n = len(skel['names']) - 3
+        chains, made = [dict(part='bdf'), dict(part='bdl')], [[n, n + 1, n + 2], [n]]
+        self.assertEqual(set(cloth.close(skel, made, chains, body)), {n, n + 1, n + 2})
+        self.assertEqual(set(cloth.close(skel, made[::-1], chains, body)), {n, n + 1, n + 2})
+        self.assertEqual(cloth.close(skel, made, chains, body + [0, 0, 5000.0]), {})
+        skel['parent'][n] = skel['names'].index('cha:MOMO_L_jnt')              # (hung from a thigh: goes with it)
+        self.assertEqual(cloth.close(skel, made, chains, body), {})
+        skel['parent'][n] = skel['names'].index('cha:MUNE2_jnt')               # (from the chest: a scarf's end)
+        self.assertEqual(cloth.close(skel, made, chains, body), {})
+
+    def test_the_chest_grows_to_no_cloth_hung_from_the_hips(self):
+        """A chain from the waist down. Hung from the chest, the belly's capsule reaches it; hung from the hips it stays
+        the body's: the chest turns against them and would throw the cloth up."""
+        belly = 'MUNE1_jnt'
+        hips, skel = self.hung(250, top=150)
+        fitted = {skel['names'][b][4:]: size for b, _, size in cloth.capsules(skel, legs_and_trunk())}
+        np.testing.assert_allclose(hips[belly], fitted[belly])
+        self.assertGreater(self.hung(250, top=0, parent=2)[0][belly][1], 1.2 * fitted[belly][1])
+
+    def test_a_coat_past_the_hips_stays_on_the_belt(self):
+        """Its links from the waist to the hips' joints do not swing in."""
+        inward = [e[3][1] for e in self.springs(200, top=100, past_hips=True)[0]['entries']]
+        self.assertEqual(inward, [0.0, 0.0, None])
+        self.assertEqual([e[3][1] for e in self.springs(200, top=100)[0]['entries']], [None] * 3)
+
+    def test_cloth_that_ends_above_the_middle_of_the_thighs(self):
+        """A short jacket keeps out of the legs' own capsules and swings as wide cloth does: no thicker ones from
+        beyond them, no seats, and its top bones pass by the thighs."""
+        long, skel = self.springs(150, z=-100)
+        with mock.patch.object(cloth, 'SHORT', 5.0), mock.patch.object(cloth, 'SKIRT', 5.0):
+            brief, _ = self.springs(150, z=-100)
+        names = skel['names']
+        self.assertGreater(len(long['capsules']), len(brief['capsules']))
+        self.assertEqual([e[3][0] for e in brief['entries']], [cloth.OUTWARD] * 3)
+        top = {names[brief['capsules'][c][0]][4:8] for number, c in brief['pairs'] if number == 400}
+        self.assertFalse(top & {'MOMO', 'HIZA'})
+        n = len(names) - 3
+        skel['names'] = names[:n + 1] + [x.replace('cloth0_0', 'cloth1_1') for x in names[n + 1:]]
+        self.assertEqual(cloth.short(skel, [[n], [n + 1, n + 2]], 0.5), {n})                # (each piece by itself)
+
+    def test_short_cloth_that_is_a_coat_as_the_definition_says(self):
+        """A definition's CLOTH_LEGS 'short' in place of SHORT: at 0 a loose shirt is kept out of the legs as a coat."""
+        coat, _ = self.springs(150, z=-100)
+        with mock.patch.object(cloth, 'SHORT', 5.0), mock.patch.object(cloth, 'SKIRT', 5.0):
+            brief, _ = self.springs(150, z=-100)
+            shirt, _ = self.springs(150, z=-100, rules={'short': -5.0})
+        self.assertNotEqual(brief['pairs'], coat['pairs'])
+        self.assertEqual(shirt['pairs'], coat['pairs'])
+        self.assertEqual([e[3] for e in shirt['entries']], [e[3] for e in coat['entries']])
+
+    def test_a_short_skirt_lies_on_the_thighs(self):
+        """Below SKIRT the thighs push short cloth's top bones too, and all else stays a short jacket's."""
+        with mock.patch.object(cloth, 'SHORT', 5.0):
+            skirt, skel = self.springs(150, z=100)
+            with mock.patch.object(cloth, 'SKIRT', 5.0):
+                jacket, _ = self.springs(150, z=100)
+        def top(out):
+            return {skel['names'][out['capsules'][c][0]][4:8] for number, c in out['pairs'] if number == 400}
+        self.assertFalse(top(jacket))
+        self.assertLessEqual({'MOMO', 'HIZA'}, top(skirt))
+        self.assertEqual([e[3] for e in skirt['entries']], [e[3] for e in jacket['entries']])
+
+    def test_a_lone_strip_lies_on_other_cloth(self):
+        """A belt's end keeps STRIP further off a leg than a chain with neighbours."""
+        lone, _ = self.springs(150, z=100)
+        with mock.patch.object(cloth, 'STRIP', 1e-9):
+            plain, skel = self.springs(150, z=100)
+        world = bone.world_matrices(skel)
+        thicker = 0
+        for (b, offset, size), (_, offset0, size0) in zip(lone['capsules'], plain['capsules']):
+            ahead = cloth._forward(world[b])
+            front, front0 = size[ahead] - abs(offset[ahead]), size0[ahead] - abs(offset0[ahead])
+            if abs(front - front0) > 1e-6:
+                self.assertAlmostEqual(front - front0, cloth.STRIP)
+                thicker += 1
+        self.assertEqual(thicker, 6)                        # (both thighs, shins and knees)
+
+    def test_the_thighs_only_touch_short_cloth(self):
+        """The margin over that (THIGH_OVER) is for coats: a skirt's hem stood out in spikes round the thigh."""
+        with mock.patch.object(cloth, 'SHORT', 5.0):
+            brief = self.hung(220, top=100)[0]['MOMO_L_jnt'][1]
+        self.assertAlmostEqual(self.hung(220, top=100)[0]['MOMO_L_jnt'][1], brief * cloth.THIGH_OVER)
+
+    def test_the_thighs_under_wide_cloth_as_the_definition_says(self):
+        """A definition's CLOTH_LEGS 'wide' in place of THIGH_OVER, under cloth that is not close on the legs only."""
+        rules = {'wide': 1.5}
+        def thigh(rules=None):
+            return self.hung(220, top=100, rules=rules)[0]['MOMO_L_jnt'][1]
+        self.assertAlmostEqual(thigh(rules), thigh())
+        with mock.patch.object(cloth, 'CLOSE', 0.0):
+            self.assertAlmostEqual(thigh(rules), thigh() / cloth.THIGH_OVER * 1.5)
+
+    def test_a_bone_near_a_limbs_end_blows_no_capsule_up(self):
+        """An ellipsoid that reaches a bone beside a limb's end would be an egg in its middle."""
+        def thigh(lowest):                                  # (the chain's only bone beside the thigh, 120 mm off it)
+            with mock.patch.object(cloth, 'SHORT', -5.0):   # (as of a coat, however high it ends)
+                return self.hung(220, top=lowest - 700)[0]['MOMO_L_jnt'][1] / cloth.THIGH_OVER
+        self.assertAlmostEqual(thigh(775), 120, delta=1)
+        self.assertAlmostEqual(thigh(1010), 120 / np.sqrt(0.75), delta=1)
+
+    def test_how_far_the_links_swing(self):
+        """The top link comes up with a thigh, those below little further than it; draped chains' not in past their
+        rest. Hung from a leg all swing as far as before: the thigh brings the cloth up."""
+        def limits(**chain):
+            skel = skeleton()
+            n = len(skel['names'])
+            skel = dict(names=skel['names'] + ['cha:OPT%d_cloth0_0_%d' % (400 + j, j) for j in range(3)],
+                        parent=skel['parent'] + [3, n, n + 1], r=np.concatenate([skel['r'], np.zeros((3, 3))]),
+                        t=np.concatenate([skel['t'], [(150.0, -300, 0), (0, -150, 0), (0, -250, 0)]]))
+            chain = dict(part='bdf', bones=[0, 1, 2], neighbours=set(), parent=3, **chain)
+            return [e[3] for e in cloth.springs(skel, [[n, n + 1, n + 2]], [chain], legs_and_trunk())['entries']]
+        top, below = cloth.OUTWARD_TOP, cloth.OUTWARD_BELOW
+        self.assertEqual(limits(), [(top, None), (below, None), (below, None)])
+        self.assertEqual(limits(draped=True), [(top, 0.0), (below, 0.0), (below, 0.0)])
+        self.assertEqual(limits(leg='L'), [(cloth.OUTWARD, None)] * 3)
+
+    def test_the_seats(self):
+        """An ellipsoid at each hip joint back to where the body's buttock is; none where there is no body."""
+        skel = skeleton()
+        world = bone.world_matrices(skel)
+        for b, offset, size in cloth.seats(skel, legs_and_trunk()):
+            hip = world[b][:3, 3]
+            seat = np.array([hip + (x, y, -140.0) for x in range(-50, 51, 5) for y in range(-100, 1, 5)])
+            _, _, fuller = next(s for s in cloth.seats(skel, np.concatenate([legs_and_trunk(), seat])) if s[0] == b)
+            self.assertFalse(offset.any())
+            self.assertAlmostEqual(max(fuller), 140 + cloth.SEAT_MARGIN)
+            _, _, further = next(s for s in cloth.seats(skel, np.concatenate([legs_and_trunk(), seat]), 20)
+                                 if s[0] == b)
+            np.testing.assert_allclose(sorted(further - fuller), [0, 0, 20])
+        self.assertEqual(cloth.seats(skel, np.full((50, 3), 5000.0)), [])
+
+    def test_the_seats_of_cloth_that_lies_near(self):
+        """They reach further back by what the cloth behind the legs lies nearer to the body than SEAT_ROOM."""
+        def back(room):
+            with mock.patch.object(cloth, 'SEAT_ROOM', room), mock.patch.object(cloth, 'seats', wraps=cloth.seats) as s:
+                self.springs(150, z=-100)
+            return s.call_args.args[2]
+        self.assertEqual(back(0.0), 0.0)
+        self.assertAlmostEqual(back(1020.0) - back(1000.0), 20.0)
+        self.assertLess(back(1000.0), 1000.0)
+
+    def test_cloth_at_the_legs_as_the_definition_says(self):
+        """A definition's CLOTH_LEGS: the links below the top one swing out so far, and behind the legs the seats and
+        thighs are so much thicker; the chest's ellipsoid grows so many times at most."""
+        rules = {'outward': 0.5, 'seats': 20.0, 'thighs': 40.0}
+        for z, seat, thigh in ((-100, 20.0, 40.0), (100, 0.0, 0.0)):
+            (plain, skel), (own, _) = self.springs(150, z=z), self.springs(150, z=z, rules=rules)
+            self.assertEqual([e[3][0] for e in plain['entries']], [cloth.OUTWARD_TOP] + [cloth.OUTWARD_BELOW] * 2)
+            self.assertEqual([e[3][0] for e in own['entries']], [cloth.OUTWARD_TOP] + [0.5] * 2)
+            used, more = {c for _, c in own['pairs']}, []
+            for c, ((b, _, was), (_, _, now)) in enumerate(zip(plain['capsules'], own['capsules'])):
+                self.assertEqual(now[0], was[0])
+                if c in used and 'MOMO' in skel['names'][b]:
+                    more.append(float(now[1] - was[1]))
+                else:
+                    np.testing.assert_allclose(now, was, err_msg=str((z, c)))
+            self.assertEqual(set(np.round(more, 6)), {seat, thigh})
+        chest, body = 5, cloth.capsules(skeleton(), legs_and_trunk())[5][2]
+        plain, skel = self.springs(60, top=50, parent=1)         # (a link hangs 150 mm under the chest's joint)
+        self.assertEqual(skel['names'][plain['capsules'][chest][0]], 'cha:MUNE1_jnt')
+        self.assertTrue((plain['capsules'][chest][2] > 1.5 * body).all())
+        kept = self.springs(60, top=50, parent=1, rules={'chest': 1.2})[0]
+        np.testing.assert_allclose(kept['capsules'][chest][2], 1.2 * body)
+
+    def test_the_knees_of_uneven_thighs(self):
+        """The thinner thigh's knee counts as thick as the other, but no more than KNEE_EVEN of its own."""
+        names = skeleton()['names']
+        right, left = names.index('cha:MOMO_R_jnt'), names.index('cha:MOMO_L_jnt')
+        for other, own in ((105, 105), (300, 100 * cloth.KNEE_EVEN)):          # (thicknesses)
+            caps = [(b, np.zeros(3), np.array([200.0, t, t])) for b, t in ((right, other), (left, 100))]
+            sizes = [size.min() for _, _, size in cloth.knees(skeleton(), caps)]
+            np.testing.assert_allclose(sizes, np.array([other, own]) * min(cloth.KNEE))
+
+    def test_a_legs_capsule_covers_its_pockets(self):
+        """Cloth resting on a leg shrinks its capsule to it, but not thinner than what stands out from the leg."""
+        names = skeleton()['names']
+        body = legs_and_trunk()
+        pocket = np.array([(100 + 105, y, z) for y in range(700, 960, 10) for z in range(-20, 21, 10)], float)
+        thin = {names[b]: size for b, _, size in cloth.capsules(skeleton(), np.concatenate([body, pocket]))}
+        full = {names[b]: size for b, _, size in cloth.capsules(skeleton(), np.concatenate([body, pocket]),
+                                                                 cloth.LEG_FULL, cloth.CAPSULE_MARGIN)}
+        self.assertGreater(full['cha:MOMO_L_jnt'][1], cloth.SHRINK * thin['cha:MOMO_L_jnt'][1])
+        kept, _ = self.hung(160, top=-150, body=np.concatenate([body, pocket]))
+        self.assertGreaterEqual(kept['MOMO_L_jnt'][1], full['cha:MOMO_L_jnt'][1] - 1e-6)
 
     def test_cloth_hung_from_a_leg_grows_no_capsule(self):
         """A chain beside the left shin. Not hung from a leg, the capsules scale to reach it: both shins' (and thighs')

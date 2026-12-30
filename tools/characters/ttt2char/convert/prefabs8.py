@@ -607,18 +607,12 @@ def shine(d, eff, textures):
     """A summon's shine as a costume's (tekken8/bake.py specular), from its map named 'RMA' here, its roughness and
     metal between the material's Min and Max (_rma); without one, none at all (the template's average is a polished
     suit's: the wings came out as chrome)."""
-    from ..tekken8 import bake as bake8
+    from . import fabric
     terms = _rma(eff, textures, SHINE_SIZE)
     if terms is None:
-        out = np.zeros((4, 4, 4), np.uint8)
-        out[..., 3] = int(255 * (bake8.GLOSS_TOP - bake8.GLOSS_SLOPE))
-        return out
+        return fabric.shine(np.ones((4, 4), np.float32), 0.0)
     rough, metal, ao = terms
-    out = np.zeros(rough.shape + (4,), np.float32)
-    out[..., 0] = bake8.SPECULAR * (1.0 - rough) * (0.5 + 0.5 * ao)
-    out[..., 1] = bake8.REFLECTION * metal * (1.0 - rough)
-    out[..., 3] = bake8.GLOSS_TOP - bake8.GLOSS_SLOPE * rough
-    out = (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)
+    out = fabric.shine(rough, metal, 0.5 + 0.5 * ao)
     from . import lace8
     lace = lace8.card(eff.get('name'))
     return out if lace is None else lace.resample(out)      # (laid out as a lace model's pictures: convert/lace8.py)
