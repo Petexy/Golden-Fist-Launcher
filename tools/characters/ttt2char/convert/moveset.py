@@ -365,6 +365,14 @@ ACTION_ROW = {'t7': None, 't8': (0x2c00, 0x2800)}
 # Tekken 8 has not stay
 OWN_INPUT = {'t7': False, 't8': True}
 ALL_DIRECTIONS = 0x3FE                                # d/b .. u/f (a cancel's direction 0: any)
+# TTT2's test of an item worn (sub_0404FF30's case, sub_03E60BB0: whether the player wears an item of that technique),
+# its parameter the technique's number (27 the hammer, 29 the katana). An item with a move of its own (the sword drawn
+# and swung with u+2+3, the pistol fired with u+1+4, the cake pushed into a face by the throw) has it in every TTT2
+# moveset: common moves, Co_I..., reached by rows with this test in front of the fighter's own rows of the same press.
+# Tekken 7 and 8 have the test too (the id maps find it) but number their own items (Tekken 7's 29 is the revolver, 6
+# the katana): their rows gave a worn item another's move or none. So a row of the source with the test is false, no
+# item of that game being there, and the donor's rows with it go into the same lists (item_groups)
+ITEM_WORN = 459
 # A property inside a requirement list is an action TTT2's evaluator takes as true (sub_0404FF30 at 0x0404FFA0: an id
 # with 0x8000 set returns 1), never a condition: one that has no TTT2 counterpart is left out of the list, not the
 # list made false (effects, sounds, camera zooms, stop motion; 1145 cancels of the 15 fighters) - except these, which
@@ -2365,6 +2373,10 @@ class Converter:
                 self.stats['Tekken 8 facing sets -> the opponent\'s facing tests'] += 1
                 continue
             c2 = overrides[c] if overrides and c in overrides else self.map_req(c)
+            if c2 == ITEM_WORN:                   # an item of the game it comes from (ITEM_WORN)
+                self.stats['tests of the source\'s own items -> false'] += 1
+                res = (None, False)
+                break
             if held and c in HIT_HELD[g] and c2 in HELD:      # "the move hit" / "it was blocked": the latch (HIT_HELD)
                 rows.append({'condition': LATCH_REQ['ttt2'] + self.hit_latch, 'param': HELD[c2]})
                 self.stats['Tekken 8 "the move hit" tests -> the latch set on the hit\'s frame' if c2 == HIT_NOW else
@@ -4811,8 +4823,8 @@ class Converter:
         one the fighter's converted list cl (its groups too) already answers: the same buttons, and every direction of
         the donor's row among the fighter's rows of those buttons (0: all of them), whatever their conditions (an
         earlier row of a button takes the press first: the donor's u/f+2 [214] in front of her u/f+1+2 played the
-        donor's jump punch for it; the donor's item moves, which the fighter answers with her own item rows, need an
-        item an added fighter cannot wear). A fighter with jumps of its own (Clive's Okm_sJUMP_00F, which his u/f+1 and the
+        donor's jump punch for it; the donor's item moves, which only a worn item gives, are never asked:
+        item_groups). A fighter with jumps of its own (Clive's Okm_sJUMP_00F, which his u/f+1 and the
         others follow) answers the donor's plain jump rows, in front of them, the same way. Otherwise (or for another game)
         always False."""
         if not OWN_INPUT.get(self.game, False):
@@ -4852,10 +4864,43 @@ class Converter:
             return want & ~dirs.get(y['button'], 0) == 0
         return answered
 
+    def needs_item(self, x):
+        """Whether the donor's cancel row x needs an item worn (ITEM_WORN)."""
+        return x['direction'] not in (M.LIST_END, M.GROUP, M.GROUP_END) and \
+            any(c == ITEM_WORN for c, _ in M.reqs(self.d, x['req']))
+
+    def item_group(self, x):
+        """The donor's group row x with a group of its item rows alone (needs_item), or None when it has none."""
+        g = M.cancels(self.d, x['move_id'], 'group_cancels', M.GROUP_END)
+        rows = [y for y in g if self.needs_item(y)]
+        if not rows:
+            return None
+        key = ('item group', x['move_id'])
+        if key not in self.cache:
+            self.cache[key] = len(self.T['group_cancels'])
+            self.T['group_cancels'] += [dict(y) for y in rows + [g[-1]]]
+        self.stats['groups of the donor\'s item moves put into the fighter\'s lists'] += 1
+        return dict(x, move_id=self.cache[key], start_frame=len(rows))
+
+    def takes_press(self, x):
+        """Whether a row of a converted list is taken by a press (a button, or a special command), itself or one of its
+        group's rows."""
+        if x['direction'] != M.GROUP:
+            return x['direction'] != M.GROUP_END and (bool(x['button']) or x['direction'] >= 0x8000)
+        j, t = x['move_id'], self.T['group_cancels']
+        while t[j]['direction'] != M.GROUP_END:
+            if self.takes_press(t[j]):
+                return True
+            j += 1
+        return False
+
     def merge_donor_extras(self, cl, dc):
         """Insert the donor's cancels into TTT2-only generic moves (the tag system, ...) at their aligned place:
         after the converted cancel that matches the nearest preceding donor cancel (same target name and input). A
-        Tekken 8 fighter's: only those whose input its own list does not answer (OWN_INPUT)."""
+        Tekken 8 fighter's: only those whose input its own list does not answer (OWN_INPUT). The donor's item moves
+        (needs_item) stand before the first of the fighter's own rows a press takes, whatever it answers: with the
+        item worn its move takes the press, as for every TTT2 fighter; without it those rows are never true and the
+        list does what it did."""
         d = self.d
 
         def sig_new(x):
@@ -4867,6 +4912,7 @@ class Converter:
             pos.setdefault(sig_new(x), p)
         inserts = collections.defaultdict(list)      # converted position -> donor rows after it (-1: in front)
         anchor = -1
+        first_press = next((p for p, x in enumerate(cl[:-1]) if self.takes_press(x)), len(cl) - 1)
 
         def tto(m):
             return m < len(d.tables['moves']) and d.move_name(m) in self.ttt2_only_generic
@@ -4875,11 +4921,17 @@ class Converter:
             if x['direction'] == M.LIST_END:
                 break
             m = x['move_id']
+            if self.needs_item(x):
+                inserts[min(anchor, first_press - 1)].append(dict(x))
+                continue
             if x['direction'] == M.GROUP:
                 g = [y for y in M.cancels(d, m, 'group_cancels', M.GROUP_END) if y['direction'] != M.GROUP_END]
                 gt = [y for y in g if tto(y['move_id'])]
+                items = self.item_group(x)
+                if items is not None:
+                    inserts[min(anchor, first_press - 1)].append(items)
                 if g and len(gt) * 2 >= len(g):          # a TTT2-only group (tag out from standing, ...): kept
-                    kept = [n for n, y in enumerate(g) if not answered(y)]
+                    kept = [n for n, y in enumerate(g) if not self.needs_item(y) and not answered(y)]
                     if len(kept) == len(g):
                         inserts[anchor].append(dict(x))
                     elif kept:                           # (OWN_INPUT: without the rows the fighter answers)
@@ -4891,10 +4943,13 @@ class Converter:
                         y = dict(x)
                         y['move_id'] = self.cache[key]
                         inserts[anchor].append(y)
-                    if len(kept) < len(g):
-                        self.stats['donor rows the fighter answers itself, left out (OWN_INPUT)'] += len(g) - len(kept)
+                    left = len(g) - len(kept) - (items['start_frame'] if items is not None else 0)
+                    if left:
+                        self.stats['donor rows the fighter answers itself, left out (OWN_INPUT)'] += left
                     continue
                 for y in gt:                             # TTT2-only members of a shared group: as plain cancels
+                    if self.needs_item(y):
+                        continue
                     if answered(y):
                         self.stats['donor rows the fighter answers itself, left out (OWN_INPUT)'] += 1
                         continue
