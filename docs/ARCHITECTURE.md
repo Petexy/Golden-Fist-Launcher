@@ -808,7 +808,14 @@ attachment formats and blend state.
   (stream-out writes, CPU-side surface copies; a stream-out draw that
   rasterises nothing, the fighters' skinning, is not run at all); render
   targets a frame reads before writing them start replays from their
-  start-of-frame content, and the next frame sees the real frame's. With
+  start-of-frame content, and the next frame sees the real frame's. A
+  texture made anew where it is, in one frame, has no such start: the title
+  tints a fighter's coloured parts so while it loads (the texture, from
+  memory, times a colour into a picture of its own, compressed back over the
+  texture and its smaller levels). A replay read the result and tinted it a
+  second time (Combot's blue shoulders were black at 120 fps), so it leaves
+  those draws and the clears of their targets out
+  (`Renderer::note_remade`). With
   unblended replays (`TTT2_INTERP_TEST=1`) every extra frame equals its
   real frame pixel for pixel (checked through menus, character select and
   fights). Particles whose geometry the CPU rebuilds each frame and the HUD

@@ -2725,7 +2725,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 out[slot] = {null_texture().view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), false};
                 continue;
             }
-            const Texture* t = texture(words);
+            Texture* t = texture(words);
             if (rays_ != nullptr && t != nullptr && !((s->rays || s->light) && slot == kShadowSlot) && ray_missing(*t)) {
                 ray_fill();
                 t = texture(words);
@@ -2745,6 +2745,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                              t->scale};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
+            if (frame_draw != nullptr && !replaying_ && depth == nullptr && colors[0] != nullptr && t->source == nullptr &&
+                t->viewed == nullptr) {
+                t->read_frame = frame_number_; // (from memory, by a flat draw: note_remade)
+                t->read_draw = draw_index;
+                t->read_into = const_cast<Target*>(colors[0]);
+            }
             if (out == ps_textures && picture == nullptr && (t->source != nullptr || t->viewed != nullptr)) {
                 picture = t;
                 picture_slot = slot;
@@ -2787,6 +2793,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         neural_stage(*picture);
         neural_scenery(*picture);
     }
+    if (frame_draw != nullptr && !replaying_ && depth == nullptr && colors[0] != nullptr) note_remade(const_cast<Target&>(*colors[0]), draw_index);
     // The upscaler's slot (upscale.cpp): the game's stretch of its scene
     // into the TV image (one target, no depth buffer, a render target's
     // picture sampled), done in its place or drawn as it is.

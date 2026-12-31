@@ -145,6 +145,7 @@ struct Target {
     // content between frames; replays start from their content at the
     // start of the frame, and the next frame gets the real frame's.
     uint64_t written_frame = 0; // frame_number_ of the last write by a real frame
+    uint64_t remade_frame = 0;  // ... in which a texture was made anew in it (note_remade): its replays leave it as it is
     bool carried = false;       // read before written in this frame
     bool start_copied = false;  // start_copy holds this frame's start
     bool rewrites = false;      // was rewritten after being carried before: copy its start
@@ -200,6 +201,11 @@ struct Texture {
     // for the contents of hash `border_of` (0: not worked out).
     uint64_t border_of = 0;
     bool dark_border = false;
+    // The last flat draw that sampled it from memory: its frame, its place in
+    // the frame's record and its target (Renderer::note_remade).
+    uint64_t read_frame = 0;
+    uint32_t read_draw = 0;
+    Target* read_into = nullptr;
     uint64_t used_frame = 0, used_value = 0; // last bound: the title frame, the submission recording it
     // TTT2_GPU_AB with BC textures decoded: the contents decoded as well, for
     // the frames rendered with them (`image` keeps the device's BC format).
@@ -867,7 +873,7 @@ public: // record types, shared with interpolate.cpp's helpers
         uint32_t first_index = 0, last_index = 0;
         uint32_t look = 0;      // a fighter's look (draw.cpp's fighter_look), for replays
         uint8_t look_kind = 0;
-        bool skipped = false;   // left out while its shaders compiled: replays leave it out too
+        bool skipped = false;   // left out while its shaders compiled: replays leave it out too (and note_remade's)
         bool whole_screen = false; // a draw of the 2D layer over the whole screen (Renderer::whole_screen)
         bool spill = false;        // an effect past the screen's edges over a wide picture (screen_cover::spills)
         uint8_t extend = 0;        // ... drawn on out to the picture's edges: 1 a tile, 2 a band (out_of_box)
@@ -954,6 +960,7 @@ private:
     void forget_snapshots(uint32_t address, uint32_t size);
     void note_target_written(const Target* t);
     void note_target_read(const Target* t);
+    void note_remade(Target& t, uint32_t draw_index);
     void copy_image(const Image& src, const Image& dst);
     std::vector<Target*> carried_; // this frame's carried targets
     uint64_t replays_ = 0, blended_replays_ = 0, skipped_replays_ = 0, busy_skipped_replays_ = 0, slow_skipped_replays_ = 0;

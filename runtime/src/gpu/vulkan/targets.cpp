@@ -216,6 +216,7 @@ Target* Renderer::depth_target(const gx2::DepthBuffer& buffer) {
 void Renderer::clear_color(const Registers&, const gx2::ColorBuffer& buffer, const float rgba[4]) {
     Target* t = color_target(buffer);
     if (t == nullptr) return;
+    if (replaying_ && t->remade_frame + 1 == frame_number_) return; // (note_remade)
     if (bench_.flags & Bench::kNoClears) return;
     if (std::find(pass_colors_.begin(), pass_colors_.end(), t) != pass_colors_.end()) end_rendering();
     change_target(*t);
