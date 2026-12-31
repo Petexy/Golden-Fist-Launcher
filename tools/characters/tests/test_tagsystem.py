@@ -709,6 +709,8 @@ class Hubs(unittest.TestCase):
             dict(direction=M.LIST_END, move_id=0)]
         is_tag, is_item = (lambda m: m == tag_in), (lambda m: m == item)
         self.assertEqual([r['move_id'] for r in TS.kept_hub(rows, is_tag, is_item)], [tag_in] * 3 + [own, 0])
+        umbrella = TS.kept_hub(rows, is_tag, is_item, lambda row: is_item(row['move_id']))
+        self.assertEqual([r['move_id'] for r in umbrella], [r['move_id'] for r in rows])         # an item's rows stay
         self.assertIsNone(TS.kept_hub(rows[2:], is_tag, is_item))           # one of three
         self.assertIsNone(TS.kept_hub(rows[1:], is_tag, is_item))           # half: not most
 

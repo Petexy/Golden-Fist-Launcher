@@ -4752,10 +4752,10 @@ class Converter:
             if not k_hub and not d_spec:
                 continue
             # a TTT2-only hub (the partner's tag-in dispatcher: Tekken 7 has no tag, its list is one row TTT2 never
-            # takes) keeps the donor's list, without its rows into donor-specific moves
+            # takes) keeps the donor's list, without its rows into donor-specific moves (but an item's)
             cl = None if k_hub else tagsystem.kept_hub(
                 dc, lambda m: m < nd and d.move_name(m) in self.ttt2_only_generic,
-                lambda m: m < nd and d.move_name(m) in donor_specific)
+                lambda m: m < nd and d.move_name(m) in donor_specific, self.needs_item)
             if cl is not None:
                 self.stats['hub moves keeping the donor\'s list (tag system)'] += 1
             else:

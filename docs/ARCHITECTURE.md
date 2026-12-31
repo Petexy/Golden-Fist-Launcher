@@ -3643,6 +3643,30 @@ common packs (`itemdb.ITEMS`: a pair of glasses now), under the donor's
 indices. All of this is in `pack.REVISION` 9: every pack made before is
 offered for an update.
 
+**Its item moves.** Many worn items give their wearer a move of its own: an
+item on the upper body is used by up + 1+4 (guns fire again with 1+4, a
+katana's cut is held with up), one on the lower body by up + 2+3, a few hats
+by 1+3 or down + 1+2+3, and Jun's umbrella and Lars's Togo Blade as their
+wearer tags in. The moves are in every title fighter's moveset (`Co_I..`,
+the same animations, damage and prop events for all), and the cancel rows
+into them ask requirement 459 with the number of the item's `Technique` in
+the item database. The title answers it from the list of items the player
+wears (`sub_0404FF30`, `sub_065DA504`), which goes by the player and not by
+select id, so it is right for an added fighter without a change to the
+title. The moves came along with the donor's moveset; the rows did not, as
+the fighter's lists are the source game's. `merge_donor_extras` now puts the
+donor's item rows (`needs_item`) into each list that has rows from the
+donor's list of the same move, as one shared group, before the first row a
+press of the fighter's own can take: a worn item takes its command from the
+fighter's move, as it does for the title's own fighters. The partner's tag-in
+list keeps its rows too (`tagsystem.kept_hub`). Without the item none of the
+rows can be taken. A Tekken 8 moveset's own item rows ask for Tekken 8's
+item numbers, which mean other items here: they are made false
+(`conv_reqs`), and the moves only they led to are left out of the pack. A
+prop is drawn by the wearer's item (its `Changed` part) and heard from the
+common sound list, so neither needs anything of the pack. The command lists
+show no item moves, as none of the title's does.
+
 **Its CUSTOMIZE mode.** The mode's character select is not the fights'
 select screen: its grid is an Xtal script in the interfaces' file (entry
 `B43EB78F`, class `CharacterSelectCursor`: a table of 3 x 22 fighters, a

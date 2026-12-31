@@ -59,7 +59,7 @@ TAG = 0x100                             # the tag button (not in a command list)
 ALWAYS = 0
 CPU = 214                               # TTT2's "CPU-controlled" test: param 0 = a player's row (Tekken 8's 228)
 NEAR, FAR = 35, 36                      # the opponent at most / at least param mm away
-ITEM = 459                              # an item worn (an added fighter wears none)
+ITEM = 459                              # an item worn (never in a list: none of the title's shows an item move)
 CARRY = 235                             # moveset variable 3 at least param (convert/moveset.VAR_GE + 3): TTT2's run
                                         # carry, which only its tag-ins set (0 in a demo: Walk's demo)
 NEUTRAL = 0x20

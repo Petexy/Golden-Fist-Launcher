@@ -652,15 +652,16 @@ def add_landing_rows(tables, tpl, first, aliases):
 
 
 # ------------------------------------------------------------------------------------------------ tag hubs
-def kept_hub(rows, ttt2_only, donor_specific):
+def kept_hub(rows, ttt2_only, donor_specific, needs_item=lambda row: False):
     """A generic move whose Tekken 7 list leads to none of the fighter's own moves: when most of the donor's rows
     (`rows`, its cancel list) lead into TTT2-only moves (ttt2_only(move id): the partner's tag-in dispatcher), the
-    donor's list without its rows into donor-specific moves (donor_specific(move id): its item moves) -> the new
-    list's rows; else None (Tekken 7's list, as other hubs)."""
+    donor's list without its rows into donor-specific moves (donor_specific(move id)) but those an item of the donor's
+    gives (needs_item(row): Jun's umbrella, held as she tags in) -> the new list's rows; else None (Tekken 7's list, as
+    other hubs)."""
     plain = [c for c in rows if c['direction'] < M.LIST_END]
     if not plain or sum(1 for c in plain if ttt2_only(c['move_id'])) * 2 <= len(plain):
         return None
-    return [dict(c) for c in rows if not (c['direction'] < M.LIST_END and donor_specific(c['move_id']))]
+    return [dict(c) for c in rows if c['direction'] >= M.LIST_END or needs_item(c) or not donor_specific(c['move_id'])]
 
 
 # ------------------------------------------------------------------------------------------------ tag out
