@@ -548,6 +548,12 @@ target_compile_features(versus_picture_test PRIVATE cxx_std_20)
 target_compile_options(versus_picture_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME versus_picture_test COMMAND versus_picture_test)
 
+add_executable(select_room_test select_room_test.cpp)
+target_include_directories(select_room_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(select_room_test PRIVATE cxx_std_20)
+target_compile_options(select_room_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME select_room_test COMMAND select_room_test)
+
 # An added fighter's play record (title/record_store.h): the port's own file per fighter code; made-up rows.
 add_executable(record_store_test record_store_test.cpp)
 target_include_directories(record_store_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

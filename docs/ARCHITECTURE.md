@@ -2271,11 +2271,62 @@ model stands there.
   face with it (0x82F9); Noctis's taunt says his without one (0x82FA) and
   starts a face animation with a row of its own at the same frame (0x82F7),
   which the port runs when the voice is said. No other face row runs here.
-- **Where he stands**: the first of a team in front, the second behind and
-  further out (`kPlaces`). A tall or broad one stands further back, a short one
-  higher (`place`: measured in his pose; wings and spikes by `kBroader`).
+- **He looks at the other team** (`settle`): the title's look turns more than
+  head and eyes. The upper body goes with them, by up to 40 degrees and over
+  some 40 poses, and a move's first poses are a blend with the move before. A
+  body turned by what one pose without the look shows was up to 51 degrees off,
+  mostly open to the camera, and a neck that turns 25 to 35 degrees (Raven,
+  Gigas, Fahkumram) did not get round to the others. So he goes through his
+  whole stance unseen, looking at them, until nothing changes any more, and his
+  body is turned by what his chest lacks to 49 to 66 degrees off the camera.
+  The look (`sub_03BF7FE0`) does nothing while the opponent's model is not
+  there: until then a fighter in his stance is his own opponent (`pose`). It
+  also takes the eyes' target from another place than the head's: the
+  opponent's head bone as it is in the world. With him further to the front the
+  eyes went up to 26 degrees (their limit) back towards the camera. For as long
+  as a pose is made that bone is where the head's target is. Where he looks to
+  depends on his side and row, not on his place: from far back the other team
+  is nearly where the camera is.
+- **Where he stands** (`title/select_room.h`, select_room_test): the first of a
+  team in front, the second behind and further out, each as far from the others
+  as they need, so that nothing of one goes through another. It is measured on
+  his skin (`takes_room`): the title has a fighter's meshes in one buffer, with
+  four bones to each vertex (`skin`), and 3000 to 4000 of them are posed as he
+  was in the poses he was placed by, 12 of his stance and 16 of what he shows
+  himself with. How far he goes to the other team is kept by height and depth,
+  how far to the camera and away from it by height and across, in cells of 4
+  cm. Two are clear of each other side by side or one behind the other. The
+  first ones stand as near to the middle as they let each other, up to half of
+  half the picture from it; the one who reaches further than that goes back,
+  and so does everybody who is not clear of somebody nearer. While he shows
+  himself he may stand further out and back, and comes to his place with the
+  way into his stance; who stands behind him makes room for that long. While
+  his partner is still being chosen, the art of whom the cursor is on stands
+  beside him, in front of the scene: further out it would cover his face. Until
+  then he keeps as far in as a first one gets, the other team's first makes the
+  room, and what is missing he goes back (`One::beside_art`). It is
+  measured in his ninth unseen frame: before the third the title has no skin of
+  him, before the fifth hidden swords and wings are not put away. Hair and
+  clothes are taken as they hang then; a sword he only has in what he shows
+  himself with (Clive, Noctis) is not in it. A tall or broad one stands further
+  back, a short one higher (`place`; wings and spikes by `kBroader`), and
+  nobody's eyes are higher in the picture than the line under the names
+  (`kEyesAt`; player 1's second has the player's plate there as well): who
+  would be stands that much lower.
 - **The camera**: the scene is drawn with the camera manager's current one, one
-  of its list; `sub_060AEC38` makes one current and makes its matrices.
+  of its list; `sub_060AEC38` makes one current and makes its matrices. It is
+  5.8 m in front of the first ones.
+- **The names** (`take_arts`) are parts of the arts' clips. The select screen's
+  stay where the title has them, over the fields of the team bar. The VS
+  screen's go over the fighters' heads; two that would be over each other give
+  way by half each (`names_apart`). A part has its place at +56, and that
+  counts only with the flag +204 (`sub_08C4F320`; +205 is the colour's); its
+  picture's ends are at +120 and +128. The movie flashes through other
+  fighters' names first and makes the part anew each time, a copy of the one
+  before with the place it was put to. Some names have two such parts, the
+  first one of the flashes (player 1's second, the fighters who came later):
+  what the port put is kept for each by its depth, or each takes the
+  other's place for its own and the name leaves the picture in a few frames.
 - **The background** is the screen's own, a picture over the whole screen that
   would hide them: the renderer puts it behind the scene
   (`gpu/vulkan/backdrop.cpp`), with whatever the title draws before it (a ghost
@@ -2290,7 +2341,13 @@ model stands there.
   without them. As soon as all four are loaded they stand there in their
   stance; is one late, the pictures stay. The title has set the fight up by
   then: the players' records are kept and put back when the screen is over, so
-  the fight begins as without the models.
+  the fight begins as without the models. It sets the fight up once more when
+  the stage is loaded, half a second to more than a second later. What that
+  made is what is put back, and the four go on as they stood in the picture
+  before (`Kept::shown`): placed anew they began their stance once more in the
+  middle of the screen, heads and eyes straight ahead, into the camera. Every
+  such screen begins with nobody placed (`reset`), whatever the select screen
+  or the match before has left.
   The screen can be over before anyone stands there: the pictures come 128
   frames after its movie starts, + ends it at once, and the title counts its
   240 frames from the first even while the movie waits for its pictures (they
@@ -2301,6 +2358,9 @@ model stands there.
   fight's counters (`sub_052FBDC4`: life bars, names, timer, DAMAGE) are not
   drawn; before this they were lent from the movie's start and in such a fight
   never given back, so it had none of them to its end.
+  Both screens end with a fade to black (`*(*0x10872CB8 + 208)`, +20 is 1
+  while it runs), and with it the scene (`faded`): the black is gone in the
+  next picture, and the four were there once more in full light.
   Two things of the coming fight are made ready behind it, and both had to
   learn of the models: a fighter who stood on the select screen still has the
   vertices of there, so the unseen drawing gives every fighter its stand-in

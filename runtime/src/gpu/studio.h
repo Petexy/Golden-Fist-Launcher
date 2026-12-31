@@ -62,8 +62,9 @@ struct Strength {
     float slant = 3, rough = 0.35f; // the rim: how fast it fades towards the middle of a body, how blurred the wall is in it
 };
 
-// The select screen's lamps, all in one place (world, mm: the first picked stand at x -+450, z 0, the second ones at x -+1110,
-// z -700, the largest as far back as Light::kBehind, and the camera looks along -z from 5.2 m in front). The title's own light
+// The select screen's lamps, all in one place (world, mm: the first picked stand at x -+500 to 750, z 0, the second ones at
+// x -+1220, z -750 or further back, by the room each takes (title/select_room.h), nobody further back than Light::kBehind, and the
+// camera looks along -z from 5.8 m in front). The title's own light
 // there (title/select_light.cpp) takes its directions and colours from here too.
 struct StandLamp {
     float place[3], at[3]; // (it looks at that)
