@@ -351,6 +351,26 @@ class Girth(unittest.TestCase):
         np.testing.assert_allclose(model['meshes'][0]['polys'][0]['verts']['pos'][:48, 0], -300.0, atol=1e-3)
         np.testing.assert_allclose(np.linalg.norm(model['meshes'][1]['polys'][0]['verts']['pos'][:, 1:] - (1400.0, 0.0), axis=1), 50.0, atol=1e-3)
 
+    def test_a_wide_trunk_ends_at_the_shoulders_where_the_arms_girth_takes_over(self):
+        bon = limbed()
+        thick = wardrobe.Girth(bon, dict(arm=1.4, leg=1.2, trunk=1.3))
+        # one skin from the breast over the shoulder down the arm: the shoulder's part is bound to the trunk
+        xs = (-60, -100, -140, -180, -220, -260, -300, -340, -380)
+        skin = sleeve('skin', 80.0, bon, xs=xs)['polys'][0]['verts']
+        names = [n.split(':')[-1] for n in bon['names']]
+        skin['bones'][:, :2] = names.index('SAKOTSU_R_jnt'), names.index('KATA_R_jnt')
+        arm = np.clip((-skin['pos'][:, 0].astype(float) - 260) / 80, 0, 1)
+        skin['w'][:, 0], skin['w'][:, 1] = 1 - arm, arm
+        new = skin['pos'].astype(float) + thick.of()(skin)
+        x = new[:, 0].reshape(len(xs), -1)
+        self.assertTrue((np.diff(x, axis=0) < 0).all())              # (no ring slides over the next: a ridge)
+        r = np.linalg.norm(new[:, 1:] - (1400.0, 0.0), axis=1).reshape(len(xs), -1)
+        np.testing.assert_allclose(r[xs.index(-260):], 80.0 * 1.4, atol=0.01)
+        np.testing.assert_allclose(x[0], -60 * 1.3, atol=1.5)         # (the breast: the trunk's)
+        hips = sleeve('hips', 80.0, bon, joint='KOSHI_jnt', xs=(-150,))['polys'][0]['verts']
+        hips['pos'][:, 1] -= 500
+        np.testing.assert_allclose(thick.of()(hips)[:, 0], -150 * 0.2, atol=1e-3)   # (far from the arm: as before)
+
     def test_a_garments_own_bone_swells_with_the_limb_that_holds_it(self):
         bon = limbed()
         part = skeleton([('UDE_R_jnt', -1, (-450, 1400, 0)), ('OPT300_cuff', 0, (-500, 1400, 0)), ('OPT301_tail', -1, (0, 0, 0))])

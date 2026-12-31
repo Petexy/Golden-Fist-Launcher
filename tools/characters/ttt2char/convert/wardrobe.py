@@ -140,6 +140,10 @@ GIRTH_RINGS = 2                     # whole rings of patches a limb needs to be 
 GIRTH_SPAN = (0.8, 1.5)             # a limb is made this much thinner or thicker at most
 GIRTH_SAME = 0.12                   # a limb within this of the source's keeps the source's girth
 GIRTH_SHARE = 0.7                   # the share of a vertex's weights on a limb's bones that makes it a sample of it
+GIRTH_SHOULDER = (0.5, 0.25)        # how far to either side of a shoulder's joint (shares of its distance from the
+                                    # trunk's axis) the trunk's girth gives way to the arm's ...
+GIRTH_ROUND = (0.5, 1.0)            # ... and how far round the arm's axis: wholly up to the first of these shares of that
+                                    # distance, not at all from the second (a deltoid lies within the first: 0.45)
 GIRTH_END = 0.8                     # from here along a limb its girth eases toward the hand's or foot's (unchanged)
 WAIST = ('MOMO_R_jnt', 'MUNE2_jnt')  # the joints between whose heights a bare waist is measured (Waist)
 WAIST_ARMS = ('SAKOTSU_R_jnt', 'SAKOTSU_L_jnt')     # ... what hangs from these is not the waist's (an arm beside it)
@@ -628,9 +632,11 @@ class Girth:
     """Makes the source's bare body and garments as thick as the fighter (factors: girth_of): each vertex moves
     away from (or toward) its limb's axis in the source's bind pose, by the limb's factor times the share of its
     weights on the limb's bones, so a limb's girth runs out smoothly into the hand, the foot and the neck, which
-    keep the source's. The trunk goes from the legs' factor at the hips to its own at the shoulders. Toward an
-    arm's or a leg's far end (GIRTH_END) the factor eases to its square root: a thick forearm
-    narrows to the wrist of a hand that is not made thicker."""
+    keep the source's. The trunk goes from the legs' factor at the hips to its own at the shoulders. Round the
+    shoulders its skin is made thick round the ARM's axis instead (GIRTH_SHOULDER): away from the trunk's would be
+    along the arm, whose own skin stays where it is (Akuma's shoulder, 80 mm out over it, lay in a ridge round the
+    bare upper arm). Toward an arm's or a leg's far end (GIRTH_END) the factor eases to its square root: a thick
+    forearm narrows to the wrist of a hand that is not made thicker."""
 
     def __init__(self, source_bon, factors):
         self.source = source_bon
@@ -675,9 +681,30 @@ class Girth:
                 else:
                     ease = np.clip((along / 2.0 - GIRTH_END) / (1.0 - GIRTH_END), 0.0, 1.0)
                     factor = f + (np.sqrt(f) - f) * ease
-                out[pick] += r * ((factor - 1.0) * share[pick])[:, None]
+                push = r * (factor - 1.0)[:, None]
+                if kind == 'trunk':
+                    push = self.shoulders(pos[pick], push)
+                out[pick] += push * share[pick][:, None]
             return out
         return moved
+
+    def shoulders(self, pos, push):
+        """The trunk's `push` of the vertices at `pos`, round the shoulders turned into the arm's."""
+        for name, (kind, _, points) in self.parts.items():
+            if kind != 'arm':
+                continue
+            way = points[1] - points[0]
+            way = way / max(float(np.linalg.norm(way)), 1e-6)
+            _, middle, _ = _round_axis(points[:1], self.parts['trunk'][2])
+            wide = float(middle[0] @ way)       # (from the trunk's axis to the joint)
+            inner, outer = GIRTH_SHOULDER
+            t = np.clip(((pos - points[0]) @ way / max(wide, 1e-6) + inner) / (inner + outer), 0.0, 1.0)
+            r = _round_axis(pos, points)[1]
+            near, far = GIRTH_ROUND
+            u = np.clip((far - np.linalg.norm(r, axis=1) / max(wide, 1e-6)) / (far - near), 0.0, 1.0)
+            t = (t * t * (3 - 2 * t) * u * u * (3 - 2 * u))[:, None]
+            push = push * (1 - t) + r * (self.factors['arm'] - 1.0) * t
+        return push
 
 
 class Waist:
