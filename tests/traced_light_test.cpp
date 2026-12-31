@@ -87,6 +87,25 @@ void stage() {
         bumpy.replace(bumpy.find(twice), twice.size(), twice.substr(0, twice.size() - 1) + " + (-1.0))");
     }
     assert(multiplied_pictures(whole) && !multiplied_pictures(bumpy));
+    // The surface's own picture is doubled and the light map multiplies that: a light map where the stage's word says so.
+    std::string ground = kInputs + "            ivec4 r = floatBitsToInt(texture(tex1, " + where + "            R[1].x = r.x;\n            R[1].y = r.y;\n            R[1].z = r.z;\n" +
+                         "            ivec4 r = floatBitsToInt(texture(tex0, " + where + "            R[0].x = r.x;\n            R[0].y = r.y;\n            R[0].z = r.z;\n";
+    const auto times = [&](const std::string& by, const std::string& after) {
+        std::string t = ground;
+        for (const std::string c : {"x", "y", "z"}) t += "            int t" + c + " = floatBitsToInt((intBitsToFloat(R[0]." + c + "))" + by + ");\n            R[0]." + c + " = t" + c + ";\n";
+        for (const std::string c : {"x", "y", "z"}) t += "            int t" + c + " = floatBitsToInt(mul_ni(intBitsToFloat(R[0]." + c + "), intBitsToFloat(" + after + "." + c + ")));\n            R[2]." + c + " = t" + c + ";\n";
+        return pixel(pictures, t);
+    };
+    const std::string village = times(" * 2.0", "R[1]");
+    assert(multiplied_pictures(village, true) && !multiplied_pictures(village));
+    assert(multiplied_pictures(whole, true) && multiplied_pictures(three, true) && !multiplied_pictures(bumpy, true));
+    assert(!multiplied_pictures(times("", "R[1]"), true) && !multiplied_pictures(times(" * 2.0", "R[0]"), true)); // (not doubled; not by slot 1's)
+    LightDraw plain{{0u, 0u}, 1};
+    const uint64_t key = plain.key();
+    plain.plain_maps = true;
+    assert(plain.key() != key);
+    s = village;
+    assert(use_traced_light(s, plain, why) && has(s, "tl_mapped(texture(tex1, ") && has(s, "floatBitsToInt(texture(tex0, "));
     // What is shown to a power is so for red, green and blue each.
     s = whole;
     assert(use_traced_light(s, {{1u, 0u}, 1}, why) && has(s, "vec3 tl_shown(TlFrame f, vec3 e)"));

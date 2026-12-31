@@ -1034,6 +1034,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     scene.hair = hand.hair;
     scene.thrown = hand.thrown;
     scene.deep_snow = hand.deep_snow;
+    scene.plain_maps = hand.plain_maps;
     scene.backs = hand.backs;
     scene.plain_mirrors = hand.plain_mirrors;
     if (scene.bursts.size() > 8) return no("too many lights that come and go"); // (TracedFrame has so many)

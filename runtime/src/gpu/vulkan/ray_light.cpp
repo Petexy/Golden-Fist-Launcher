@@ -1271,7 +1271,7 @@ struct Renderer::LightPlace {
     VkDeviceAddress burst_seen = 0, burst_air = 0;
     Buffer air_now;
     VkDeviceSize memory = 0;
-    bool strongest_leads = false, deep_snow = false, ground_mirrors = false;
+    bool strongest_leads = false, deep_snow = false, plain_maps = false, ground_mirrors = false;
 };
 
 struct Renderer::RayLight {
@@ -2218,6 +2218,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.hair = room.hair;
     x.thrown = room.thrown;
     x.deep_snow = room.deep_snow;
+    x.plain_maps = room.plain_maps;
     x.eye = room.eye;
     x.backs = room.backs;
     x.sky[3] = room.plain_mirrors ? std::clamp(room.sky_colour, 0.01f, 1.0f) : 0.0f;
@@ -2960,9 +2961,11 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
             return (s & 7) >= 2 && ((s >> 3) & 7) >= 2;
         };
         draw.light_map = stays(1) ? 1 : stays(0) ? 0 : -1;
+        draw.plain_maps = x.place().plain_maps && draw.light_map == 1;
         if (light_own_look(d) || is_layer(x.place().small_looks, regs, d)) {
             draw.vertex.colours = 0;
             draw.light_map = -1;
+            draw.plain_maps = false;
             draw.own_look = x.place().outdoors;
         }
     }

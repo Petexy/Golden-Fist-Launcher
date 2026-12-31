@@ -54,6 +54,13 @@
 // where it lies: far out the stage's own flat snow lies where the snow does at
 // rest, and the two would take turns in front.
 //
+// The title gives snow at rest the colour white, and the shader of these
+// meshes shows a colour as it is: it knows neither the scene's exposure (0.5
+// here, which every other shader of the stage multiplies by) nor its light.
+// So the snow was a disc of pure white in a village at night. Its colours are
+// drawn at 0.37, where it meets the snow round it without an edge. (The traced
+// light puts its own in their place.)
+//
 // display.ini's deep_snow = no (the launcher's Settings > Display > Deep
 // snow; phones' default) or TTT2_DEEP_SNOW=0 (which wins, as 1 does) leaves
 // the snow off, as the Wii U game has it.
@@ -72,6 +79,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 PPC_FUNC(sub_08381794_orig); // the setup (r3 the object, r5 the stage's special: 5 for the snow)
@@ -132,6 +140,7 @@ constexpr uint32_t kSnowPicture = 0x10020148; // the picture of the stage's own 
 constexpr uint32_t kVertex = 64;
 constexpr uint32_t kDrawnVertex = 48;
 constexpr float kAbove = 4.0f; // drawn this far above where it lies (see the top)
+constexpr float kLight = 0.37f; // of a vertex's colour (see the top)
 constexpr uint32_t kSnow = 32;
 constexpr uint32_t kBuffers = 3;
 
@@ -365,7 +374,9 @@ bool build(PPCContext& ctx, uint8_t* base, uint32_t snow) {
 uint8_t* put_drawn(uint8_t* base, uint8_t* to, const uint8_t* v) {
     std::memcpy(to, v, 16); // position
     stf(base, static_cast<uint32_t>(to + 4 - base), ldf(base, static_cast<uint32_t>(v + 4 - base)) + kAbove);
-    std::memcpy(to + 16, v + 32, 16); // colour
+    for (uint32_t c = 0; c < 3; ++c) // colour
+        stf(base, static_cast<uint32_t>(to + 16 + 4 * c - base), ldf(base, static_cast<uint32_t>(v + 32 + 4 * c - base)) * kLight);
+    std::memcpy(to + 28, v + 44, 4);
     std::memcpy(to + 32, v + 48, 8);  // texture coordinates, twice
     std::memcpy(to + 40, v + 48, 8);
     return to + kDrawnVertex;
@@ -494,4 +505,39 @@ PPC_FUNC(sub_08381F28) {
         g_fields.erase(it);
     }
     sub_08381F28_orig(ctx, base);
+}
+
+// The title works its matrices out in one place all its code shares, the
+// current matrix at 0x10947640: sub_08A00408 puts one there, sub_08A003BC
+// takes it out again. The snow's worker thread, looking for the bodies that
+// stand in a block (sub_05580234), passes each body's matrix through it only
+// to copy it, while the draw's thread uses the same place for the drawing:
+// the falling snow, turned to the camera with it (sub_05407B74), got a body's
+// matrix instead, and every flake became a line across the picture. The Wii U
+// game never runs that worker, its deep snow being off. So the worker has a
+// place of its own.
+PPC_FUNC(sub_05580234_orig); // the bodies in a block, on the worker thread
+PPC_FUNC(sub_08A00408_orig); // the current matrix = the 64 bytes at r3
+PPC_FUNC(sub_08A003BC_orig); // the 64 bytes at r3 = the current matrix
+
+namespace {
+constexpr uint32_t kMatrix = 64;
+thread_local bool t_own_matrix = false; // (this thread is in sub_05580234)
+thread_local std::array<uint8_t, kMatrix> t_matrix{};
+} // namespace
+
+PPC_FUNC(sub_05580234) {
+    const bool before = std::exchange(t_own_matrix, true);
+    sub_05580234_orig(ctx, base);
+    t_own_matrix = before;
+}
+
+PPC_FUNC(sub_08A00408) {
+    if (!t_own_matrix) return sub_08A00408_orig(ctx, base);
+    std::memcpy(t_matrix.data(), base + ctx.r[3], kMatrix);
+}
+
+PPC_FUNC(sub_08A003BC) {
+    if (!t_own_matrix) return sub_08A003BC_orig(ctx, base);
+    std::memcpy(base + ctx.r[3], t_matrix.data(), kMatrix);
 }

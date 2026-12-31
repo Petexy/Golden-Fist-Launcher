@@ -1064,7 +1064,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
 - **The old light** (`latte/traced_light.cpp`) is found by the form of the
   title's shaders, not by a list of them: the vertex light (a colour attribute
   the vertex shader hands on as it is), light maps (a second picture times 2,
-  the one that stays at its edge), what texture slot 11 throws (its own switch
+  the one that stays at its edge; where a stage says `plain_maps` also one that
+  multiplies a surface's own picture times 2, as on the ground of Arctic
+  Dream's village), what texture slot 11 throws (its own switch
   for a place beside it), the live shadow (slot 13), the mirror pictures (cube
   maps), and on fighters the key light, both fills, the shadow's colour and
   the ambient light from the vertex shader (constant block 8). Painted shadows
@@ -2206,6 +2208,18 @@ front. The blocks' meshes have the picture of the stage's own snow
 the full size alone): a mesh without a picture is drawn with the one the
 draw before it used, and that was the ice of a piece broken off the ground
 where a fighter had just landed.
+The shader of these meshes shows a vertex's colour as it is, without the
+scene's exposure (0.5) or its light, and the title's colour for snow at rest is
+white: a burnt white disc in a village at night. The colours are drawn at 0.37
+(`kLight`), where the snow meets the stage's own without an edge; the traced
+light puts its own in their place.
+The worker threads look for the bodies that stand in a block
+(`sub_05580234`) and copy their matrices through the title's one current
+matrix (`0x10947640`; `sub_08A00408` puts one there, `sub_08A003BC` takes it
+out), which the draw's thread uses at the same time. The falling snow, turned
+to the camera through it (`sub_05407B74`), then got a body's matrix, and its
+flakes became long lines from one point. The worker has a place of its own for
+it.
 The update runs on the draw's thread. display.ini's `deep_snow = no`
 (the launcher's Settings > Display > Deep snow; Android's default, and its
 Low and Medium graphics) or `TTT2_DEEP_SNOW=0` leaves the snow off

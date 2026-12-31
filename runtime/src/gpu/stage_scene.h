@@ -193,6 +193,7 @@ struct Hand {
     float sight = 9e5f, hair = 0;    // RoomLight's
     bool backs = false;
     bool deep_snow = false;          // RoomLight's
+    bool plain_maps = false;
     bool fireworks = true;           // the stage's give light
     const Hand* broken = nullptr;    // the state after this one
 };

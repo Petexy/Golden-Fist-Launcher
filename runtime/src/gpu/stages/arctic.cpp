@@ -103,6 +103,7 @@ Hand village() {
     h.backs = true;
     h.fireworks = false;
     h.deep_snow = true;
+    h.plain_maps = true; // (the village's ground, up the hill behind it: with the title's light it lay in bright pieces between the lit snow)
     h.triangles = 201640;
     return h;
 }

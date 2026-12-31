@@ -1495,27 +1495,49 @@ VertexLight vertex_light(const std::string& glsl) {
     return light;
 }
 
-bool multiplied_pictures(const std::string& glsl) {
+bool multiplied_pictures(const std::string& glsl, bool plain_maps) {
     // Slot 1's picture read once, doubled in all three channels, and slot 0's there. Or read three times: light maps
     // for three ways light can come from lie side by side in it, and a normal map (slot 2) mixes them.
     const size_t reads = count(glsl, "texture(tex1, ");
     if (count(glsl, "sampler2D tex0;") != 1 || count(glsl, "sampler2D tex1;") != 1 || (reads != 1 && (reads != 3 || count(glsl, "sampler2D tex2;") != 1))) return false;
     Flow flow;
     Sources doubled;
+    // "(x) * 2.0" or a product with 2 or 4 written as a number. (Twice a number less one: a normal map's.)
+    const auto twice = [](std::string_view e) {
+        return (e.find(") * 2.0)") != std::string_view::npos || e.find(") * 4.0)") != std::string_view::npos || e.find("0x40000000u") != std::string_view::npos || e.find("0x40800000u") != std::string_view::npos) &&
+               e.find("+ (-1.0)") == std::string_view::npos;
+    };
     follow(glsl, flow, [](std::string_view to, std::string_view e, char c, Sources& s) {
         if (to != "r") return;
         const bool one = e.find("texture(tex1, ") != std::string_view::npos;
         s = one ? Sources{std::string("map") + c} : Sources{};
     }, [&](std::string_view, std::string_view e) {
-        // "(x) * 2.0" or a product with 2 or 4 written as a number.
-        const bool twice = e.find(") * 2.0)") != std::string_view::npos || e.find(") * 4.0)") != std::string_view::npos ||
-                           e.find("0x40000000u") != std::string_view::npos || e.find("0x40800000u") != std::string_view::npos;
-        // (Twice a number less one: a normal map's.)
-        if (!twice || e.find("+ (-1.0)") != std::string_view::npos) return;
+        if (!twice(e)) return;
         const Sources s = flow.from(e);
         if (s.size() == 1) doubled.insert(*s.begin());
     });
-    return doubled.contains("mapx") && doubled.contains("mapy") && doubled.contains("mapz");
+    const auto all = [&] { return doubled.contains("mapx") && doubled.contains("mapy") && doubled.contains("mapz"); };
+    if (all() || !plain_maps || reads != 1) return all();
+    // Or slot 0's is doubled, and that times slot 1's.
+    flow = {};
+    doubled.clear();
+    follow(glsl, flow, [&](std::string_view to, std::string_view e, char c, Sources& s) {
+        if (to == "r") s = e.find("texture(tex1, ") != std::string_view::npos ? Sources{std::string("map") + c} : e.find("texture(tex0, ") != std::string_view::npos ? Sources{"own"} : Sources{};
+        else if (s == Sources{"own"} && twice(e)) s.insert("twice");
+    }, [&](std::string_view, std::string_view e) {
+        if (e.find("mul_ni(") == std::string_view::npos && e.find(" * ") == std::string_view::npos) return;
+        const std::vector<std::string_view> parts = variables(e);
+        Sources map;
+        bool other = false;
+        for (const std::string_view v : parts) {
+            const Sources one = flow.from(v);
+            if (one == Sources{"own", "twice"}) other = true;
+            else if (one.size() == 1 && one.begin()->starts_with("map")) map.insert(*one.begin());
+            else if (!one.empty()) return;
+        }
+        if (other && map.size() == 1) doubled.insert(*map.begin());
+    });
+    return all();
 }
 
 bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why) {
