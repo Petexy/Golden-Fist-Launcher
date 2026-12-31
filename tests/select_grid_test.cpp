@@ -4,6 +4,7 @@
 #include <map>
 #include <vector>
 using cafe::title::select_grid::Cell;
+using cafe::title::select_grid::lent_place;
 using cafe::title::select_grid::Links;
 using cafe::title::select_grid::RandomTwin;
 using cafe::title::select_grid::rings;
@@ -106,5 +107,12 @@ int main() {
     assert(twin.stay(kLower) == kUpper && twin.stay(kUpper) == kUpper && twin.stay(5) == 5);
     // Other cells are not touched by the twin.
     assert(twin.leave(100, 9) == 9 && twin.arrive(100, 9) == 9);
+    // A team's two at the place the added fighters are lent (0, Paul's own): both are in the picture if they are
+    // two fighters, whichever of them is Paul (-1) or an added one (3, 4).
+    assert(lent_place(0, 0, 3, 4) && lent_place(0, 0, 4, 3));
+    assert(lent_place(0, 0, 3, -1) && lent_place(0, 0, -1, 3));
+    // One fighter chosen twice (SOLO) is left to the title, and so are the places that are nobody else's.
+    assert(!lent_place(0, 0, -1, -1) && !lent_place(0, 0, 3, 3));
+    assert(!lent_place(7, 7, -1, -1) && !lent_place(59, 59, -1, 3) && !lent_place(0, 7, 3, -1) && !lent_place(7, 0, -1, 3));
     return 0;
 }

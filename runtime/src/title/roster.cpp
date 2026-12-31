@@ -3801,14 +3801,15 @@ PPC_FUNC(sub_06F0A4A4) {
 
 // The cursors hide a team's second member when both members have the same
 // UI position (a fighter cannot be picked twice): two different added
-// fighters both have Paul's. Before that check (the generated code calls this
-// before 0x06F4D014, where the title tests r26: nonzero = check; r25 and r16
-// the members' UI positions, r19 the player), the check is left out for them.
+// fighters both have Paul's, and so have an added fighter and Paul himself.
+// Before that check (the generated code calls this before 0x06F4D014, where
+// the title tests r26: nonzero = check; r25 and r16 the members' UI
+// positions, r19 the player), the check is left out for them.
 PPC_FUNC(cafe_mid_hook_06F4D014) {
     (void)base;
     const uint32_t player = ctx.r[19] & 1;
     const int first = g_select_slot[player][0], second = g_select_slot[player][1];
-    if (ctx.r[25] == 0 && ctx.r[16] == 0 && first >= 0 && second >= 0 && first != second) ctx.r[26] = 0;
+    if (cafe::title::select_grid::lent_place(ctx.r[25], ctx.r[16], first, second)) ctx.r[26] = 0;
 }
 
 // Jumps to a label: on the select screen, with the entries of the member the
@@ -3856,6 +3857,20 @@ PPC_FUNC(sub_06F48E08) {
         std::memcpy(guest_pointer(loan->at), loan->kept.data(), loan->kept.size());
     }
     g_plate_loans.clear();
+}
+// The second member's plate is left out when both members have the same UI
+// position (at +172 and +180 of the cursors' object, r25) and the player
+// (r4) chooses no more, which this function answers: for two fighters who
+// only share Paul's place the answer is "still choosing", so it stays.
+constexpr uint32_t kPlateQuestion = 0x06F48FD0;
+PPC_FUNC(sub_06F58F8C_orig);
+PPC_FUNC(sub_06F58F8C) {
+    const uint32_t lr = ctx.lr, player = ctx.r[4], object = ctx.r[25];
+    sub_06F58F8C_orig(ctx, base);
+    if (!g_plates || lr != kPlateQuestion || player > 1) return;
+    const uint32_t first = load(object + kSelectPositions[0][0] + 4 * player);
+    const uint32_t second = load(object + kSelectPositions[1][0] + 4 * player);
+    if (cafe::title::select_grid::lent_place(first, second, g_select_slot[player][0], g_select_slot[player][1])) ctx.r[3] = 1;
 }
 PPC_FUNC(sub_06ECF9D8_orig);
 PPC_FUNC(sub_06ECF9D8) { // a record's fighter (a jump to sub_033D50A8)
