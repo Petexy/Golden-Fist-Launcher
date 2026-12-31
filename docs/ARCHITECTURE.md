@@ -3585,11 +3585,19 @@ holds (its `pi` file), whole chains with the chains tied to them; and its
 skeleton keeps every bone at the body's index (all the body's bones up to
 the last spring bone it needs: a chain bone at another index is posed from
 the wrong bone, long needles out of Reina's jacket). Such skeletons list
-many spring bones, and a body's skeleton and the parts worn on it may list
-216 of them in all at most (more crashed the fight while it loaded:
-Miary Zo's 255, Geese's Houou outfit's 257): a body that would go over keeps
-its outfit whole as before the wardrobe, and a shop row that would is left
-out (`wardrobe.WORN_EXTRA`). The hair stays with the body, so a definition
+many spring bones, and the title counts those of a fighter with all it wears
+in eight bits: 252 and more crashed the fight while it loaded (Miary Zo's
+255, Geese's Houou outfit's 257). The port lifts that
+(`title/spring_bones.*`: `sub_0398E3C8` makes a fighter's spring tables in one
+block of the resource pool, for (n + 4) & 0xFC bones; past 251 the block is
+given back and one for all of them made, a bone's room in it that of the bone
+with the most ties and capsules instead of what all its spring files hold
+together: 90 to 170 KB where the title's rule would take 1 to 3.4 MB). Seen:
+a match of four with 523, 467, 415 and 380 of them. The importer still keeps
+the fighter's own body and a shop row's garments under 400
+(`wardrobe.WORN_EXTRA`), which leaves about 120 for the hair, hat and
+ornaments worn on top: a body that would go over keeps its outfit whole as
+before the wardrobe, and a shop row that would is left out. The hair stays with the body, so a definition
 can list its hair's chains last (`CLOTH_ORDER = 'hair_last'`: Miary Zo's
 lower piece keeps 47 spring bones instead of 105, her stock outfit 197).
 A coat's side hung from the upper arm's

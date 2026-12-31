@@ -110,6 +110,7 @@ add_library(cafe_runtime OBJECT
     src/title/fighter_vectors.cpp
     src/title/graphics_room.cpp
     src/title/skinning_wait.cpp
+    src/title/spring_bones.cpp
     src/title/input_delay.cpp
     src/title/snow_field.cpp
     src/title/stage_light.cpp
