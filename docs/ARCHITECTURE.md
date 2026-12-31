@@ -3612,6 +3612,10 @@ Jun), whose registers an added fighter's own colours also use, so while
 a record is applied to an added fighter a colour equal to that fighter's
 default for a register the added fighter has a colour of its own for is
 taken as the default (its own palette row; roster.cpp, `sub_065D2B0C`).
+Round a shoulder the trunk's girth gives way to the arm's (`Girth.shoulders`):
+the trunk is made broader away from its own axis, which at the arm is along the
+arm, up to 80 mm on Akuma, and that stood up as a ridge round the upper arm of
+every garment and of the bare chest (Akuma, Claudio, Shaheen, Geese, Miary Zo).
 A garment whose own bones are numbered like bones of the fighter's body
 (three of Lars's tops and Leroy's hair; Princess Zelda's costume and every
 woman's hair) gets free numbers for them, 700 to 799, in its skeleton and its

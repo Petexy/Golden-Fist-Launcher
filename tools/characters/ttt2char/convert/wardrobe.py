@@ -52,8 +52,8 @@ are (`own_things`), for every fighter: also for one without garments.
 
 Whose wardrobe: the fighter's donor's (`source_of`: the default items and the Instances its own outfit is worn as
 are the donor's, so the donor's shop rows mean the same items in its database; women: Jun, men: Lars). A definition
-says `WARDROBE = False` to have no garments; there is no list of garments or of fighters anywhere: what is fitted is read
-from the player's game by the rules here, and a fighter is left without a wardrobe by rule too: one that is not the
+says `WARDROBE = False` to have no garments; there is no list of garments or of fighters anywhere: what is fitted is
+read from the player's game by the rules here, and a fighter is left without a wardrobe by rule too: one that is not the
 source's size (HUMAN_REACH: the giants, Azazel among them), one whose body is not an upper piece, a lower piece and
 a face (a Tekken 7 preset outfit in one piece keeps its body whole). A Tekken 8 fighter's costume is ONE mesh; it is
 made an upper and a lower piece here (split_piece: island by island, by the half of the body that holds it; only
@@ -63,8 +63,8 @@ A fighter without garments has a shop list all the same (`shop_list`: the donor'
 A pack without one (SHOP_FILE: a fighter on its stand-in) is one CUSTOMIZE mode cannot be entered with: the port's grid
 passes it and its face there is grey (art.greyed).
 
-Not done here (say so to the player rather than guess): hair and head items, a source other than the donor. Girth is the limbs' and the trunk's only (`Girth`): the muscles' shapes, the hands and
-the feet stay the source's.
+Not done here (say so to the player rather than guess): hair and head items, a source other than the donor. Girth is
+the limbs' and the trunk's only (`Girth`): the muscles' shapes, the hands and the feet stay the source's.
 """
 import copy
 import struct
@@ -95,7 +95,7 @@ LOWER_ROOT = 'KOSHI_jnt'            # the joint the lower body hangs from (a pie
 HEAD_ROOT = 'ATAMA_jnt_assist'      # ... of the head (what its face, hair and hats hang from)
 WIG_SHARE = 0.9                     # the share of its weights on the head's joints from which a garment's part is a wig
 SKULL_TOP = 90.0                    # mm from the crown down to about the brows: the skin a skull's ball is fitted to
-SKULL_STEP = 4.0                    # mm between the places the skin is looked at (a scalp's vertices lie 10 to 15 apart)
+SKULL_STEP = 4.0                    # mm between the places the skin is looked at (a scalp's vertices: 10 to 15 apart)
 SKULL_BLUR = 0.05                   # radians over which the skin's distance is blended (about 5 mm on a skull)
 WIG_LOW, WIG_END = -0.15, -0.8      # heights of a direction from the skull's middle (-1: straight down): hair hanging
                                     # lower than the first goes with what is above it, less and less down to the second
@@ -142,8 +142,8 @@ GIRTH_SAME = 0.12                   # a limb within this of the source's keeps t
 GIRTH_SHARE = 0.7                   # the share of a vertex's weights on a limb's bones that makes it a sample of it
 GIRTH_SHOULDER = (0.5, 0.25)        # how far to either side of a shoulder's joint (shares of its distance from the
                                     # trunk's axis) the trunk's girth gives way to the arm's ...
-GIRTH_ROUND = (0.5, 1.0)            # ... and how far round the arm's axis: wholly up to the first of these shares of that
-                                    # distance, not at all from the second (a deltoid lies within the first: 0.45)
+GIRTH_ROUND = (0.5, 1.0)            # ... and how far round the arm's axis: wholly up to the first of these shares of
+                                    # that distance, not at all from the second (a deltoid lies within the first: 0.45)
 GIRTH_END = 0.8                     # from here along a limb its girth eases toward the hand's or foot's (unchanged)
 WAIST = ('MOMO_R_jnt', 'MUNE2_jnt')  # the joints between whose heights a bare waist is measured (Waist)
 WAIST_ARMS = ('SAKOTSU_R_jnt', 'SAKOTSU_L_jnt')     # ... what hangs from these is not the waist's (an arm beside it)

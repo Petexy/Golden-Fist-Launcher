@@ -911,7 +911,8 @@ class Wigs(unittest.TestCase):
         tri = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
         head = dict(meshes=[mesh('wig', tri, [(0, 1, 2)], 2)])
         self.assertTrue(wardrobe.is_wig(head, self.HEADED))
-        self.assertFalse(wardrobe.is_wig(dict(meshes=head['meshes'] + [mesh('dress', tri, [(0, 1, 2)], 0)]), self.HEADED))
+        dressed = dict(meshes=head['meshes'] + [mesh('dress', tri, [(0, 1, 2)], 0)])
+        self.assertFalse(wardrobe.is_wig(dressed, self.HEADED))
         self.assertFalse(wardrobe.is_wig(dict(meshes=[]), self.HEADED))
         body = dict(meshes=[dict(name=n) for n in ('xyz_fac', 'xyz_har_1p', 'xyz_fah_1p')])
         costume = el('Instance', [('index', '5')], [el('Data'), el('Hides', [], [
