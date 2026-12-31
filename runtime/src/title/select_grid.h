@@ -7,8 +7,8 @@
 #include <vector>
 
 // The character select's grid of cells, as the port joins the added
-// fighters' cells to the title's own. No runtime: tests use it on made-up
-// grids.
+// fighters' cells to the title's own, and the places of a team's pictures.
+// No runtime: tests use it on made-up grids.
 namespace cafe::title::select_grid {
 
 struct Cell {
@@ -80,5 +80,14 @@ private:
     uint32_t upper_, lower_;
     std::map<uint32_t, bool> at_lower_; // by cursor: at `lower`'s place
 };
+
+// Two different fighters of a team who stand at one place in the title's
+// tables of pictures: every added fighter is lent the first place, Paul's
+// (0). Its position and which added fighter it is (-1: none, one of the
+// title's own) for each of the two. The title takes two equal positions for
+// one fighter chosen twice and leaves the second out of the picture.
+inline bool lent_place(uint32_t first_position, uint32_t second_position, int first_added, int second_added) {
+    return first_position == 0 && second_position == 0 && first_added != second_added;
+}
 
 } // namespace cafe::title::select_grid

@@ -28,6 +28,7 @@ What changed for players in each release: the game program, the added fighters a
 - **Stages stay whole with the heaviest teams.** With added fighters like Clive and Azazel, the game ran out of graphics memory without a word, and a stage could lose its floor, its houses or a fighter. It now has 544 MB of it instead of 384 MB, from memory it already held.
 - **Life bars, names and timer no longer go missing for a whole fight** when the VS screen ended early or its pictures came late.
 - **Ray tracing no longer draws pale patches with a hard edge on bare skin.**
+- **Paul no longer goes missing on the select screen beside an added fighter.** When one of your team was Paul and the other a fighter you added, the one you chose second lost their name, picture and small face in the team bar as soon as you confirmed them. Their rank and record stay in the team bar now too, also when both are fighters you added.
 - **Added fighters' detail has a third choice, Improved**, and Full is now called Standard. Improved draws the fighters you added sharper, with larger textures and finer models. It takes more graphics memory and disk space, and it counts from the next start of the game. Update your fighters in the launcher to get their improved models; until then they look as with Standard. Moves and hits stay exactly the same. What you had chosen is kept, and the defaults are the same: Standard on a PC, Reduced on a phone.
 
 ### Golden Fist Launcher
