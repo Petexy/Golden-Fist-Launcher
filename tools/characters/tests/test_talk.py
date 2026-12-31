@@ -295,7 +295,7 @@ class Lines(unittest.TestCase):
                                       said={('rm_Dst', 0): 'intro_0', ('se_Dwi', 2): 'win_2'})
         self.assertEqual([a[0] for a in asked], ['intro_0', 'win_2'])
         self.assertEqual((stats['faces'], stats['own']), (2, 1))
-        self.assertGreater(turned(self.pack_face(more, 2), JAW + 1, rest_values()[0])[:30].min(), 9)
+        self.assertGreater(turned(self.pack_face(more, 2), JAW + 1, rest_values()[0])[:30].min(), 0.95 * talk.WIDE)
         self.assertGreater(turned(self.pack_face(more, 3), JAW + 1, rest_values()[0])[10:28].max(), 5)
 
     def test_the_line_of_the_select_animation(self):
@@ -311,7 +311,7 @@ class Lines(unittest.TestCase):
 
         voices = Voices({('se_Chr', 8): pcm(silence(0.5), vowel(0.5)), ('se_Chr', 9): pcm(silence(0.5), vowel(0.5))})
         moveset, pack = files([])
-        for own, first in ((None, (0.0, 0.1)), (Own(), (0.0, 0.1)), (Own('l', 'r'), (9, 90))):
+        for own, first in ((None, (0.0, 0.1)), (Own(), (0.0, 0.1)), (Own('l', 'r'), (0.95 * talk.WIDE, 90))):
             new, more, stats = talk.talking(moveset, pack, voices, faces=own, select=(8, 9))
             self.assertEqual((stats['voice_faces'], more), ({8: 1, 9: 2}, pack))    # (behind the library and a shout's)
             endian, entries, anims = face._animations(new, *face._moveset_mota(new))

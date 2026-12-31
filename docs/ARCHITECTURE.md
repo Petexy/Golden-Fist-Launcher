@@ -2236,7 +2236,12 @@ model stands there.
   drawn as he will stand there, in a picture whose whole scene is "unseen"
   (`gpu::kUnseenSelect`; see `title/unseen.cpp` above) and which is not shown.
   They are made on the light's own workers, and his art stays until they are
-  there (`gpu::select_ready`), 5 s at most. The VS screen does the same.
+  there (`gpu::select_ready`), 5 s at most. The VS screen does the same, with
+  one picture for all four. The title leaves draws out while it is behind (one
+  frame in eight on a busy computer's load screen), and with them that picture:
+  what asked then asks again in the next frame, until a draw has taken its
+  number (`title/unseen_ask.h`, unseen_ask_test). Before, the four waited for
+  it in vain, longer than the screen lasts, and it kept its flat pictures.
 - **How he shows himself** (`show_moves`): a fighter from Tekken 8 with his
   animation of that game's select screen (`T8_select_l`, `T8_select_r`, which
   the importer adds to his moves; none in packs made before 0.12.0). Else his
@@ -2271,11 +2276,62 @@ model stands there.
   face with it (0x82F9); Noctis's taunt says his without one (0x82FA) and
   starts a face animation with a row of its own at the same frame (0x82F7),
   which the port runs when the voice is said. No other face row runs here.
-- **Where he stands**: the first of a team in front, the second behind and
-  further out (`kPlaces`). A tall or broad one stands further back, a short one
-  higher (`place`: measured in his pose; wings and spikes by `kBroader`).
+- **He looks at the other team** (`settle`): the title's look turns more than
+  head and eyes. The upper body goes with them, by up to 40 degrees and over
+  some 40 poses, and a move's first poses are a blend with the move before. A
+  body turned by what one pose without the look shows was up to 51 degrees off,
+  mostly open to the camera, and a neck that turns 25 to 35 degrees (Raven,
+  Gigas, Fahkumram) did not get round to the others. So he goes through his
+  whole stance unseen, looking at them, until nothing changes any more, and his
+  body is turned by what his chest lacks to 49 to 66 degrees off the camera.
+  The look (`sub_03BF7FE0`) does nothing while the opponent's model is not
+  there: until then a fighter in his stance is his own opponent (`pose`). It
+  also takes the eyes' target from another place than the head's: the
+  opponent's head bone as it is in the world. With him further to the front the
+  eyes went up to 26 degrees (their limit) back towards the camera. For as long
+  as a pose is made that bone is where the head's target is. Where he looks to
+  depends on his side and row, not on his place: from far back the other team
+  is nearly where the camera is.
+- **Where he stands** (`title/select_room.h`, select_room_test): the first of a
+  team in front, the second behind and further out, each as far from the others
+  as they need, so that nothing of one goes through another. It is measured on
+  his skin (`takes_room`): the title has a fighter's meshes in one buffer, with
+  four bones to each vertex (`skin`), and 3000 to 4000 of them are posed as he
+  was in the poses he was placed by, 12 of his stance and 16 of what he shows
+  himself with. How far he goes to the other team is kept by height and depth,
+  how far to the camera and away from it by height and across, in cells of 4
+  cm. Two are clear of each other side by side or one behind the other. The
+  first ones stand as near to the middle as they let each other, up to half of
+  half the picture from it; the one who reaches further than that goes back,
+  and so does everybody who is not clear of somebody nearer. While he shows
+  himself he may stand further out and back, and comes to his place with the
+  way into his stance; who stands behind him makes room for that long. While
+  his partner is still being chosen, the art of whom the cursor is on stands
+  beside him, in front of the scene: further out it would cover his face. Until
+  then he keeps as far in as a first one gets, the other team's first makes the
+  room, and what is missing he goes back (`One::beside_art`). It is
+  measured in his ninth unseen frame: before the third the title has no skin of
+  him, before the fifth hidden swords and wings are not put away. Hair and
+  clothes are taken as they hang then; a sword he only has in what he shows
+  himself with (Clive, Noctis) is not in it. A tall or broad one stands further
+  back, a short one higher (`place`; wings and spikes by `kBroader`), and
+  nobody's eyes are higher in the picture than the line under the names
+  (`kEyesAt`; player 1's second has the player's plate there as well): who
+  would be stands that much lower.
 - **The camera**: the scene is drawn with the camera manager's current one, one
-  of its list; `sub_060AEC38` makes one current and makes its matrices.
+  of its list; `sub_060AEC38` makes one current and makes its matrices. It is
+  5.8 m in front of the first ones.
+- **The names** (`take_arts`) are parts of the arts' clips. The select screen's
+  stay where the title has them, over the fields of the team bar. The VS
+  screen's go over the fighters' heads; two that would be over each other give
+  way by half each (`names_apart`). A part has its place at +56, and that
+  counts only with the flag +204 (`sub_08C4F320`; +205 is the colour's); its
+  picture's ends are at +120 and +128. The movie flashes through other
+  fighters' names first and makes the part anew each time, a copy of the one
+  before with the place it was put to. Some names have two such parts, the
+  first one of the flashes (player 1's second, the fighters who came later):
+  what the port put is kept for each by its depth, or each takes the
+  other's place for its own and the name leaves the picture in a few frames.
 - **The background** is the screen's own, a picture over the whole screen that
   would hide them: the renderer puts it behind the scene
   (`gpu/vulkan/backdrop.cpp`), with whatever the title draws before it (a ghost
@@ -2290,7 +2346,13 @@ model stands there.
   without them. As soon as all four are loaded they stand there in their
   stance; is one late, the pictures stay. The title has set the fight up by
   then: the players' records are kept and put back when the screen is over, so
-  the fight begins as without the models.
+  the fight begins as without the models. It sets the fight up once more when
+  the stage is loaded, half a second to more than a second later. What that
+  made is what is put back, and the four go on as they stood in the picture
+  before (`Kept::shown`): placed anew they began their stance once more in the
+  middle of the screen, heads and eyes straight ahead, into the camera. Every
+  such screen begins with nobody placed (`reset`), whatever the select screen
+  or the match before has left.
   The screen can be over before anyone stands there: the pictures come 128
   frames after its movie starts, + ends it at once, and the title counts its
   240 frames from the first even while the movie waits for its pictures (they
@@ -2301,6 +2363,9 @@ model stands there.
   fight's counters (`sub_052FBDC4`: life bars, names, timer, DAMAGE) are not
   drawn; before this they were lent from the movie's start and in such a fight
   never given back, so it had none of them to its end.
+  Both screens end with a fade to black (`*(*0x10872CB8 + 208)`, +20 is 1
+  while it runs), and with it the scene (`faded`): the black is gone in the
+  next picture, and the four were there once more in full light.
   Two things of the coming fight are made ready behind it, and both had to
   learn of the models: a fighter who stood on the select screen still has the
   vertices of there, so the unseen drawing gives every fighter its stand-in
@@ -3339,8 +3404,15 @@ nowhere is not used. In a line the eyes and their lids stay the donor's, whose
 pose turns the head; in the select animation they are Tekken 8's too. Tekken
 7's lines, and those of Tekken 8 without a face that fits, get a track made
 from the sound as the finished bank holds it: the jaw follows the voice's
-strength between 500 and 1600 Hz, the lips go with the jaw as in TTT2's own
-faces. The clips hold steps, cloth and blows too, and some nothing else: only
+strength between 500 and 1600 Hz, and the lips go with the jaw as in TTT2's own
+talking faces (`convert/lips.py`): the middle of the lower lip a little more
+than the jaw, its sides less and rolled inwards, which makes it a curve, the
+corners late and by a third. They went by the shares that correct a scream for
+another jaw (all of the lower lip 0.9, the corners 0.6) and the mouth was a
+wide square, on TTT2's own faces too. How far a face's corners go depends on
+where they rest, in both games: so the opening is looked at from the front on
+the finished model, and three corrections are found with which it has the shape
+TTT2's have. The clips hold steps, cloth and blows too, and some nothing else: only
 what is as periodic as the fighter's own shouts are counts as a voice, else the
 mouth stays shut. A few blows sound like a voice all the same: the clips in
 which nobody speaks are named in the fighter's definition (`WORDLESS`). Jun and
@@ -3899,7 +3971,17 @@ over it thinner); Tekken 8's shadow over the eye is TTT2's own such layer; its
 eyebrows, a hundred strips of strands, are painted on a sheet of the skin
 half a millimetre over it, as TTT2's are, and its lashes made as wide as
 TTT2's (a definition's `lash_strength`: how dark), those under the eye
-lighter; teeth and mouths take TTT2's brightness. TTT2's face animations,
+lighter; teeth and mouths take TTT2's brightness, and where one texture holds
+both (Tekken 8, Noctis) teeth, tongue, gums and cheeks each do, by what the
+mesh shows of them: a gum is the flesh within 7 mm of a tooth that looks the
+way the tooth looks, as pale as TTT2's beside it and fading from there, and
+what faces the teeth is cheek (`mouths._gums`; as dark as the cheeks, gums were
+black triangles between the teeth); the lips' inner side, a part of the face's
+skin, is drawn as dark as TTT2 paints it (`mouths.inner_lips`; in Tekken 8 it
+has the skin's own colour). Without this a lamp behind the head, whose light
+goes through the skin, made a large red or white wedge in the corner of an open
+mouth; a strong one still shows there, as it does in TTT2's own mouths.
+TTT2's face animations,
 which are the donor's, set the face joints' absolute places and turns: each
 is moved for the fighter's own joints (the eye's and the lids' stand at its
 eyeball's centre), the lower lip goes with its own jaw joint, and the lids
@@ -3956,6 +4038,66 @@ A coat swings from the hips' joint down however far its skin follows the chest
 (Noctis's hooded one: to the upper third of the thighs), and a skirt sewn on at
 the waist hangs from the hips, not from the chest that holds the cloth above it
 (his king's jacket).
+What hangs from the hips (a coat, a jacket, a skirt) the port moves itself, as
+one sheet, because these springs can not do it. A link falls 15 mm a step and is
+pulled 28 mm towards where it was modelled for each metre it is off, its end
+alone is kept out, along the line from an ellipsoid's middle, and nothing holds
+two chains together. With room for the legs in the ellipsoids Noctis's jacket
+stood out round him like a bell: in his stance 58% of it leaned more than 25
+degrees with nothing under it, 81 mm off his legs, where Tekken 7 models it 48
+mm off. Every setting that let it hang let his thighs through (30 of them over
+5,500 recorded steps). The title's own coats are cut wide and hang nearly
+straight as modelled. `title/coat.h` is that sheet: its points are the chains'
+joints, held together along, across and aslant (two chains only as far down as
+cloth is drawn by both: not two tails, nor the panels beside a slit); it falls,
+through air that goes 70% of the hips' way with them, is drawn back to its place
+a little (without that, and with stretches across that give, a panel a kick
+threw over its neighbour stayed there), a place that hangs as well (each link of
+it turned from how it was modelled towards straight down, the looser the more:
+to the modelled place the pull is stronger than the cloth's weight, and Eliza's
+tails stood off slanting), takes some of the way of the body it lies on, goes no
+further from its place than its own game lets it, and points of the cloth as it
+is drawn, 34 mm apart, are kept 9 mm outside the body and its joints above the
+floor (the title's own, +248 of the springs: the coat of one who lies there
+spreads on it). The body is as thick as its skin and trousers are: for belly,
+hips, thighs, shins and feet how far they reach from the bone, all round, at
+twelve places along it, and one piece more half way between the thighs where a
+skirt is skin there (Kazumi's). What is inside goes out on the side of the leg
+where the cloth was modelled, turned with that leg, so a knee that comes up fast
+lifts it; off a foot it goes the nearest way (the hem behind a heel was thrown
+across it). On a fighter who stands still the cloth has to come to rest: two
+stretches down a chain may bend to .8 of their length, or it can not lie round a
+thigh and the two pull for ever; a point goes .8 of its way out in a round and
+where it is drawn off its joints lags behind (its own push has just turned
+them), the less the quicker he moves; what holds a joint makes it no quicker
+than it fell; and a chain that goes to and fro without getting anywhere is held
+back (`settle()`). Without these Leroy's panel on a raised thigh went 60 mm a
+step to and fro. The importer writes all this after the title's own data in the spring
+file, where the title does not look (`convert/coat.py`: the "COAT" block; the
+title's entries stay in front of it, and a game built before it swings the coat
+on them), also into each piece of an outfit, with its own bones' numbers
+(`wardrobe.piece_springs`). `title/coats.cpp` takes the block in as the title
+takes in the file (`sub_046AF344`), knows a coat on a fighter by its links'
+numbers and lengths (clothes worn as pieces have theirs twice, the body's and
+the piece's, whose numbers have the piece's slot in the top byte: only the
+piece's are drawn, `coat::by_piece`), and in each 60th of a second
+(`sub_03905360`) places its bones and leaves them out of the title's step. A
+step takes 0.08 to 0.15 ms. One who is put in his place hangs there at once: the
+title does it in one step out of standing still (456 mm onto the loading screen,
+from another pose), where a hit moves the hips up to 640 mm out of motion. In
+the same steps Noctis's jacket now has 19% in the air in his stance, 56 mm off,
+and at most 3 cm2 come through it there, walking, crouching or dashing in 19 of
+20 frames (before: 17 cm2 crouching, on average). Hair, scarves, capes from the
+shoulders and sleeves stay the title's, and so does everything round wide
+trousers (Geese's: cloth round each leg). Josie's belt cords come in as chains
+of the same kind, one each (`chains.cords`: Tekken 7's own bones for them,
+modelled straight out beside her spread legs, where they stood like sticks).
+A tail that begins on other cloth (Eliza's, on her skirt) falls from where it
+leaves it: its joints further up may not leave their place, and each of its
+edges is of the chain its tip is of (`cloth._with_their_tips`: cut by the
+nearest root, an edge stayed with the skirt or the other tail as a corner).
+`TTT2_TRACE_COAT=1` logs the coats found, `TTT2_TEST_COAT=0` gives them back to
+the title. Tests: `tests/coat_test.cpp`, `tools/characters/tests/test_coat.py`.
 A round starts with the cloth at rest on its parent bones: the chains' rest is draped over the fighter's own standing
 pose (its standing move's first frame), every link of cloth closed round a
 leg turned out of the leg's capsules (an open coat's edges are left: the leg

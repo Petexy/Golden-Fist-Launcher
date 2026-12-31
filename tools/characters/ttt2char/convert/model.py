@@ -50,8 +50,9 @@ from ..tekken7.texture import Texture2D
 from ..tekken7.uasset import export_properties, load
 from ..ttt2 import bone, nud, nut
 from ..ttt2.archive import key_of
-from . import backs, chains as hanging, cloth, cloth_like, colours as colours2p, creases, eyes, fabric, hair7, lashes
-from . import lids, mouths, occlusion, plates, sizes, skeleton, skin, skinmaps, strips, summonfade, tiger, tintblocks
+from . import backs, chains as hanging, cloth, cloth_like, coat, colours as colours2p, creases, eyes, fabric, hair7
+from . import lashes, lids, mouths, occlusion, pendants, plates, sizes, skeleton, skin, skinmaps, strips, summonfade
+from . import tiger, tintblocks
 from . import weapons as weapons_mod
 from .covered import hair_under
 from .srgb import hue_turn, linear_to_srgb, srgb_to_linear
@@ -1534,7 +1535,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     donor = bone.read(archives.read_name(d.DONOR + '.bon'))
     weapons = list(getattr(d, 'WEAPONS', []) if weapons is None else weapons)
     armed = []                                   # (Tekken 8: the weapons' meshes, parts of its model)
-    bone_chains = []                             # (Tekken 8: chains of its own joints, its dynamic bones)
+    bone_chains = []                             # (chains of its own joints: cords; Tekken 8's dynamic bones)
     if source.game == 'tekken8':
         k, worn, colours, colours_2p = tekken8_model(source, d, donor, log, weapons, cache, fill, improved)
         counted = _counts(k)                     # (convert's second try: _fill_target)
@@ -1576,6 +1577,10 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         if chains:                               # hair and tails Tekken 7 simulates: posed hanging (chains.py)
             hanging.align(k, [bones for _, bones, _ in chains])
             hung = hanging.drape(k, [(bones, directions) for _, bones, directions in chains])
+        bone_chains = hanging.cords(k, [bones for _, bones, _ in chains])
+        for c in bone_chains:
+            log('  %s: a cord of %d bones hangs from the hips (%d vertices)' % (c['name'], len(c['bones']), len(
+                c['vertices'])))
         # cloth Tekken 7 simulates: chains of bones like Lars's coat tails (cloth.py); a definition's CLOTH = False:
         # none
         cloths = cloth.find(paks, k, worn, log) if getattr(d, 'CLOTH', True) else []
@@ -1606,6 +1611,24 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     skel = skeleton.build(k['bones'], donor)
     weight_maps = {tag: skeleton.weight_map(k['bones'], skel['names'], lambda i, tag=tag: tag)[0]
                    for tag, _ in worn}
+    dangling = []
+    if source.game == 'tekken7':                 # what else hangs on the costume: pendants, cords, belt ends
+        falling = pendants.joints(paks, k, worn)
+        taken = [b for _, bones, _ in chains for b in bones] + [
+            b for part, root in getattr(d, 'HIDE', None) or () for b in hanging.find(k, part, root)] + [
+            b for c in cloth_chains for b in [c['parent']] + list(c['bones'])]
+        dangling = pendants.find(k, falling, taken)      # (what a cloth hangs from stays: Master Raven's ribbons' ends)
+    if dangling:
+        from . import wardrobe
+        after = sum(len(bones) for _, bones, _ in chains) + weapon_bones(weapons) + (
+            len(t7mesh.SkeletalMesh(load(paks, d.TIGER['mesh'])).skeleton['names']) if getattr(d, 'TIGER', None) else 0)
+        room = cloth.SKELETON - len(skel['names']) - after - sum(
+            len(c['bones']) for c in cloth_chains)
+        dangling, order, left = pendants.placed(k, falling, dangling, cloth_chains, len(skel['opt']), after, room,
+                                                wardrobe.source_of(d))
+        if left:
+            log('  hanging pieces left as they are modelled, for want of bones: %s' % ', '.join(
+                k['bones']['names'][c[0]].split('@')[0] for c in left))
     cloth_springs = None
     if chains:                                   # (what they keep out of: the body without them, in its clothes)
         s0 = k['prims'][0]
@@ -1624,9 +1647,13 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         body[np.concatenate([p['tris'].reshape(-1) for p in k['prims']])] = True
         for c in cloths + bone_chains:
             body[c['vertices']] = False
+        under = coat.skin(k, weight_maps, body)  # (the body the coats lie on)
         body = s0['pos'][body]
+        coat.choose(cloth_chains, [skel['names'][parent] for parent in parents])  # (which the port's own cloth moves)
         if standing is not None:                 # (resting outside the legs as the fighter stands)
-            turned, moved = cloth.settle(k, cloth_chains, skel, parents, standing, body,
+            swung = [i for i, c in enumerate(cloth_chains) if not c['hangs']]                 # (the title's)
+            turned, moved = cloth.settle(k, [cloth_chains[i] for i in swung], skel, [parents[i] for i in swung],
+                                         standing, body,
                                          (getattr(d, 'CLOTH_LEGS', None) or {}).get('settle', cloth.SETTLE_MARGIN))
             log('  cloth: %d links turned off the legs in the standing pose (%d vertices moved)' % (turned, moved))
         if stance8 is not None and any(c.get('floor') is not None for c in cloth_chains):
@@ -1635,7 +1662,16 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
             for root, heights in laid:
                 log('  %s: laid on the floor in the stance, its joints %s mm high (%d vertices moved)' % (
                     root, ' '.join('%.0f' % h for h in heights), moved))
+    if dangling:                                 # (posed once the cloth is; an Improved model's as the plain one's)
+        dangling_springs, turns, off_them = pendants.pose(k, skel, falling, dangling, weight_maps,
+                                                          cache['hung'] if improved else None)
+        if cache is not None:
+            cache['hung'] = turns
+        skel, made, hung_bones = pendants.append(k, skel, falling, dangling, weight_maps, cloth_chains,
+                                                 parents if cloth_chains else [], order, cloth.OPT_FIRST)
+    elif cloth_chains:
         skel, made = hanging.append_bones(skel, k, [c['bones'] for c in cloth_chains], parents, cloth.OPT_FIRST)
+    if cloth_chains:
         if improved:
             why = cloth_like.give(k, cloths, cloth_chains, cache['surfaces'], log)
             if why:
@@ -1650,11 +1686,21 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
             cloth.long_cloth(cloth_chains, d.TEKKEN8['long_cloth'])
         cloth_springs = dict(cloth_springs or {}, **cloth.springs(skel, made, cloth_chains, body,
                                                                        getattr(d, 'CLOTH_LEGS', None)))
+        drawn = np.zeros(len(s0['pos']), bool)
+        for c in cloths + bone_chains:
+            drawn[c['vertices']] = True
+        cloth_springs['coat'] = coat.block(skel, made, cloth_chains, under, coat.skin(k, weight_maps, drawn))
         log('  cloth: %d chains, %d bones (OPT %d..), %d capsules (%s), %d pairs, %d links between chains' % (
             len(made), sum(map(len, made)), cloth.OPT_FIRST, len(cloth_springs['capsules']),
             ', '.join('%s %s' % (skel['names'][b][4:], '/'.join('%.0f' % x for x in size))
                       for b, _, size in cloth_springs['capsules']),
             len(cloth_springs['pairs']), len(cloth_springs['links'])))
+    if dangling:                                 # ... and of what else hangs on the costume
+        cloth_springs = pendants.joined(cloth_springs, pendants.springs(skel, hung_bones, dangling_springs, off_them))
+        names = [k['bones']['names'][c[0]].split('@')[0] for c in dangling]
+        log('  hanging pieces: %s (%d bones, OPT %d..; laid down: %s)' % (
+            ', '.join(names), sum(map(len, dangling)), min(pendants.number(skel, bones[0]) for bones in hung_bones),
+            ', '.join(names[i] for i in sorted({i for i, _, _ in turns})) or 'none'))
     if chains:                                   # ... and the hair's and tails', after the cloth's (a garment of the
                                                  # body lists the extra bones before its own: wardrobe.piece_bones)
         parents = [int(weight_maps[part][k['bones']['parents'][bones[0]]]) for part, bones, _ in chains]
@@ -2143,11 +2189,17 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 scalp = scalp_colour() if name in scalps else None
                 if scalp is not None:
                     rgb = occlusion.hide(rgb, scalps[name], scalp)
+                shown = [p for p in prims if p['material'] == name]
+                lip = mouths.inner_lips(shown, [weight_maps[p['part']] for p in shown], skel['names'])
+                if lip is not None:
+                    rgb = occlusion.hide(rgb, lip, srgb_to_linear(mouths.INNER_LIP))
             elif kind == 'eye' and painted(eff):
                 iris[name] = eyes.iris_width(eff, source.game)
                 rgb = eyes.stored(rgb, source.game, iris[name], iris_tint.get(name))
             elif kind == 'mouth':                # TTT2's own mouths' brightness (mouths.py)
-                rgb = mouths.stored(rgb, mouths.kind(name, mat_paths))
+                shown = [p for p in prims if p['material'] == name]
+                rgb = mouths.stored(rgb, mouths.kind(name, mat_paths), mouths.surface(
+                    shown, [weight_maps[p['part']] for p in shown], skel['names']) if shown else None)
             elif kind == 'shade':
                 from ..tekken8 import bake as bake8
                 al = eyes.shade(al, max([bake8.iris_glow(materials.effective(mat_paths[p['material']], colours))

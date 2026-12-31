@@ -541,12 +541,25 @@ target_compile_features(select_grid_test PRIVATE cxx_std_20)
 target_compile_options(select_grid_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME select_grid_test COMMAND select_grid_test)
 
+# The picture that asks for the select and VS screens' fighters' shaders is drawn, whatever the title leaves out.
+add_executable(unseen_ask_test unseen_ask_test.cpp)
+target_include_directories(unseen_ask_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(unseen_ask_test PRIVATE cxx_std_20)
+target_compile_options(unseen_ask_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME unseen_ask_test COMMAND unseen_ask_test)
+
 # When the VS screen's models have the players, and that the fight gets them back.
 add_executable(versus_picture_test versus_picture_test.cpp)
 target_include_directories(versus_picture_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
 target_compile_features(versus_picture_test PRIVATE cxx_std_20)
 target_compile_options(versus_picture_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME versus_picture_test COMMAND versus_picture_test)
+
+add_executable(select_room_test select_room_test.cpp)
+target_include_directories(select_room_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(select_room_test PRIVATE cxx_std_20)
+target_compile_options(select_room_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME select_room_test COMMAND select_room_test)
 
 # An added fighter's play record (title/record_store.h): the port's own file per fighter code; made-up rows.
 add_executable(record_store_test record_store_test.cpp)
@@ -575,6 +588,13 @@ target_include_directories(round_call_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/s
 target_compile_features(round_call_test PRIVATE cxx_std_20)
 target_compile_options(round_call_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME round_call_test COMMAND round_call_test)
+
+# Added fighters' coats and skirts (title/coat.h); a made-up skirt round two legs.
+add_executable(coat_test coat_test.cpp)
+target_include_directories(coat_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(coat_test PRIVATE cxx_std_20)
+target_compile_options(coat_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME coat_test COMMAND coat_test)
 
 # Fades of a Tekken 8 fighter's summoned weapons (title/summon_fade.h); made-up values.
 add_executable(summon_fade_test summon_fade_test.cpp)

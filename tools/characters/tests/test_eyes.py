@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
-from ttt2char.convert import eyes, lashes, model, mouths               # noqa: E402
+from ttt2char.convert import eyes, lashes, model, mouths, occlusion    # noqa: E402
 from ttt2char.convert.srgb import linear_to_srgb, srgb_to_linear        # noqa: E402
 from ttt2char.tekken8 import bake                                       # noqa: E402
 
@@ -327,6 +327,99 @@ class Mouths(unittest.TestCase):
         out = self.luma(mouths.stored(srgb_to_linear(rgb).astype(np.float32), 'both'))
         self.assertAlmostEqual(float(out[0, 0]), mouths.TOP, 2)
         self.assertAlmostEqual(float(out[8, 0]), mouths.TOP / 2, delta=0.01)
+
+    @staticmethod
+    def sheet(corners, right, low, high, joint, turned=1):
+        """A square of a mouth's mesh: its corners (left low, right low, left high, right high) in mm, the band of the
+        texture on it (from the left to `right`, from `low` to `high`), its joint, and which way it looks (along z)."""
+        uv = np.array([(0, low), (right, low), (0, high), (right, high)], np.float64)
+        return dict(pos=np.array(corners, np.float64), nrm=np.tile([0.0, 0.0, 2.0 * turned], (4, 1)), uv=uv,
+                    tris=np.array([(0, 1, 2), (1, 3, 2)]), joints=np.tile([joint, 1], (4, 1)),
+                    weights=np.tile([1.0, 0.0], (4, 1)))
+
+    def test_both_on_the_mesh(self):
+        """With the mesh known its teeth, tongue, gums and cheeks each go to TTT2's level, by as much as the mesh shows:
+        flesh near a tooth that looks the tooth's way is gum, flesh as near that faces it is cheek."""
+        encoded = np.zeros((40, 32, 3), np.float32)
+        encoded[:8] = (0.7, 0.65, 0.6)                                  # teeth
+        encoded[8:16] = (0.6, 0.3, 0.3)                                 # the tongue
+        encoded[16:24] = (0.9, 0.45, 0.45)                              # the gums: brighter than the tongue
+        encoded[24:32] = (0.8, 0.4, 0.4)                                # the cheeks
+        encoded[32:] = (1.0, 0.0, 0.0)                                  # (a part no triangle shows)
+        names = ['Head', 'Jaw_Joint', 'Bero1_Joint', 'Bero2_Joint']
+        own = np.array([2, 0, 3])                                       # its game's joints: tongue, head, tongue
+
+        def square(y0, y1, z):
+            return [(0, y0, z), (70, y0, z), (0, y1, z), (70, y1, z)]
+        prims = [self.sheet(square(0, 10, 0), 1, 0, 0.2, 1), self.sheet(square(0, 10, -20), 1, 0.2, 0.4, 0),
+                 self.sheet(square(10, 40, 0), 1, 0.4, 0.6, 1), self.sheet(square(0, 40, 3), 1, 0.6, 0.8, 1, turned=-1)]
+        where = mouths.surface(prims, [own] * 4, names)
+        self.assertEqual((len(where['tris']), int(where['tris'].max())), (8, 15))
+        np.testing.assert_allclose(where['flesh'], [1] * 4 + [0] * 4 + [1] * 8)
+        np.testing.assert_allclose(np.linalg.norm(where['nrm'], axis=1), 1)
+        out = self.luma(mouths.stored(srgb_to_linear(encoded).astype(np.float32), 'both', where)).mean(1)
+        self.assertAlmostEqual(float(out[4]), mouths.TOP, 2)
+        self.assertAlmostEqual(float(out[12]), mouths.TONGUE, 2)
+        np.testing.assert_allclose(out[25:31], mouths.FLESH, atol=0.015)    # 3 mm before the teeth, and all of it dark
+        self.assertGreater(float(out[16]), mouths.GUM)                      # (2 mm from the teeth; it fades from there)
+        self.assertLess(float(out[16]), mouths.TOP)
+        self.assertTrue((np.diff(out[16:19]) < 0).all())
+        np.testing.assert_allclose(out[18:24], mouths.FLESH, atol=0.015)    # .. and beyond 7 mm it is as dark
+
+    def test_gums_of_other_mouths(self):
+        """The gum ends farther from the teeth in a wider mouth; it is no brighter against its teeth than its own game
+        paints it; without a tooth there is none."""
+        encoded = np.zeros((32, 32, 3), np.float32)
+        encoded[:8], encoded[8:] = (0.7, 0.65, 0.6), (0.3, 0.14, 0.14)      # teeth, and gums darker than TTT2's
+
+        def out(size, texture=encoded):
+            prims = [self.sheet(np.array([(0, y0, 0), (70, y0, 0), (0, y1, 0), (70, y1, 0)]) * size, 1, low, high, 0)
+                     for y0, y1, low, high in ((0, 10, 0, 0.25), (10, 40, 0.25, 1))]
+            where = mouths.surface(prims, [np.array([0, 1])] * 2, ['Head', 'Jaw_Joint'])
+            return self.luma(mouths.stored(srgb_to_linear(texture).astype(np.float32), 'both', where)).mean(1)
+        found = out(1.0)
+        np.testing.assert_allclose(out(3.0), found, atol=0.005)
+        most = float((encoded[8, 0] @ mouths.LUMA) * mouths.TOP / (encoded[0, 0] @ mouths.LUMA))
+        self.assertLess(most, mouths.GUM)
+        self.assertLess(float(found[8]), most + 0.005)
+        self.assertGreater(float(found[8]), 0.9 * most)
+        np.testing.assert_allclose(out(1.0, np.full_like(encoded, 0.4) * (1, 0.5, 0.5)), mouths.FLESH, atol=0.01)
+
+    def test_finer(self):
+        """Cut triangles cover the same ground once, all turned the same way, and take along what the corners have."""
+        corners = np.array([[(0, 0, 0), (9, 0, 0), (0, 9, 0)], [(20, 0, 0), (21, 0, 0), (20, 1, 0)]], np.float64)
+        corners = np.concatenate([corners, 3 * corners[:, :, :1] + corners[:, :, 1:2]], 2)
+        small = mouths._finer(corners, 2.0)
+        self.assertLessEqual(np.linalg.norm((small[:, [1, 2, 0]] - small)[:, :, :3], axis=2).max(), 2.0)
+        turned = np.cross(small[:, 1, :3] - small[:, 0, :3], small[:, 2, :3] - small[:, 0, :3])[:, 2]
+        self.assertGreater(turned.min(), 0)
+        self.assertAlmostEqual(turned.sum() / 2, 41)
+        np.testing.assert_allclose(small[:, :, 3], 3 * small[:, :, 0] + small[:, :, 1], atol=1e-9)
+
+    def test_inner_lips(self):
+        """The skin that looks back behind the lips is found, also where it hangs on the head; other skin that looks back
+        is not, and hide() draws it no brighter than TTT2's."""
+        names = ['Head', 'cha:M_LipU_Joint', 'cha:M_LipD_Joint']
+        # a strip two vertices wide from the lip's front inwards: how far forward its normal looks, where it is, whether
+        # it hangs on the lip (its innermost row is the head's); then a triangle of the head's back, joined to nothing
+        rows = [(1.0, 10, 1), (0.5, 9, 1), (0.0, 8, 1), (-0.6, 6, 1), (-1.0, 3, 0)]
+        ahead, z, lip = np.array([r for r in rows for _ in range(2)] + [(-1.0, -30, 0)] * 3).T
+        x, y = np.array([(0, 0), (5, 0)] * len(rows) + [(0, 0), (5, 0), (0, 5)], np.float64).T
+        first = np.arange(0, 2 * len(rows) - 2, 2)[:, None]
+        skin = dict(pos=np.c_[x, y, z], nrm=np.c_[0 * x, np.sqrt(1 - ahead ** 2), ahead],
+                    tris=np.concatenate([first + (0, 1, 2), first + (1, 3, 2), [(10, 11, 12)]]),
+                    uv=np.c_[x / 5, np.r_[np.repeat(np.arange(5), 2) / 6, 0.9, 0.9, 1.0]],
+                    joints=np.tile([0, 1], (len(x), 1)), weights=np.c_[1 - lip, lip])
+        own = np.array([0, 1])
+        found = mouths.inner_lips([skin], [own], names)
+        np.testing.assert_allclose(found['scale'][[0, 2, 6, 8]], [1, 1, 0, 0])
+        self.assertTrue(0 < found['scale'][4] < 1)
+        np.testing.assert_allclose(found['scale'][10:], 1)
+        face = np.full((32, 32, 3), 0.6, np.float32)
+        out = occlusion.hide(face, found, srgb_to_linear(mouths.INNER_LIP))
+        self.assertAlmostEqual(float(out[1, 16, 0]), 0.6, 3)
+        np.testing.assert_allclose(linear_to_srgb(out)[19, 16], mouths.INNER_LIP, atol=0.01)
+        self.assertIsNone(mouths.inner_lips([dict(skin, weights=np.zeros((len(x), 2)))], [own], names))
 
 
 if __name__ == '__main__':

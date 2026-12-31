@@ -305,7 +305,7 @@ void select_try(PPCContext& ctx, uint8_t* base, uint32_t scene, uint32_t token) 
     const uint32_t commands = ld(scene + 16);
     if (commands == 0 || ld(scene + 124) != 0 || ld(commands + 28) != 0) return;
     const PPCContext before = ctx;
-    mark(ctx, base, commands, gpu::kUnseenSelect, token);
+    if (mark(ctx, base, commands, gpu::kUnseenSelect, token)) select_models::tried(token);
     ctx = before;
 }
 void next_match() {

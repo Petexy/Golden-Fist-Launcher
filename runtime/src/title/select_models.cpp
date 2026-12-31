@@ -33,7 +33,9 @@
 #include "title/select_models.h"
 
 #include "title/select_light.h"
+#include "title/select_room.h"
 #include "title/select_voice.h"
+#include "title/unseen_ask.h"
 #include "title/versus_picture.h"
 
 #include "cafe/export.h"
@@ -54,6 +56,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -70,6 +73,7 @@ constexpr uint32_t kSystem = 0x1084FEBC;    // +16 the random numbers' state, +7
 constexpr uint32_t kSituation = 0x108A3C00; // the situation's kind
 constexpr uint32_t kSprings = 0x107AB0CC;  // -> +560 whether hair and clothes swing (a byte: a fight's frame says so each time)
 constexpr uint32_t kCustomize = 27;
+constexpr uint32_t kMatchObject = 0x10872CB8; // -> +208 the fade over the whole picture, its +20 1 while it runs
 constexpr uint32_t kNoRecord = 139;
 constexpr uint32_t kModeManager = 0x06ECB1B0, kTeamBattle = 14; // (the function that gives it: +444 the mode)
 constexpr uint32_t kNoScene = 59, kScene = 4; // what the title draws of a picture: all but the 3D scene; that
@@ -81,6 +85,7 @@ constexpr uint32_t kX = 0, kZ = 8, kFaces = 12, kFloor = 72, kId = 84, kRecord =
                    kBends = 916, kFlags = 928, kMoreFlags = 932, kShown = 996, kRaised = 1776, kBlend = 2992, kColour = 7840, kHisSprings = 7932;
 constexpr uint32_t kHeadTurn = 13248; // a model's: how far Mokujin's head is turned round (sub_069DCD44); made of what was there, not always a number
 constexpr uint32_t kStance = 0x8001; // a move by its alias
+constexpr uint32_t kHead = 5; // of his bones
 // A camera's.
 constexpr uint32_t kEye = 0x10, kTarget = 0x20, kUp = 0x30, kNear = 0x40, kFar = 0x44, kFov = 0x48, kAspect = 0x50;
 
@@ -89,6 +94,13 @@ constexpr uint32_t kArts[4] = {0x105311BC, 0x105311D0, 0x10531128, 0x1053113C}, 
 
 constexpr int kInto = 36; // frames from one move into the next (what he shows himself with, his stance): his body's turn as well
 
+// A bone's place and turn (three rows), or how one goes from one to another.
+using Place3 = std::array<float, 12>;
+// A pose he was placed by: the bones all fighters have, in the world.
+struct Pose {
+    bool shows = false; // (of what he shows himself with, else of his stance)
+    std::vector<Place3> bones;
+};
 struct Slot {
     uint32_t record = kNoRecord;
     bool placed = false;
@@ -109,37 +121,46 @@ struct Slot {
     float off[2] = {};        // where his chest is from the player (x, z), followed slowly
     float chest[3] = {}, heads = 0; // ... and in the picture before (x, z, y), and the way it pointed
     float stood = 0;          // how much higher he stood in the move he comes from, at its end
-    uint32_t name = 0;        // the clip of his name, where the movie has it across, and where it was put
-    float name_at = 0, name_put = 0;
+    float over = 0;           // how far his head is from his place in his stance (x)
+    std::array<float, 8> name_at{}, name_put{}; // where the movie has each part of his name's clip across (by depth), and where it was put
+    float name_box[2] = {}, name_from = 0; // the name's picture across as the movie made it, and where the part was then
+    float name_goes = 0;                   // how far outwards it goes from there
     uint32_t tried = 0; // the picture that asked for his shaders
     int waited = 0;     // frames he stayed unseen longer, until they were there
+    std::vector<Pose> poses; // the ones he was placed by, until his skin is there to be posed with them
+    select_room::Shape stands, shows; // the room he takes in his stance, and while he shows himself
+    std::array<float, 2> at{}, goes{}, from_at{}; // the place his chest is at (x, z), the one it is to be at, and the one it goes there from
+    int moves = kInto;  // frames since then
 };
 
-// Where the first and the second of a team stand: how far from the middle
-// (of the distance to the camera) and how far behind the front (mm). And
-// how far each name goes outwards from where it is over the art (of 1280).
-struct Place {
-    float across, z;
-};
-constexpr Place kPlaces[2] = {{0.086f, 0}, {0.188f, -700}};
-constexpr float kNames[2] = {60, 0}, kVersusNames[2] = {20, 10};
-constexpr float kEyeAt[3] = {0, 1290, 5200}, kLooksAt[3] = {0, 1165, 0}, kLens = 28.8f; // (the lens: degrees across the picture)
+// The camera; where they stand is worked out for each four (select_room.h).
+constexpr float kEyeAt[3] = {0, 1247, 5824}, kLooksAt[3] = {0, 1107, 0}, kLens = 28.8f; // (the lens: degrees across the picture)
+constexpr select_room::Picture kPicture{kEyeAt[2], 0.25676f * kEyeAt[2]};
+// Nobody's eyes are higher in the picture than this, by slot (of 720 from the
+// top): under the names, and over player 1's second is the player's plate too.
+constexpr float kEyesAt[4] = {118, 118, 145, 118};
+// The VS screen's names (of 1280): how far in their pictures the letters begin,
+// and how far from the picture's middle those of a first and a second are.
+constexpr float kNameEdge = 13, kNamesAt[2] = {143, 411};
 constexpr int kHidden = 20;  // frames a fighter moves unseen first: his hair and clothes come to rest
 // .. and in one of them he is drawn as he will be, in a picture that is not shown: the traced light's shaders take the driver
 // half a second to two the first time, and they are made beside the game, with his art still there. (At most so long.)
-constexpr int kTries = 2, kLongestWait = 300;
+constexpr int kTries = 2, kLongestWait = 300, kMeasured = 8;
 constexpr float kMoves = 300; // how far hands and feet go in a gesture, at least (mm)
 constexpr uint32_t kPoses = 45; // frames more that one of kPicked holds his pose (his game has some stand so for seven seconds)
 constexpr uint32_t kStrikes = 96; // frames of a pose without one: into it, and there for a second
 constexpr int kSeen = 10;         // ... and the frames he is seen in his stance before
+constexpr uint32_t kThroughShows = 16; // poses of what he shows himself with that are looked at for the room it takes
+constexpr uint32_t kBody = 138; // the bones all fighters have; after them hair, clothes and what they carry
 constexpr float kFlash = 12; // frames a fighter comes out of the white
 constexpr float kArtFades = 12; // ... and his art fades
 
 Slot g_slots[4];
 uint32_t g_movie = 0; // the screen's movie: its task
+bool g_art_there[2] = {}, g_beside_art[2] = {}; // by side: the second's art is there; .. and stands beside a first whose partner is still being chosen
 int g_runs = 0;       // draws until the scene is off: the screen's frames keep it on
 std::atomic<bool> g_scene{false};
-std::atomic<uint32_t> g_trying{0}; // (this picture's number, where it is such a one)
+UnseenAsk g_ask; // (the picture that asks for shaders)
 
 // The player's choice (display.ini's select_models), or TTT2_SELECT_MODELS (0 or 1) in its place. The game's Options
 // change it while the game runs: off, the scene of the select screen before must not stay.
@@ -335,14 +356,27 @@ void plain_pose(PPCContext& ctx, uint32_t slot, uint32_t player) {
 }
 
 // His pose, his head and eyes turned to `target`. The title turns them to
-// the opponent, in moves that allow it.
+// the opponent, in moves that allow it, and not at all while the opponent's
+// model is not there: the first one picked is his own until then, but for
+// what he shows himself with. The head's target is asked for (sub_03C7A600),
+// the eyes' is read from the opponent's head itself: with him further to the
+// front they looked past the head's target, towards the camera. So his head
+// is there for as long as the pose is made.
 void pose(PPCContext& ctx, uint32_t slot, uint32_t player, const float target[3]) {
-    const uint32_t move = ld(player + kMove), allows = move ? ld(move + 92) : 0, flags = ld(player + kFlags), more = ld(player + kMoreFlags);
+    const uint32_t move = ld(player + kMove), allows = move ? ld(move + 92) : 0, flags = ld(player + kFlags), more = ld(player + kMoreFlags), opponent = ld(player + kOpponent);
+    const bool there = call(ctx, 0x065D10FC, {ld(kModels), slot ^ 1u}) != 0, alone = !g_slots[slot].clip && !there;
+    if (alone) st(player + kOpponent, player);
     if (move) st(move + 92, allows | 0x20);
     st(player + kFlags, flags | 0x20000000), st(player + kMoreFlags, more | 0x200);
+    const uint32_t skeleton = there && opponent ? call(ctx, 0x04E1A4C8, {opponent}) : 0, bones = skeleton && ld(skeleton + 52) > kHead ? ld(skeleton + 32) : 0;
+    const uint32_t his_head = bones + 144 * kHead + 112;
+    float head[3] = {};
+    for (uint32_t i = 0; bones && i < 3; ++i) head[i] = ldf(his_head + 4 * i), stf(his_head + 4 * i, target[i]);
     g_target = target;
     plain_pose(ctx, slot, player);
     g_target = nullptr;
+    for (uint32_t i = 0; bones && i < 3; ++i) stf(his_head + 4 * i, head[i]);
+    if (alone) st(player + kOpponent, opponent);
     if (move) st(move + 92, allows);
     st(player + kFlags, flags), st(player + kMoreFlags, more);
 }
@@ -359,7 +393,9 @@ bool busy() {
 struct Bone {
     float at[3], axis[3];
 };
-constexpr uint32_t kChest = 3, kHead = 5, kShoulders[2] = {7, 11};
+constexpr uint32_t kChest = 3, kShoulders[2] = {7, 11};
+constexpr uint32_t kEyes[2] = {113, 116};
+constexpr uint32_t kHands[2] = {9, 13}, kFingers[2] = {75, 104}; // (from .. to)
 constexpr uint32_t kEnds[5] = {kHead, 9, 13, 16, 20}; // (.. his hands and feet)
 Bone bone(PPCContext& ctx, uint32_t player, uint32_t which) {
     const uint32_t skeleton = call(ctx, 0x04E1A4C8, {player}), world = skeleton ? ld(skeleton + 32) + 144 * which + 64 : 0;
@@ -371,7 +407,7 @@ Bone bone(PPCContext& ctx, uint32_t player, uint32_t which) {
 float smooth(float t) { return t * t * (3 - 2 * t); }
 
 // Where the player is (his chest is to be at `where`).
-void put(PPCContext& ctx, uint32_t player, const Slot& s, const float (&where)[2]) {
+void put(PPCContext& ctx, uint32_t player, const Slot& s, const std::array<float, 2>& where) {
     const uint32_t matrix = call(ctx, 0x04E18390, {player});
     for (uint32_t i : {0u, 1u}) stf(player + 8 * i, where[i] - s.off[i]), stf(matrix + 48 + 8 * i, where[i] - s.off[i]);
 }
@@ -394,7 +430,7 @@ void turn(uint32_t player, const Slot& s) { // his body, by what `turned` says
 // fight never comes out of: here it takes kInto, soft at both ends. The way
 // a move has gone, risen and turned him is over with it: he stays where his
 // chest was, as high, and turned as it was.
-void blended_pose(PPCContext& ctx, uint32_t slot, uint32_t player, const float target[3], int into, const float (&where)[2]) {
+void blended_pose(PPCContext& ctx, uint32_t slot, uint32_t player, const float target[3], int into, const std::array<float, 2>& where) {
     if (into == 0) return pose(ctx, slot, player, target);
     constexpr uint32_t kKind = kBlend + 24, kFrames = kBlend + 60, kFramesLeft = kBlend + 68, kLeft = kBlend + 72; // (kLeft, kFrames + 4: 4096 a frame)
     const uint32_t move = ld(player + kMove), how = ld(move + 92);
@@ -439,7 +475,12 @@ void blended_pose(PPCContext& ctx, uint32_t slot, uint32_t player, const float t
 // how far apart the shoulders are.
 struct Seen {
     float chest = 0, head = 0, off[2] = {}, shoulders = 0;
+    float eyes = 0, over = 0; // (on average: how high his eyes are; of his stance, how far his head is from his place across)
 };
+float eyes_of(PPCContext& ctx, uint32_t player) { // (some have none where they could be: animals, a log)
+    const float head = bone(ctx, player, kHead).at[1], over = (bone(ctx, player, kEyes[0]).at[1] + bone(ctx, player, kEyes[1]).at[1]) / 2 - head;
+    return head + (over > 0 && over < 250 ? over : 100);
+}
 // Those whose hair, wings or spikes are broader than their shoulders, by id: Ogre, True Ogre, Azazel.
 constexpr std::pair<uint32_t, float> kBroader[] = {{54, 720.0f}, {41, 1150.0f}, {86, 1750.0f}};
 
@@ -454,13 +495,264 @@ Seen seen(PPCContext& ctx, uint32_t slot, uint32_t player, uint32_t from, uint32
         const Bone chest = bone(ctx, player, kChest);
         const float length = std::max(0.001f, std::hypot(chest.axis[0], chest.axis[2]));
         x -= chest.axis[0] / length, z -= chest.axis[2] / length;
-        r.head = std::max(r.head, bone(ctx, player, kHead).at[1]);
+        r.head = std::max(r.head, bone(ctx, player, kHead).at[1]), r.eyes += eyes_of(ctx, player) / 5;
         const Bone left = bone(ctx, player, kShoulders[0]), right = bone(ctx, player, kShoulders[1]);
         r.shoulders = std::max(r.shoulders, std::hypot(left.at[0] - right.at[0], left.at[1] - right.at[1], left.at[2] - right.at[2]));
         if (i == 0) r.off[0] = chest.at[0] - ldf(player + kX), r.off[1] = chest.at[2] - ldf(player + kZ);
     }
     st(player + kTime, time), st(player + kTime + 4, time2);
     r.chest = std::atan2(x, z);
+    return r;
+}
+
+// Where he is measured: the place of the fighter in `slot` when there is room enough (x, z).
+std::array<float, 2> usual_place(uint32_t slot) {
+    const float z = slot >> 1 ? select_room::kBehind : 0;
+    return {(slot & 1 ? 1.0f : -1.0f) * (slot >> 1 ? select_room::kSecond : select_room::kFirst[0]) * kPicture.wide(z), z};
+}
+
+// How far down the picture (of 720) something `high` over the floor is at `z`.
+float picture_y(float high, float z) {
+    const float middle = kEyeAt[1] - (kEyeAt[1] - kLooksAt[1]) * (kEyeAt[2] - z) / kEyeAt[2]; // (how high the picture's middle is there)
+    return 360 - 640 * (high - middle) / kPicture.wide(z);
+}
+
+// What the one in `slot` looks at from `at`: 0 the camera, 1 the other team
+// (from his usual place: from further back the same point is nearly where the
+// camera is).
+std::array<float, 3> looks_to(uint32_t slot, const std::array<float, 2>& at, float looks) {
+    constexpr float kAway[2] = {3000, 300}; // (the other team: how far across, and before the middle)
+    const std::array<float, 2> usual = usual_place(slot);
+    const float side = slot & 1 ? 1.0f : -1.0f, camera_way = std::atan2(kEyeAt[0] - at[0], kEyeAt[2] - at[1]), away = std::atan2(-side * kAway[0] - usual[0], kAway[1] - usual[1]);
+    const float way = camera_way + (away - camera_way) * looks;
+    return {at[0] + 4000 * std::sin(way), kEyeAt[1] + 210 * looks, at[1] + 4000 * std::cos(way)};
+}
+
+// ---- the room he takes
+
+// His skin: the title has a fighter's meshes in one buffer, as they were
+// modelled, with four bones to each vertex. Of 30000 to 80000 as many are
+// taken as are 4 cm apart.
+struct Point {
+    float at[3], weights[4];
+    uint32_t bones[4];
+};
+std::vector<Point> skin(PPCContext& ctx, uint32_t slot, uint32_t player) {
+    constexpr uint32_t kDrawn = 0x108517E4, kMost = 200000, kEach = 3264; // (-> all that is drawn: +48 pairs of an id and what it is; the most vertices; a fighter among the models)
+    const auto at = [](uint32_t where) { return where >= 0x10000000 && guest_memory_committed(where, 4) ? ld(where) : 0; };
+    const uint32_t skeleton = call(ctx, 0x04E1A4C8, {player}), bones = skeleton ? ld(skeleton + 52) : 0;
+    const uint32_t drawn = at(kDrawn), id = at(at(kModels) + kEach * slot + 512);
+    uint32_t his = 0;
+    for (uint32_t i = 0; i < 32 && his == 0; ++i)
+        if (at(drawn + 48 + 8 * i) == id) his = at(drawn + 52 + 8 * i);
+    const uint32_t model = at(at(his) + 48), buffer = at(model + 40), head = at(model + 20);
+    const uint32_t bytes = at(buffer + 16), data = at(buffer + 24), polygons = at(head + 16), records = at(head + 20);
+    std::vector<Point> points;
+    if (!buffer || !head || polygons > 2000 || !guest_memory_committed(records, 72 * std::max(polygons, 1u)) || data < 0x10000000 || !guest_memory_committed(data, std::max(bytes, 1u))) return points;
+    std::unordered_set<uint64_t> cells;
+    cells.reserve(8192), points.reserve(4096);
+    for (uint32_t i = 0; i < polygons; ++i) {
+        const uint32_t record = records + 72 * i, from = ld(record + 8), count = ld(record + 52), kind = ld(record + 56) >> 16;
+        const uint32_t size = kind == 0x14 ? 96 : kind == 0x12 ? 64 : 0; // (with the directions of a relief on it, or without)
+        if (size == 0 || count > kMost || from > bytes || count * size > bytes - from) continue;
+        for (uint32_t k = 0; k < count; ++k) {
+            const uint32_t vertex = data + from + size * k, influence = vertex + size - 32;
+            Point p;
+            uint64_t cell = 0;
+            for (uint32_t c = 0; c < 3; ++c) p.at[c] = ldf(vertex + 4 * c), cell = cell << 10 | (static_cast<uint32_t>(p.at[c] / 40 + 512) & 1023);
+            uint32_t strongest = 0;
+            bool fits = true;
+            for (uint32_t w = 0; w < 4; ++w) {
+                p.bones[w] = ld(influence + 4 * w), p.weights[w] = ldf(influence + 16 + 4 * w);
+                fits = fits && p.bones[w] < bones;
+                if (p.weights[w] > p.weights[strongest]) strongest = w;
+            }
+            if (fits && cells.insert(cell << 16 | p.bones[strongest]).second) points.push_back(p);
+        }
+    }
+    return points;
+}
+
+// The skeleton's tables: a record a bone (144 bytes: its place on its parent,
+// then in the world), from as it was modelled to the bone, and the parents.
+struct Skeleton {
+    uint32_t records = 0, modelled = 0, parents = 0, count = 0;
+};
+Skeleton skeleton_of(PPCContext& ctx, uint32_t player) {
+    const uint32_t at = call(ctx, 0x04E1A4C8, {player}), file = at ? ld(at + 16) : 0;
+    if (!file || !ld(at + 32) || !ld(at + 36) || ld(at + 52) < kBody || ld(at + 52) > 1024) return {};
+    return {ld(at + 32), ld(at + 36), file + 64, ld(at + 52)};
+}
+// (of a matrix of 4 x 4)
+Place3 place3(uint32_t matrix) {
+    Place3 m;
+    for (uint32_t r = 0; r < 4; ++r)
+        for (uint32_t c = 0; c < 3; ++c) m[3 * r + c] = ldf(matrix + 16 * r + 4 * c);
+    return m;
+}
+// First `a`, then `b`.
+Place3 then(const Place3& a, const Place3& b) {
+    Place3 m;
+    for (uint32_t r = 0; r < 4; ++r)
+        for (uint32_t c = 0; c < 3; ++c) m[3 * r + c] = a[3 * r] * b[c] + a[3 * r + 1] * b[3 + c] + a[3 * r + 2] * b[6 + c] + (r == 3 ? b[9 + c] : 0);
+    return m;
+}
+
+// His pose now, for when his skin is there.
+void keep_pose(PPCContext& ctx, uint32_t player, Slot& s, bool shows) {
+    const Skeleton skeleton = skeleton_of(ctx, player);
+    if (skeleton.count == 0) return;
+    Pose& pose = s.poses.emplace_back(Pose{shows, std::vector<Place3>(kBody)});
+    for (uint32_t b = 0; b < kBody; ++b) pose.bones[b] = place3(skeleton.records + 144 * b + 64);
+}
+
+// The way what hangs on bone `on` goes when that goes from `is` to `poses`:
+// hair and cloth hang down as before and turn with him about the vertical
+// only; what is `fixed` to it (in his hand) turns as it does.
+Place3 hangs(const Place3& is, const Place3& poses, const Place3& root, const Place3& on_it, bool fixed) {
+    float turn[9]; // from the one to the other
+    for (uint32_t r = 0; r < 3; ++r)
+        for (uint32_t c = 0; c < 3; ++c) turn[3 * r + c] = is[r] * poses[c] + is[3 + r] * poses[3 + c] + is[6 + r] * poses[6 + c];
+    if (!fixed) {
+        const float yaw = std::atan2(turn[6] - turn[2], turn[0] + turn[8]), co = std::cos(yaw), si = std::sin(yaw);
+        const float upright[9] = {co, 0, -si, 0, 1, 0, si, 0, co};
+        std::copy_n(upright, 9, turn);
+    }
+    Place3 way;
+    std::copy_n(turn, 9, way.begin());
+    for (uint32_t c = 0; c < 3; ++c) {
+        const float to = on_it[9] * poses[c] + on_it[10] * poses[3 + c] + on_it[11] * poses[6 + c] + poses[9 + c];
+        way[9 + c] = to - (root[9] * turn[c] + root[10] * turn[3 + c] + root[11] * turn[6 + c]);
+    }
+    return way;
+}
+
+// His hair and clothes begin at rest where he stands now, over a floor at 0
+// (the fight's own set-up does this: 20 steps in one, in CUSTOMIZE too).
+void rests(PPCContext& ctx, uint32_t player) {
+    const uint32_t springs = ld(player + kHisSprings);
+    call(ctx, 0x05E4AD34, {springs, 20});
+    call(ctx, 0x05E4AC4C, {springs});
+    PPCContext floor = ctx;
+    floor.f[1] = {0, 0};
+    call(floor, 0x05E4AE24, {springs});
+}
+
+// The room he takes, from the poses kept. Some frames after he was placed the
+// title has his skin (it is made for the first picture he is drawn for), his
+// hair and clothes hang as they do, and what he does not carry just now, a
+// sword or his wings, is put away.
+bool takes_room(PPCContext& ctx, uint32_t slot, uint32_t player, Slot& s) {
+    const Skeleton skeleton = skeleton_of(ctx, player);
+    const std::vector<Point> points = skin(ctx, slot, player);
+    if (skeleton.count == 0 || points.empty()) return false;
+    std::vector<Place3> is(skeleton.count), modelled(skeleton.count), moves(skeleton.count);
+    std::vector<uint32_t> root(skeleton.count); // of what is no part of the body: the bone that hangs on it
+    std::vector<bool> there(skeleton.count);    // (what is not to be seen just now is made small to nothing)
+    for (uint32_t b = 0; b < skeleton.count; ++b) {
+        is[b] = place3(skeleton.records + 144 * b + 64), modelled[b] = place3(skeleton.modelled + 64 * b);
+        const uint32_t on = ld(skeleton.parents + 4 * b);
+        root[b] = b >= kBody && on >= kBody && on < b ? root[on] : b;
+        there[b] = is[b][0] * is[b][0] + is[b][1] * is[b][1] + is[b][2] * is[b][2] > 0.04f && (b < kBody || on < b);
+    }
+    for (const Pose& pose : s.poses) {
+        for (uint32_t b = 0; b < skeleton.count; ++b) {
+            if (b < kBody) {
+                moves[b] = then(modelled[b], pose.bones[b]);
+                continue;
+            }
+            const uint32_t r = root[b], on = std::min(ld(skeleton.parents + 4 * r), kBody - 1);
+            const bool fixed = on == kHands[0] || on == kHands[1] || (on >= kFingers[0] && on <= kFingers[1]);
+            moves[b] = then(then(modelled[b], is[b]), hangs(is[on], pose.bones[on], is[r], place3(skeleton.records + 144 * r), fixed));
+        }
+        const Place3& chest = pose.bones[kChest];
+        for (const Point& p : points) {
+            float q[3] = {};
+            bool seen = true;
+            for (uint32_t w = 0; w < 4; ++w) {
+                if (p.weights[w] <= 0 || p.bones[w] >= moves.size()) continue;
+                seen = seen && (there[p.bones[w]] || p.weights[w] < 0.5f);
+                const Place3& m = moves[p.bones[w]];
+                for (uint32_t c = 0; c < 3; ++c) q[c] += p.weights[w] * (p.at[0] * m[c] + p.at[1] * m[3 + c] + p.at[2] * m[6 + c] + m[9 + c]);
+            }
+            if (seen) (pose.shows ? s.shows : s.stands).add((slot & 1 ? -1.0f : 1.0f) * (q[0] - chest[9]), q[1], q[2] - chest[11]);
+        }
+    }
+    if (!s.shows.empty()) s.shows.add(s.stands); // (he goes into it from there)
+    s.poses = {};
+    return true;
+}
+
+// Everybody's place, for those who are there: a new one is put there, the
+// others go. The one who shows himself has a place of his own meanwhile.
+void arrange() {
+    select_room::Four four;
+    for (uint32_t slot = 0; slot < 4; ++slot)
+        if (const Slot& s = g_slots[slot]; s.placed) four[slot] = {&s.stands, s.back, s.up, slot < 2 && g_beside_art[slot]};
+    select_room::Places to = select_room::places(four, kPicture);
+    for (uint32_t slot = 0; slot < 4; ++slot)
+        if (const Slot& s = g_slots[slot]; s.placed && s.clip) {
+            four[slot].shape = &s.shows;
+            to[slot] = select_room::shows_at(four, to, slot, kPicture);
+        }
+    select_room::make_room(four, to, select_room::kBackwards, kPicture);
+    for (uint32_t slot = 0; slot < 4; ++slot) {
+        Slot& s = g_slots[slot];
+        if (!s.placed) continue;
+        const select_room::Place p = to[slot];
+        const std::array<float, 2> goes = {slot & 1 ? p.x : -p.x, p.z};
+        if (s.frames < kHidden) s.at = goes, s.moves = kInto;
+        else if (goes != s.goes) s.from_at = s.at, s.moves = 0;
+        s.goes = goes;
+        if (trace()) std::fprintf(stderr, "ttt2: select models: slot %u, fighter place %.0f %.0f%s; reaches %.0f\n", slot, static_cast<double>(p.x), static_cast<double>(p.z), s.clip ? " (shows himself)" : "", static_cast<double>(s.stands.reach()));
+    }
+}
+
+// His stance as it will be seen, looking at the other team: how far his body
+// has to be turned for that, his chest `least` to `most` towards them (radians
+// off the camera). The title's look turns more than head and eyes: the upper
+// body goes with them, by up to 40 degrees and over half a second; and a
+// move's first poses are a blend with what he did before. So he looks at them
+// here until nothing changes any more, all through the stance, and is turned
+// by what is missing, until nothing is. It is left so: he is seen looking at
+// them.
+Seen settle(PPCContext& ctx, uint32_t slot, uint32_t player, Slot& s, float least, float most) {
+    constexpr uint32_t kSettles = 30, kThrough = 12, kPasses = 5;
+    constexpr float kEnough = 0.05f;
+    const std::array<float, 2> at = usual_place(slot);
+    const std::array<float, 3> target = looks_to(slot, at, 1);
+    const float middle = slot & 1 ? -1.0f : 1.0f; // (the way to the picture's middle)
+    const uint32_t move = ld(player + kMove), length = std::max(2u, move ? ld(move + 60) : 2u), time = ld(player + kTime), time2 = ld(player + kTime + 4);
+    Seen r;
+    s.turned = wrapped((slot & 1 ? 0.44f : 2.32f) - static_cast<float>(s.yaw) / 10430.378f); // (to begin with: a chest is some 80 degrees from the way its fighter faces)
+    for (uint32_t pass = 1; pass <= kPasses; ++pass) {
+        turn(player, s);
+        put(ctx, player, s, at);
+        float x = 0, z = 0;
+        r = {};
+        s.poses.clear();
+        for (uint32_t i = 0; i < kSettles + kThrough; ++i) {
+            const float frame = i < kSettles ? 1.0f : 1.0f + static_cast<float>((length - 1) * (i - kSettles)) / kThrough;
+            stf(player + kTime, frame), stf(player + kTime + 4, frame);
+            pose(ctx, slot, player, target.data());
+            if (i < kSettles) continue;
+            keep_pose(ctx, player, s, false);
+            const Bone chest = bone(ctx, player, kChest), left = bone(ctx, player, kShoulders[0]), right = bone(ctx, player, kShoulders[1]);
+            const float across = std::max(0.001f, std::hypot(chest.axis[0], chest.axis[2]));
+            x -= chest.axis[0] / across, z -= chest.axis[2] / across;
+            r.head = std::max(r.head, bone(ctx, player, kHead).at[1]);
+            r.shoulders = std::max(r.shoulders, std::hypot(left.at[0] - right.at[0], left.at[1] - right.at[1], left.at[2] - right.at[2]));
+            if (i == kSettles) r.off[0] = chest.at[0] - ldf(player + kX), r.off[1] = chest.at[2] - ldf(player + kZ);
+            r.eyes += eyes_of(ctx, player) / kThrough, r.over += (bone(ctx, player, kHead).at[0] - at[0]) / kThrough;
+        }
+        r.chest = std::atan2(x, z);
+        if (trace()) std::fprintf(stderr, "ttt2: select models: slot %u, fighter %u: turned %.0f, chest %.0f\n", slot, ld(player + kId), static_cast<double>(s.turned) * 57.3, static_cast<double>(r.chest) * 57.3);
+        std::copy(r.off, r.off + 2, s.off);
+        const float lacks = middle * std::clamp(middle * r.chest, least, most) - r.chest;
+        if (std::fabs(lacks) < kEnough) break;
+        if (pass < kPasses) s.turned = wrapped(s.turned + lacks);
+    }
+    st(player + kTime, time), st(player + kTime + 4, time2);
     return r;
 }
 
@@ -566,21 +858,18 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player, bool shows_himself) 
             stf(model + kHeadTurn, 0);
         }
     call(ctx, 0x03BF7DC4, {player});
-    // His hair and clothes begin at rest where he stands now, over a floor at
-    // 0 (the fight's own set-up does this: 20 steps in one, in CUSTOMIZE too).
-    const uint32_t springs = ld(player + kHisSprings);
-    call(ctx, 0x05E4AD34, {springs, 20});
-    call(ctx, 0x05E4AC4C, {springs});
-    PPCContext floor = ctx;
-    floor.f[1] = {0, 0};
-    call(floor, 0x05E4AE24, {springs});
+    rests(ctx, player);
     if (const uint32_t id = ld(player + kId); id == kMokujin || id == kCombot) call(ctx, 0x065DACBC, {ld(kModels), slot});
     s.yaw = static_cast<int16_t>(ppc::ld16(guest_base(), player + kYaw));
     run(ctx, player);
     keep_facing(ctx, player, s.facing, true);
-    const Seen stance = seen(ctx, slot, player, 1, 30);
+    const Seen stance = settle(ctx, slot, player, s, 0.85f, 1.15f);
+    s.turn[1] = s.turned;
     const Joints stands = joints(ctx, player);
+    if (shows_himself) call(ctx, 0x03BF7DC4, {player}), s.turned = 0, turn(player, s);
     Seen shows = stance;
+    const float middle = slot & 1 ? -1.0f : 1.0f; // (the way to the picture's middle)
+    const uint32_t matrix = call(ctx, 0x04E18390, {player});
     const auto start = [&](uint32_t move) {
         start_move(ctx, player, move ? move_number(player, move) : kStance);
         run(ctx, player);
@@ -607,16 +896,21 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player, bool shows_himself) 
             start(s.clip);
             shows = seen(ctx, slot, player, taunts && !s.picked ? s.from : s.to - 1, s.to); // (of the others: the pose he comes to)
             if (taunts) select_voice::taunt(slot, s.clip, static_cast<int>(s.from) - kHidden); // (the intro's are silent)
+            s.turned = s.turn[0] = wrapped(s.picked ? -std::atan2(ldf(matrix + 32), ldf(matrix + 40)) : middle * 0.3f - shows.chest);
+            turn(player, s);
+            put(ctx, player, s, usual_place(slot));
+            const uint32_t time = ld(player + kTime), time2 = ld(player + kTime + 4);
+            for (uint32_t i = 0; i < kThroughShows; ++i) {
+                const float frame = static_cast<float>(s.from) + static_cast<float>((s.to - s.from) * i) / (kThroughShows - 1);
+                stf(player + kTime, frame), stf(player + kTime + 4, frame);
+                plain_pose(ctx, slot, player);
+                keep_pose(ctx, player, s, true);
+            }
+            st(player + kTime, time), st(player + kTime + 4, time2);
             s.strikes = best.way < kMoves; // (nothing but a pose, Kazuya's: he goes into it from his stance)
             if (s.strikes) start(0), s.from = 1, s.to = std::min(kStrikes, s.to);
         }
     }
-    const float middle = slot & 1 ? -1.0f : 1.0f; // (the way to the picture's middle)
-    const uint32_t matrix = call(ctx, 0x04E18390, {player});
-    s.turn[0] = wrapped(s.picked ? -std::atan2(ldf(matrix + 32), ldf(matrix + 40)) : middle * 0.3f - shows.chest);
-    // In the stance his chest stays open to the camera (at most 70 degrees
-    // off it), however he stands to the opponent.
-    s.turn[1] = wrapped(middle * std::clamp(middle * stance.chest, 0.6f, 1.22f) - stance.chest);
     s.turned = s.turned_from = s.turns_to = s.turn[s.clip && !s.strikes ? 0 : 1];
     s.looks = s.looks_from = s.clip ? 0.0f : 1.0f;
     const Seen& at_first = s.strikes || !s.clip ? stance : shows;
@@ -631,11 +925,14 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player, bool shows_himself) 
     s.back = std::max({0.0f, 2.3f * tall, 2.6f * (broad - 560)});
     if (s.back > 0) s.up = 0.1f * s.back - std::max(0.0f, tall);
     else s.up = std::max(0.0f, 1500 - top) * 0.8f;
+    const float z = usual_place(slot)[1] - s.back, eyes_at = picture_y(std::max(stance.eyes, shows.eyes) + s.up, z);
+    if (eyes_at < kEyesAt[slot]) s.up -= (kEyesAt[slot] - eyes_at) * kPicture.wide(z) / 640;
+    s.over = stance.over;
     if (trace())
-        std::fprintf(stderr, "ttt2: select models: slot %u, fighter %u: shows himself with %.*s (%u to %u of %u); chest %.0f, stance %.0f, he %.0f; head %.0f, %.0f; back %.0f up %.0f; off %.0f %.0f\n",
+        std::fprintf(stderr, "ttt2: select models: slot %u, fighter %u: shows himself with %.*s (%u to %u of %u); chest %.0f, stance %.0f, he %.0f; head %.0f, %.0f; eyes at %.0f; back %.0f up %.0f; off %.0f %.0f\n",
                      slot, ld(player + kId), s.clip ? static_cast<int>(name_of(s.clip).size()) : 4, s.clip ? name_of(s.clip).data() : "none",
                      s.from, s.to, s.clip ? ld(s.clip + 60) : 0, static_cast<double>(shows.chest) * 57.3, static_cast<double>(stance.chest) * 57.3, static_cast<double>(std::atan2(ldf(matrix + 32), ldf(matrix + 40))) * 57.3,
-                     static_cast<double>(shows.head), static_cast<double>(stance.head), static_cast<double>(s.back), static_cast<double>(s.up),
+                     static_cast<double>(shows.head), static_cast<double>(stance.head), static_cast<double>(eyes_at), static_cast<double>(s.back), static_cast<double>(s.up),
                      static_cast<double>(s.off[0]), static_cast<double>(s.off[1]));
 }
 
@@ -652,7 +949,7 @@ void camera(PPCContext& ctx) {
 }
 
 uint32_t root_of(PPCContext& ctx, uint32_t movie) { return call(ctx, 0x08C6E260, {ld(ld(movie + 84) + 4)}); }
-void take_arts(PPCContext& ctx, uint32_t movie, const uint32_t (&names)[4], const float (&aside)[2]);
+void take_arts(PPCContext& ctx, uint32_t movie, const uint32_t (&arts)[4], bool names);
 
 // The title draws a picture with the 3D scene in it (`layers`: what else).
 // What it does to a scene's whole picture (sunbeams, glare, its brightness)
@@ -675,9 +972,25 @@ void draw(PPCContext& ctx, uint32_t device, uint32_t layers) {
         if (before[i] != plain[i] && ld(settings + 4 * i) == plain[i]) st(settings + 4 * i, before[i]);
 }
 
+// A draw: whether the screen has faded to black and is over. The title's fade
+// runs until the picture is black, and the next picture is uncovered again:
+// the scene, which is drawn for as long as a frame may still come, was there
+// once more in full light.
+struct Fade {
+    bool runs = false, ended = false; // in the picture before
+};
+bool faded(Fade& fade) {
+    const uint32_t object = ld(kMatchObject), at = object ? ld(object + 208) : 0;
+    const bool runs = at && ld(at + 20) == 1, over = fade.ended && !runs && g_runs < 3; // (no frame of the screen since then)
+    fade.ended = fade.runs && !runs, fade.runs = runs;
+    return over;
+}
+
 void reset() { // (another visit to the screen)
     g_scene = false;
+    g_art_there[0] = g_art_there[1] = false;
     g_runs = 0;
+    g_ask.nobody();
     for (Slot& s : g_slots) s = {};
 }
 
@@ -688,28 +1001,44 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
     if (!models || !loader() || !system) return;
     const uint32_t random[2] = {ld(system + 16), ld(system + 20)};
     if (!versus) select_voice::frame(ctx, records, kNoRecord);
-    static uint32_t tries = 0;
-    g_trying = 0;
+    g_ask.nobody();
     // Hair, coat tails and skirts swing (sub_03905B54, after this frame) while
     // the fight's frame says that the fight goes on: a fight left by the pause
     // menu leaves a no, and they stood out stiff as they were modelled.
     guest_base()[ld(kSprings) + 560] = 1;
+    bool changes = false, measured[4] = {};
     for (uint32_t slot = 0; slot < 4; ++slot) {
         const uint32_t record = records[slot], player = call(ctx, 0x05C5EF74, {slot});
         Slot& s = g_slots[slot];
-        if (record != s.record) s = {record};
+        if (record != s.record) changes = changes || s.placed, s = {record};
         if (!s.placed) {
             st(player + kShown, 0); // (a dummy, or a fighter on the way)
             if (record == kNoRecord || !loaded(ctx, slot, record)) continue;
             place(ctx, slot, player, !versus);
+            changes = true;
+        } else if (!s.poses.empty() && s.frames >= kMeasured && takes_room(ctx, slot, player, s)) {
+            measured[slot] = changes = true;
         }
-        const float side = slot & 1 ? 1.0f : -1.0f;
-        const Place& where = kPlaces[slot >> 1];
+    }
+    for (uint32_t side : {0u, 1u}) {
+        const bool beside = !versus && g_slots[side].placed && !g_slots[side + 2].placed && g_art_there[side];
+        changes = std::exchange(g_beside_art[side], beside) != beside || changes;
+    }
+    if (changes) arrange();
+    for (uint32_t slot = 0; slot < 4; ++slot)
+        if (measured[slot]) rests(ctx, call(ctx, 0x05C5EF74, {slot})); // (he may be somewhere else now)
+    for (uint32_t slot = 0; slot < 4; ++slot) {
+        const uint32_t player = call(ctx, 0x05C5EF74, {slot});
+        Slot& s = g_slots[slot];
+        if (!s.placed) continue;
         if (s.clip && s.frames < kHidden) st(player + kProgress, s.from << 12); // (with the next step he is one on)
         run(ctx, player);
         keep_facing(ctx, player, s.facing, false);
-        const float distance = kEyeAt[2] - where.z + s.back;
-        const float chest_at[2] = {side * where.across * distance, kEyeAt[2] - distance};
+        if (s.moves < kInto) {
+            const float part = smooth(static_cast<float>(++s.moves) / kInto);
+            for (uint32_t i : {0u, 1u}) s.at[i] = s.from_at[i] + (s.goes[i] - s.from_at[i]) * part;
+        }
+        const std::array<float, 2> chest_at = s.at;
         put(ctx, player, s, chest_at);
         const int into = s.into < kInto ? ++s.into : 0;
         const float part = into > 0 ? smooth(static_cast<float>(into) / kInto) : 1;
@@ -719,19 +1048,12 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
         turn(player, s);
         run_properties(ctx, player);
         st(player + kShown, 1); // (from the start, at first quite transparent: only of one who is shown the hair and clothes move)
-        const bool tries_now = s.frames == kTries && gpu::light_wait().served();
-        if (tries_now) {
-            if (g_trying == 0) g_trying = ++tries;
-            s.tried = tries;
-        }
+        const bool tries_now = s.frames < kHidden && gpu::light_wait().served() && g_ask.wants(s.tried, s.frames == kTries);
+        if (tries_now) s.tried = g_ask.ask();
         stf(player + kColour + 12, s.frames < kHidden && !tries_now ? 0.0f : 1.0f);
         const float gain = 1 + 14 * std::pow(std::max(0.0f, 1 - static_cast<float>(std::max(0, s.frames - kHidden)) / kFlash), 2.0f);
         for (uint32_t i = 0; i < 3; ++i) stf(player + kColour + 4 * i, gain);
-        constexpr float kAway[2] = {3000, 300}; // (the other team: how far across, and before the middle)
-        const float camera_way = std::atan2(kEyeAt[0] - chest_at[0], kEyeAt[2] - chest_at[1]), away = std::atan2(-side * kAway[0] - chest_at[0], kAway[1] - chest_at[1]);
-        const float way = camera_way + (away - camera_way) * s.looks;
-        const float looks_at[3] = {chest_at[0] + 4000 * std::sin(way), kEyeAt[1] + 210 * s.looks, chest_at[1] + 4000 * std::cos(way)};
-        blended_pose(ctx, slot, player, looks_at, into, chest_at);
+        blended_pose(ctx, slot, player, looks_to(slot, chest_at, s.looks).data(), into, chest_at);
         const Bone chest = bone(ctx, player, kChest); // (for the next frame)
         s.heads = heading(chest, s.heads), s.chest[2] = chest.at[1];
         for (uint32_t i : {0u, 1u}) {
@@ -751,6 +1073,7 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
             if (trace()) std::fprintf(stderr, "ttt2: select models: slot %u: %d frames, to %u of %u, move %08X\n", slot, s.frames, at, ld(s.clip + 60), move);
             s.clip = 0;
             goes_into(kStance, 1);
+            arrange();
         } else if ((!s.clip || s.strikes) && at >= length) {
             start_move(ctx, player, kStance); // (his stance once more: in a fight the title does that where it reads the pad)
         }
@@ -799,36 +1122,68 @@ void run_cast(PPCContext& ctx, uint32_t screen) {
 } // namespace
 
 bool scene_on() { return g_scene; }
-uint32_t trying() { return g_trying; }
+uint32_t trying() { return g_ask.asked(); }
+void tried(uint32_t number) { g_ask.took(number); }
 
 // The arts are clips of the screen's movie, each the art in its frame
-// (depth 0), flashes over it (1, 2) and the fighter's name (3 or 4). Of a
-// fighter who stands there the art goes, and the name goes over his head.
+// (depth 0), flashes over it (1, 2) and the fighter's name (from 3 on; before
+// some names one of its flashes). Of a fighter who stands there the art goes.
+// The select screen's names stay: they are the heads of the team bar's fields.
 void arts_placed(PPCContext& ctx) {
-    if (g_scene && g_movie) take_arts(ctx, g_movie, kArts, kNames);
+    if (!g_scene || !g_movie) return;
+    take_arts(ctx, g_movie, kArts, false);
+    const uint32_t root = root_of(ctx, g_movie);
+    for (uint32_t side : {0u, 1u}) {
+        const uint32_t art = root ? call(ctx, 0x08C5A6F0, {root, kArts[side + 2]}) : 0;
+        g_art_there[side] = art && ld8(art + 202); // (to be seen)
+    }
 }
 
 namespace {
-void take_arts(PPCContext& ctx, uint32_t movie, const uint32_t (&names)[4], const float (&aside)[2]) {
+// ... and the VS screen's `names` go over the heads.
+void take_arts(PPCContext& ctx, uint32_t movie, const uint32_t (&arts)[4], bool names) {
     const uint32_t root = root_of(ctx, movie);
+    std::array<std::vector<uint32_t>, 4> parts; // by depth
+    std::array<select_room::Name, 4> all;
     for (uint32_t slot = 0; root && slot < 4; ++slot) {
         Slot& s = g_slots[slot];
-        const uint32_t clip = s.placed ? call(ctx, 0x08C5A6F0, {root, names[slot]}) : 0, list = clip ? ld(clip + 216 + 40) : 0;
+        const uint32_t clip = s.placed ? call(ctx, 0x08C5A6F0, {root, arts[slot]}) : 0, list = clip ? ld(clip + 216 + 40) : 0;
         if (!list) continue;
+        const uint32_t first = ld(list + 4), count = std::min((ld(list + 8) - first) / 4, 8u);
+        uint32_t last = 0;
+        for (uint32_t depth = 0; depth < count; ++depth) {
+            const uint32_t part = parts[slot].emplace_back(ld(first + 4 * depth));
+            if (!part || depth < 3) continue;
+            if (const float at = ldf(part + 56); at != s.name_put[depth]) s.name_at[depth] = at; // (else it is where it was put, also in a new part: while a movie flashes it makes one each frame)
+            last = depth;
+        }
+        const uint32_t part = last ? parts[slot][last] : 0; // (the name itself)
+        if (!names || !part) continue;
+        const float side = slot & 1 ? 1.0f : -1.0f, box[2] = {ldf(part + 120), ldf(part + 128)}; // (across the picture)
+        all[slot] = {kNamesAt[slot >> 1], 0, 640 * side * (s.goes[0] + s.over) / kPicture.wide(s.goes[1])};
+        if (box[0] != s.name_box[0] || box[1] != s.name_box[1]) s.name_box[0] = box[0], s.name_box[1] = box[1], s.name_from = ldf(part + 56);
+        if (box[1] <= box[0] || ld8(part + 205)) continue; // (while it flashes it has another size each frame)
+        all[slot].at = side * (s.name_at[last] - s.name_from + (box[0] + box[1]) / 2 - 640), all[slot].wide = box[1] - box[0] - 2 * kNameEdge;
+    }
+    for (uint32_t side : {0u, 1u}) {
+        select_room::names_apart(all[side], all[side + 2]);
+        for (uint32_t slot : {side, side + 2})
+            if (all[slot].wide > 0 || g_slots[slot].name_goes == 0) g_slots[slot].name_goes = all[slot].to - all[slot].at;
+    }
+    for (uint32_t slot = 0; slot < 4; ++slot) {
+        Slot& s = g_slots[slot];
         const float t = std::min(1.0f, static_cast<float>(std::max(0, s.frames - kHidden)) / kArtFades), left = 1 - t;
-        const uint32_t first = ld(list + 4), count = (ld(list + 8) - first) / 4;
-        for (uint32_t depth = 0; depth < std::min(count, 8u); ++depth) {
-            const uint32_t part = ld(first + 4 * depth);
+        for (uint32_t depth = 0; depth < parts[slot].size(); ++depth) {
+            const uint32_t part = parts[slot][depth];
             if (!part) continue;
             if (depth < 3) {
                 ppc::st16(guest_base(), part + 94, static_cast<uint16_t>(256 * left)); // (its opacity)
-            } else {
-                const float at = ldf(part + 56);
-                if (s.name != part || at != s.name_put) s.name = part, s.name_at = at; // (else it is where it was put)
-                s.name_put = s.name_at + aside[slot >> 1] * (slot & 1 ? 1 : -1) * t * (2 - t);
-                stf(part + 56, s.name_put);
+                guest_base()[part + 205] = 1;                                          // (its colour is another)
+            } else if (names) {
+                s.name_put[depth] = s.name_at[depth] + s.name_goes * (slot & 1 ? 1 : -1) * t * (2 - t);
+                stf(part + 56, s.name_put[depth]);
+                guest_base()[part + 204] = 1; // (its place is another)
             }
-            guest_base()[part + 205] = 1; // (changed)
         }
     }
 }
@@ -841,13 +1196,17 @@ void take_arts(PPCContext& ctx, uint32_t movie, const uint32_t (&names)[4], cons
 // the arts stay. The title has set the fight up by then: the players get back
 // what they had when the picture is over, and the fight is what it was.
 constexpr uint32_t kPlayerSize = 10592;
-struct Kept { // a player as the title had him
+struct Kept { // a player as the title had him, and as he stood there in the picture before
     uint32_t player = 0;
-    std::array<uint8_t, kPlayerSize> bytes;
+    std::array<uint8_t, kPlayerSize> bytes, shown;
 } g_kept[4];
 uint32_t g_situation = 0; // .. and the situation, meanwhile
 
+constexpr uint32_t kHis[] = {kId, kRecord, kMoveset, kHisSprings}; // (who he is, and where his own things are)
+
 void versus_over() {
+    if (const Slot& s = g_slots[0]; s.placed && s.frames < kHidden && s.waited > 0)
+        std::fprintf(stderr, "ttt2: select models: the VS screen was over before the fighters' shaders were there (%d frames): it kept its pictures\n", s.waited);
     if (g_kept[0].player != 0 && ld(kSituation) == kCustomize) { // (else the title has set the fight up since)
         for (const Kept& k : g_kept) std::memcpy(guest_base() + k.player, k.bytes.data(), kPlayerSize);
         st(kSituation, g_situation);
@@ -858,38 +1217,48 @@ void versus_over() {
 
 void versus_frame(PPCContext& ctx, uint32_t movie) {
     static uint32_t last = 0;
-    static int state = -1;
+    static int state = -1, told = -1;
     const uint32_t mode = call(ctx, kModeManager, {}), kind = mode ? ld(mode + 444) : 2;
     if (kind == 2 || kind == 16 || kind == 17 || kind == 18 || kind == 24) return; // (the title's demonstration; online)
     if (movie != last) last = movie, state = -1, reset();
     const uint32_t root = root_of(ctx, movie);
     uint32_t records[4];
-    int now = static_cast<int>(ld(movie + 20)) << 8 | static_cast<int>(ld(kSituation)) << 16;
+    int now = static_cast<int>(ld(movie + 20)) << 8;
     for (uint32_t slot = 0; root && slot < 4; ++slot) {
         const uint32_t clip = call(ctx, 0x08C5A6F0, {root, kVersusArts[slot]});
         records[slot] = clip && ld8(clip + 202) ? ld(mode + 428 + 4 * slot) : kNoRecord; // (not to be seen: nobody there)
         if (records[slot] == kNoRecord) continue;
         now |= 1 << slot | (loaded(ctx, slot, records[slot]) ? 16 << slot : 0);
     }
-    if (trace() && now != state)
-        std::fprintf(stderr, "ttt2: select models: VS screen %u: state %d, there %X, loaded %X, situation %d; records %u %u %u %u\n", ld(movie + 16), now >> 8 & 255, now & 15, now >> 4 & 15, now >> 16, records[0],
-                     records[1], records[2], records[3]);
+    if (const int tells = now | static_cast<int>(ld(kSituation)) << 16; trace() && std::exchange(told, tells) != tells)
+        std::fprintf(stderr, "ttt2: select models: VS screen %u: state %d, there %X, loaded %X, situation %u; records %u %u %u %u\n", ld(movie + 16), now >> 8 & 255, now & 15, now >> 4 & 15, ld(kSituation),
+                     records[0], records[1], records[2], records[3]);
     const bool ready = versus_stands(now == state, now & 15, now >> 4 & 15); // (all four arts are there for a moment, a solo fighter's too)
     state = now;
     if (!ready || ld(movie + 20) != 3) return;
-    if (g_kept[0].player == 0 || ld(kSituation) != kCustomize) { // (the first time; or the title has set the fight up since)
+    // The title sets the fight up once more as soon as the stage is there, half a second to more than a second after they
+    // are: what it made is what the fight begins with, and here they go on as they stood. (Placed anew, all four began
+    // their stance again, heads and eyes straight ahead: into the camera, in the middle of the picture.)
+    const bool begins = g_kept[0].player == 0, again = !begins && ld(kSituation) != kCustomize;
+    if (begins) reset(); // (nothing of the select screen's)
+    if (begins || again) {
         for (uint32_t slot = 0; slot < 4; ++slot) {
             Kept& k = g_kept[slot];
             k.player = call(ctx, 0x05C5EF74, {slot});
-            std::memcpy(k.bytes.data(), guest_base() + k.player, kPlayerSize);
-            g_slots[slot].placed = false;
+            uint8_t* now = guest_base() + k.player;
+            std::memcpy(k.bytes.data(), now, kPlayerSize);
+            const bool same = again && std::all_of(std::begin(kHis), std::end(kHis), [&](uint32_t field) { return std::memcmp(now + field, k.shown.data() + field, 4) == 0; });
+            if (same) std::memcpy(now, k.shown.data(), kPlayerSize);
+            else g_slots[slot].placed = false;
         }
         g_situation = ld(kSituation);
+        st(kSituation, kCustomize);
     }
     frame(ctx, records, true);
+    for (Kept& k : g_kept) std::memcpy(k.shown.data(), guest_base() + k.player, kPlayerSize);
     g_runs = 3; // (the title may draw more than once until the next)
     if (!g_scene) return;
-    take_arts(ctx, movie, kVersusArts, kVersusNames);
+    take_arts(ctx, movie, kVersusArts, true);
 }
 } // namespace
 
@@ -953,7 +1322,8 @@ PPC_FUNC(sub_07162A98) {
 
 PPC_FUNC(sub_0715ECB8_orig);
 PPC_FUNC(sub_0715ECB8) { // its draw: with the 3D scene
-    if (scene_on() && --g_runs < 0) reset(); // (its frames are over)
+    static Fade fade;
+    if (const bool over = faded(fade); scene_on() && (over || --g_runs < 0)) reset(); // (its frames are over)
     if (on()) cafe::title::select_light::screen_drawn();
     if (!scene_on()) {
         sub_0715ECB8_orig(ctx, base);
@@ -985,8 +1355,10 @@ PPC_FUNC(sub_052FBDC4) { // the fight's counters draw (sprite::battle::MainTcb; 
 
 PPC_FUNC(sub_085195C0) { // the title draws (r4: which layers; 4 the 3D scene): the match without that one while it loads
     const bool fight = ctx.r[4] != kNoScene, lent = g_kept[0].player != 0;
+    static Fade fade;
+    const bool over = faded(fade);
     if (lent || (scene_on() && !fight)) {
-        if (cafe::title::versus_ends(g_runs, fight)) versus_over(); // (its frames are over, whether they stood there or not)
+        if (over || cafe::title::versus_ends(g_runs, fight)) versus_over(); // (its frames are over, whether they stood there or not)
         else if (scene_on()) {
             cafe::title::select_light::screen_drawn();
             draw(ctx, ctx.r[3], ctx.r[4]);
