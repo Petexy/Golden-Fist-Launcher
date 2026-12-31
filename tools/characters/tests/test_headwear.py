@@ -7,7 +7,7 @@ import numpy as np
 from ttt2char.convert import headwear as H, itemdb
 from ttt2char.ttt2 import bxml, nud as nudfile, nut as nutfile
 
-from .test_wardrobe import el, mesh, skeleton
+from test_wardrobe import el, mesh, skeleton
 
 EYES = 100.0
 
@@ -126,6 +126,49 @@ class Bare_scalp(unittest.TestCase):
             self.assertIsNotNone(H.bare_scalp(face, textures, A_head(85), 5.0, 99))
 
 
+def hat_over(radius, low):
+    """A bowl over the head down to the height low * radius."""
+    points, tris = ball(radius, rings=30, around=48, low=low)
+    return points[np.array(tris)]
+
+
+class Hair_under_a_hat(unittest.TestCase):
+    head = A_head(80)
+
+    def test_nothing_comes_through_and_what_hangs_below_stays(self):
+        hat = H.Hat(hat_over(100, 0.2), self.head)
+        points = np.array([(0.0, 130, 0), (0, 90, 90), (0, -300, -60), (0, -80, 300)])
+        to, far = H.under(points, hat, self.head)
+        self.assertLess(np.linalg.norm(to[0]), 100)                     # over the crown: inside the hat
+        self.assertTrue(np.allclose(to[2], points[2]))                  # hangs down the back: as it was
+        self.assertLessEqual(far[3], H.PULL)                            # beside the rim, far out: never flattened to it
+
+    def test_a_tail_tied_high_goes_below_the_rim_whole(self):
+        joints = [('HARA', -1, (0, -100, 0)), (H.HEAD_BONES[0], 0, (0, 0, 0)), (H.HEAD_BONES[1], 1, (0, 0, 0)),
+                  ('OPT100', 2, (85, 40, 0)), ('OPT101', 3, (200, 40, 0))]
+        bon = skeleton(joints)
+        # a tail that stands out at the side, level with the hat, thick as a wrist
+        x = np.linspace(90, 500, 30)
+        tail = np.concatenate([np.stack([x, np.full(30, y), np.full(30, z)], 1)
+                               for y, z in ((30, 0), (50, 0), (40, 15))])
+        tris = [(i, i + 1, i + 30) for i in range(29)] + [(i + 1, i + 31, i + 30) for i in range(29)]
+        hair = shape('x_har', tail, tris, bone=3)
+        hat = H.Hat(hat_over(100, 0.1), self.head)
+        meshes, moved = H.under_hat([hair], hat, self.head, 2, bon)
+        self.assertLess(moved[3][1], 0)                                 # its chain goes down with it
+        now = meshes[0]['polys'][0]['verts']['pos'].astype(float)
+        self.assertAlmostEqual(np.ptp(now[:, 1]), 20, delta=1)          # as thick as it was, not a stick
+        way, r = H.polar(now, self.head.centre)
+        inner = hat.inner[H.nearest(way)]
+        self.assertLessEqual((np.isfinite(inner) & (r > inner)).mean(), 0.02)
+
+    def test_glasses_stay_under_a_brim_and_a_horn_goes(self):
+        hat = H.Hat(hat_over(100, 0.2), self.head)
+        keeps = H.beside_hat(hat, self.head)
+        self.assertTrue(keeps(np.array([(x, 0.0, 95.0) for x in range(-60, 61, 5)])))
+        self.assertFalse(keeps(np.array([(0.0, y, 40.0) for y in range(60, 200, 5)])))
+
+
 class Own_things(unittest.TestCase):
     def test_only_what_does_not_reach_through_the_hat_stays(self):
         near = [(80.0, 0, 0), (82, 5, 0), (82, 0, 5)]
@@ -159,7 +202,8 @@ class Database(unittest.TestCase):
 
     def test_only_the_donors_first_hair_colour_becomes_the_fighters(self):
         def instance(index, kind):
-            return el('Instance', [('index', str(index))], [el('Data', [('EquipPos', H.HEAD_PLACE), ('EquipType', kind)])])
+            return el('Instance', [('index', str(index))],
+                      [el('Data', [('EquipPos', H.HEAD_PLACE), ('EquipType', kind)])])
         db = bxml.write([el('InstanceInfo', [], [instance(1, H.HAIR_KIND), instance(2, itemdb.DEFAULT_COSTUME)]),
                          el('OffsetInfo')])
         rows = [el('Item', [('instances', '1_1_0'), ('colorgara', '1_0_0_104_0|1_1_0_104_0|0_0_0_104_0')]),
@@ -167,7 +211,8 @@ class Database(unittest.TestCase):
                 el('Item', [('instances', '1_1_0'), ('colorgara', '1_0_0_33_0')]),
                 el('Item', [('instances', '0_2_0'), ('colorgara', '1_0_0_104_0')])]
         shop = bxml.write([el('Fighter', [], [el('Equipment', [], rows)])])
-        got = [dict(i['attrs'])['colorgara'] for i in bxml.parse(H.recoloured(shop, db, 57))[0]['children'][0]['children']]
+        rows = bxml.parse(H.recoloured(shop, db, 57))[0]['children'][0]['children']
+        got = [dict(i['attrs'])['colorgara'] for i in rows]
         # hair rows: their hair from the donor's colour; ties, other hats' colours and rows chosen otherwise stay
         self.assertEqual(got, ['1_0_0_57_0|1_1_0_104_0|0_0_0_104_0', '1_0_0_57_0', '1_0_0_33_0', '1_0_0_104_0'])
 
@@ -185,9 +230,23 @@ class Bodies_of_one_head(unittest.TestCase):
         skirt = skeleton([joints[0], ('SKIRT', 0, (0, -20, 0)), (H.HEAD_JOINT, 0, (0, 90, 0)),
                           (H.HEAD_BONES[1], 2, (0, 90, 0))])
         points, tris = ball(80, rings=6, around=8)
-        one = H._same_head([shape('x_har', points, tris, bone=2)], plain)
-        self.assertEqual(one, H._same_head([shape('x_har', points, tris, bone=3)], skirt))
-        self.assertNotEqual(one, H._same_head([shape('x_har', points * 1.01, tris, bone=2)], plain))
+        one = H._same_head([shape('x_har', points, tris, bone=2)], plain, {5: dict(mips=[b'hair'])})
+        self.assertEqual(one, H._same_head([shape('x_har', points, tris, bone=3, texture=9)], skirt,
+                                           {9: dict(mips=[b'hair'])}))      # (the same picture under another number)
+        self.assertNotEqual(one, H._same_head([shape('x_har', points * 1.01, tris, bone=2)], plain,
+                                              {5: dict(mips=[b'hair'])}))
+        self.assertNotEqual(one, H._same_head([shape('x_har', points, tris, bone=2)], plain, {5: dict(mips=[b'red'])}))
+
+    def test_another_hair_does_not_overwrite_the_first_bodys_parts(self):
+        taken = {}
+        first = H._Parts(2000, taken)
+        self.assertEqual(first.add('mi', b'ears on this hair', 8), ('mi', '8'))
+        self.assertEqual(first.add('ti', b'ears', 8), ('ti', '8'))
+        second = H._Parts(2060, taken)
+        self.assertEqual(second.add('ti', b'ears', 8), ('ti', '8'))              # the same file: made once
+        self.assertEqual(second.add('mi', b'ears on that hair', 8), ('mi', '2060'))
+        self.assertEqual(taken['parts/model/8.nud'], b'ears on this hair')
+        self.assertEqual(list(second.files), ['parts/model/2060.nud'])
 
 
 if __name__ == '__main__':

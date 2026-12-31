@@ -403,6 +403,7 @@ class Halves(unittest.TestCase):
                 mock.patch.object(wardrobe, 'splits', return_value=False), \
                 mock.patch.object(wardrobe, 'pack_girth', return_value={}), \
                 mock.patch.object(wardrobe, 'build', side_effect=build), \
+                mock.patch.object(wardrobe.headwear, 'build', return_value={}), \
                 mock.patch.object(wardrobe, 'shop_list', return_value=None), \
                 mock.patch.object(wardrobe.nutfile, 'read', return_value={'textures': [{'gidx': 0x10123000}]}):
             out = wardrobe.for_pack(None, d, contents, ['kza'], log=lambda s: None)
