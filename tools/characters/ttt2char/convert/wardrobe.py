@@ -18,6 +18,7 @@ So an added fighter, whose body is one imported model with its own outfit in it,
      rotations; helper joints sit in proportion along the limbs, so the blend stretches a limb evenly);
      and made as thick as the fighter where it is not the source's build (`girth_of`: its own outfits' bare skin
      against the source's bare body, patch by patch: Akuma's arms are half again as thick as Lars's);
+     its trousers and skirts go in under the fighter's own coat and over its bare belly (`Beneath`);
   2. the cuts appended to its body model with copies of the source's skin textures, their colours scaled to the
      fighter's own skin (`skin_gain`: its face's plain skin against the source's), and the neck's top ring moved
      onto the head's open rim (`Neck`: tucked just inside it, so no gap opens);
@@ -163,6 +164,17 @@ WAIST_MOST = 40.0                   # mm the waist is moved at most
 WAIST_TOP = 'KUBI_jnt'              # the joint at whose height the waist's shape has run out, going up
 WAIST_BELOW = 120.0                 # mm under the lowest bare skin over which it runs out, going down
 WAIST_STEP = 10.0                   # mm between the heights the blended differences are kept at
+BENEATH = (12.0, 36)                # the height, mm, of a ring round the hips and legs and the directions in it, in
+                                    # which the fighter's own upper piece is held against a lower garment (Beneath)
+BENEATH_GAP = 8.0                   # mm the garment is kept inside the upper piece's first layer
+BENEATH_SPAN = (0.7, 1.25)          # ... by making it this much narrower at most (and wider: over bare skin)
+BENEATH_SKIN = 2.0                  # mm the garment is kept outside the upper piece's bare skin
+BENEATH_HANGS = 45.0                # mm outside it from which something of the garment hangs free and is left out of
+                                    # account (a belt's ends: 80; the widest trousers: 36)
+BENEATH_EVEN = 2                    # rings and directions to either side the narrowing is evened out over
+BENEATH_HIPS = (120.0, 20.0)        # mm under the hips' joints: a leg's own axis up to the first, the upright through
+                                    # the hips from the second
+BENEATH_GRAIN = 9.0                 # mm between the places a surface is looked at
 HALVED = 2                          # texture format (BC3: normal and specular maps) stored at half size
 
 
@@ -815,14 +827,172 @@ class Waist:
         for mesh in model['meshes']:
             for pos, arm, poly in waist_points([mesh], bon, polys=True):
                 poly['verts']['pos'] = pos + self.moves(pos, arm)
-            points = [p['verts']['pos'] for p in mesh['polys']]
-            if points:
-                mesh['sphere'] = nudfile.bounding_sphere(np.concatenate(points))
-                mesh['center'] = mesh['sphere'][:3]
-        every = [p['verts']['pos'] for m in model['meshes'] for p in m['polys']]
-        if every:
-            model['sphere'] = nudfile.bounding_sphere(np.concatenate(every))
-        return model
+        return resphered(model)
+
+
+class Beneath:
+    """Draws the source's lower garments in under the fighter's own upper piece. The source's trousers are cut for
+    his own short tops; the fighter's coat is cut for the fighter's own trousers, and the seat, the waistband and
+    the thighs of the source's stood through it (800 to 2100 of the garment's cm2 for Leroy, Claudio and Shaheen,
+    whose own trousers show none or 100). Round the upright through the hips, and under them round each leg, the
+    first layer of the upper piece outside the fighter's own lower piece is found ring by ring and direction by
+    direction (BENEATH); where a garment reaches further out than BENEATH_GAP inside it, the garment is made
+    narrower there, all its layers together, but not than the fighter's own lower piece: a top that is worn tucked
+    in, inside that piece, changes nothing. The bare skin of the upper piece (a belly under a short top) is not
+    cloth: where it lies outside the garment, the garment is made wider to lie over it (Josie's stood through every
+    waistband). What is changed runs out over the next rings and directions, so a leg is as wide as ever under a hem
+    and in the slit of a coat."""
+
+    def __init__(self, bon, upper, lower):
+        """bon: the fighter's body skeleton; upper, lower: the meshes of its own two pieces."""
+        names = [_short(n) for n in bon['names']]
+        world = bonefile.world_matrices(bon)[:, :3, 3]
+        joints = [LOWER_ROOT] + ['%s_%s_jnt' % (n, side) for side in 'RL' for n in ('MOMO', 'HIZA', 'ASHI')]
+        self.found = all(n in names for n in joints)
+        if not self.found:
+            return
+        at = [world[names.index(n)] for n in joints]
+        self.hips = (at[1][1] + at[4][1]) / 2
+        self.axes = [at[:1], at[1:4], at[4:7]]          # the upright, the legs
+        self.sides = [0.0, np.sign(at[1][0] - at[0][0]), np.sign(at[4][0] - at[0][0])]
+        self.middle = at[0][0]
+        ring, _ = BENEATH
+        self.rows = int(np.ceil(max(max(p[1] for p in at) + HUMAN_REACH, 1.0) / ring))
+        cover, own = surface_points(upper, skin=False), surface_points(lower)
+        bare = surface_points(upper, skin=True)
+        self.limits, self.least = [], []
+        for axis, side in zip(self.axes, self.sides):
+            inner = self._most(own, axis, side)
+            cell, r = self._cells(cover, axis, side)
+            beyond = r > np.where(np.isfinite(inner), inner, 0.0).ravel()[cell] - 1.0
+            first = np.full(inner.size, np.inf)
+            np.minimum.at(first, cell[beyond], r[beyond])
+            first = first.reshape(inner.shape)
+            self.limits.append(np.maximum(first - BENEATH_GAP, inner))
+            # (skin with cloth over it is not seen)
+            self.least.append(np.where(np.isfinite(first), -np.inf, self._most(bare, axis, side)) + BENEATH_SKIN)
+
+    def _round(self, pos, axis):
+        """Where the axis (joints from the top down) is at each position's height, and each one's offset from it."""
+        p = np.array(axis[::-1])
+        centre = np.stack([np.interp(pos[:, 1], p[:, 1], p[:, k]) for k in (0, 2)], 1)
+        return pos[:, [0, 2]] - centre
+
+    def _cells(self, pos, axis, side):
+        """Each position's cell (rings from the floor up, directions) and its distance from the axis; of positions on
+        the axis's own side of the body."""
+        ring, turns = BENEATH
+        pos = pos[(pos[:, 1] >= 0) & (pos[:, 1] < self.rows * ring) & ((pos[:, 0] - self.middle) * side >= 0)]
+        off = self._round(pos, axis)
+        turn = ((np.arctan2(off[:, 1], off[:, 0]) + np.pi) / (2 * np.pi) * turns).astype(np.int64) % turns
+        return (pos[:, 1] / ring).astype(np.int64) * turns + turn, np.hypot(off[:, 0], off[:, 1])
+
+    def _most(self, pos, axis, side, reach=None):
+        """The furthest of the positions from the axis in each cell (-inf: none is in it), of those within `reach` (a
+        distance per cell)."""
+        most = np.full(self.rows * BENEATH[1], -np.inf)
+        cell, r = self._cells(pos, axis, side)
+        if reach is not None:
+            near = r <= reach.ravel()[cell]
+            cell, r = cell[near], r[near]
+        np.maximum.at(most, cell, r)
+        return most.reshape(self.rows, BENEATH[1])
+
+    def shares(self, points):
+        """Per axis, how many times its distance from the axis a garment (points of its surface) gets in each cell."""
+        out = []
+        for axis, side, limit, least in zip(self.axes, self.sides, self.limits, self.least):
+            most = self._most(points, axis, side, limit + BENEATH_HANGS)
+            there = np.isfinite(most) & (most > 0)
+            most = np.where(there, most, 1.0)
+            # (over the skin first, then under the cloth: where the two are neighbours, cloth through cloth shows more)
+            wider = np.where(there & np.isfinite(least), least / most, 1.0)
+            wider = _evened(-_least(-np.clip(wider, 1.0, BENEATH_SPAN[1]), BENEATH_EVEN), BENEATH_EVEN)
+            share = np.where(there & np.isfinite(limit), limit / (most * wider), 1.0)
+            share = _evened(_least(np.clip(share, BENEATH_SPAN[0], 1.0), BENEATH_EVEN), BENEATH_EVEN)
+            out.append(wider * share)
+        return out
+
+    def fit(self, model):
+        """`model` (a lower garment fitted to the fighter, changed in place) drawn in where the upper piece is."""
+        polys = [p for m in model['meshes'] for p in m['polys'] if 'bones' in p['verts'].dtype.names]
+        if not self.found or not polys:
+            return model
+        shares = self.shares(surface_points(model['meshes']))
+        if all((s == 1.0).all() for s in shares):
+            return model
+        ring, turns = BENEATH
+        low, high = BENEATH_HIPS
+        for poly in polys:
+            pos = poly['verts']['pos'].astype(np.float64)
+            trunk = np.clip((pos[:, 1] - (self.hips - low)) / (low - high), 0.0, 1.0)
+            move = np.zeros((len(pos), 2))
+            for axis, side, share in zip(self.axes, self.sides, shares):
+                off = self._round(pos, axis)
+                y = np.clip(pos[:, 1] / ring - 0.5, 0.0, self.rows - 1.001)
+                a = (np.arctan2(off[:, 1], off[:, 0]) + np.pi) / (2 * np.pi) * turns - 0.5
+                y0, a0 = np.floor(y).astype(np.int64), np.floor(a).astype(np.int64)
+                fy, fa = y - y0, a - a0
+                here = (share[y0, a0 % turns] * (1 - fa) + share[y0, (a0 + 1) % turns] * fa) * (1 - fy) + \
+                       (share[y0 + 1, a0 % turns] * (1 - fa) + share[y0 + 1, (a0 + 1) % turns] * fa) * fy
+                part = trunk if side == 0 else (1 - trunk) * ((pos[:, 0] - self.middle) * side > 0)
+                move += off * ((here - 1.0) * part)[:, None]
+            pos[:, [0, 2]] += move
+            poly['verts']['pos'] = pos
+        return resphered(model)
+
+
+def _least(table, reach):
+    """Each cell of a table (rows; directions, which go round) the least of those up to `reach` away."""
+    out = table
+    for step in range(-reach, reach + 1):
+        out = np.minimum(out, np.roll(table, step, 1))
+    flat, padded = out, np.pad(out, ((reach, reach), (0, 0)), mode='edge')
+    for step in range(2 * reach + 1):
+        flat = np.minimum(flat, padded[step:step + len(out)])
+    return flat
+
+
+def _evened(table, reach):
+    """Each cell the mean of those up to `reach` away."""
+    out = sum(np.roll(table, step, 1) for step in range(-reach, reach + 1)) / (2 * reach + 1)
+    padded = np.pad(out, ((reach, reach), (0, 0)), mode='edge')
+    return sum(padded[step:step + len(out)] for step in range(2 * reach + 1)) / (2 * reach + 1)
+
+
+def surface_points(meshes, grain=BENEATH_GRAIN, skin=None):
+    """Points spread over the surface of meshes, about `grain` mm apart (a cloth's triangles are larger than the cells
+    it is looked at in); skin: only the polygons of the body-skin material (True) or only the others (False)."""
+    out = [np.zeros((0, 3))]
+    for mesh in meshes:
+        for poly in mesh['polys']:
+            if skin is not None and skin != (bool(poly['materials']) and poly['materials'][0]['flags'] == SKIN_FLAGS):
+                continue
+            tris = np.array(nudfile.strip_to_tris(poly['indices']), np.int64).reshape(-1, 3)
+            at = poly['verts']['pos'][tris].astype(np.float64)
+            if not len(at):
+                continue
+            longest = np.sqrt(((at - np.roll(at, 1, 1)) ** 2).sum(2)).max(1)
+            parts = np.clip(np.ceil(longest / grain).astype(np.int64), 1, 24)
+            for n in np.unique(parts):
+                t = at[parts == n]
+                for i in range(n + 1):
+                    for j in range(n + 1 - i):
+                        out.append((t[:, 0] * (n - i - j) + t[:, 1] * i + t[:, 2] * j) / n)
+    return np.concatenate(out)
+
+
+def resphered(model):
+    """`model` (changed in place) with the bounding spheres of where its vertices are."""
+    for mesh in model['meshes']:
+        points = [p['verts']['pos'] for p in mesh['polys']]
+        if points:
+            mesh['sphere'] = nudfile.bounding_sphere(np.concatenate(points))
+            mesh['center'] = mesh['sphere'][:3]
+    every = [p['verts']['pos'] for m in model['meshes'] for p in m['polys']]
+    if every:
+        model['sphere'] = nudfile.bounding_sphere(np.concatenate(every))
+    return model
 
 
 def waist_points(meshes, bon, skin=False, polys=False):
@@ -2114,7 +2284,8 @@ def _dressed(archives, d, source_code, contents, outfit_codes, log):
         return tuple(contents.get('%s%s%s' % (IMPROVED, code, end)) for end in ('.nud', '.nut'))
     out = build(archives, d.CODE, source_code, {s: contents[s] for s in ('.nud', '.nut', '.bon', '.xml', '.mop')
                                                 if s in contents}, log=log,
-                girth=girth, split=splits(d), improved=improved(d.CODE), numbered=numbered)
+                girth=girth, split=splits(d), improved=improved(d.CODE), numbered=numbered,
+                over={s: contents[outfit_codes[0] + s] for s in ('.nud', '.bon')} if outfit_codes else None)
     if not out:
         return {}
     base = min(t['gidx'] for t in nutfile.read(contents['.nut'])['textures']) & ~0xFFF
@@ -2139,7 +2310,7 @@ def _dressed(archives, d, source_code, contents, outfit_codes, log):
 
 
 def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, log=print, texture_base=None,
-          girth=None, split=False, improved=(None, None), numbered=()):
+          girth=None, split=False, improved=(None, None), numbered=(), over=None):
     """Fits the source fighter's outfits to the added fighter.
 
     files: the body's {'.nud', '.nut', '.bon', '.xml'} and its '.mop' when it has one (bytes, as the importer made
@@ -2151,7 +2322,9 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     girth: how much thicker than the source the fighter is (girth_of; default: measured on this body alone);
     split: a piece of its own outfit that covers both halves of the body is made two (own_pieces);
     improved: the (model, textures) of its improved body (improved.py), or (None, None);
-    numbered: numbers of extra bones its other bodies (preset outfits) have, which wear the same garments.
+    numbered: numbers of extra bones its other bodies (preset outfits) have, which wear the same garments;
+    over: the {'.nud', '.bon'} of the body the garments are worn on in a fight when it is not this one (the first
+    preset outfit's), whose upper piece they must go in under (Beneath).
     -> {file name: bytes} to add to the pack's files (the four changed, and `parts/...`; the improved ones under
     improved/), or {} when it cannot be done for this fighter (said through log)."""
     labels = outfit_rows(archives, source_code) if labels is None else labels
@@ -2313,6 +2486,10 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
             waist.fit(cut_model, source_bon)
         else:
             waist = None
+    own = pieces
+    if over is not None:
+        over_bon = bonefile.read(over['.bon'])
+        own = own_pieces(nudfile.read(over['.nud']), code, over_bon, split) or pieces
     dressed, skeletons = parted(body, pieces, own_nut, cut_model['meshes'], textures, target_bon, code, own_first,
                                 links)
     out.update(dressed)
@@ -2346,6 +2523,10 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     for inst in wanted:
         parts = {int(_attrs(g)['mi']) for g in itemdb.groups(inst) if 'mi' in _attrs(g) and not held(g)}
         capped |= parts if parts & wigs else set()
+    lowers = {int(_attrs(g)['mi']) for inst in wanted if any(
+        _attrs(c).get('EquipPos') == LOWER for c in inst['children'] if c['tag'] == 'Data')
+        for g in itemdb.groups(inst) if 'mi' in _attrs(g) and not held(g)}
+    beneath = Beneath(target_bon, own[UPPER], own[LOWER])
     wig = None
     for index, model in sorted(garments.items()):
         part = garment_bones.get(index)
@@ -2362,6 +2543,8 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
         model = fit(model, s, neck, thick.of(part), on_head)
         if waist is not None:
             waist.fit(model, source_bon if part is None else part)
+        if index in lowers:
+            beneath.fit(model)
         out['parts/model/%d.nud' % index] = nudfile.write(renumber(shine(model, set(ids) | colour_ids, gain), ids))
     common_springs = None
     if numbers and any('pci' in _attrs(g) for i in wanted for g in itemdb.groups(i)):

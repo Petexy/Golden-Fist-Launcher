@@ -682,6 +682,80 @@ class Pieces(unittest.TestCase):
         self.assertFalse(wardrobe.Waist(bon, open_front, cut).found)
         self.assertFalse(wardrobe.Waist(bon, [], cut).found)
 
+    LEGS = [('HARA', -1, (0, 1000, 0)), ('KOSHI_jnt', 0, (0, 1100, 0)), ('MOMO_R_jnt', 1, (-90, 950, 0)),
+            ('HIZA_R_jnt', 2, (-90, 500, 0)), ('ASHI_R_jnt', 3, (-90, 100, 0)), ('MOMO_L_jnt', 1, (90, 950, 0)),
+            ('HIZA_L_jnt', 5, (90, 500, 0)), ('ASHI_L_jnt', 6, (90, 100, 0))]
+
+    @staticmethod
+    def round_the_hips(name, radius, top, bottom, flags=0x24600099, step=10, n=36):
+        """A sleeve round the upright: rings `step` mm apart."""
+        heights = np.arange(top, bottom - 1, -step)
+        tris = [t for r in range(len(heights) - 1) for i in range(n) for j in [(i + 1) % n]
+                for t in ((r * n + i, r * n + j, (r + 1) * n + i), (r * n + j, (r + 1) * n + j, (r + 1) * n + i))]
+        return mesh(name, np.concatenate([ring(radius, y, n) for y in heights]), tris, 1, flags=flags)
+
+    @staticmethod
+    def radii(garment, low, high):
+        pos = np.concatenate([p['verts']['pos'] for p in garment['polys']])
+        pos = pos[(pos[:, 1] >= low) & (pos[:, 1] <= high)]
+        return np.hypot(pos[:, 0], pos[:, 2])
+
+    def worn_under(self, upper, own, garment):
+        model = dict(meshes=[garment], sphere=(0, 0, 0, 1))
+        wardrobe.Beneath(skeleton(self.LEGS), upper, own).fit(model)
+        return garment
+
+    def test_the_sources_trousers_go_in_under_the_fighters_own_coat(self):
+        coat = self.round_the_hips('coat', 150, 1200, 950)
+        slim = self.round_the_hips('slim', 120, 1150, 850)
+        wide = self.worn_under([coat], [slim], self.round_the_hips('wide', 165, 1150, 850))
+        under = self.radii(wide, 970, 1150)
+        self.assertLess(under.max(), 150 - wardrobe.BENEATH_GAP + 2)               # (a coat of 36 flat sides)
+        self.assertGreater(under.min(), 120)                                    # not tighter than its own
+        np.testing.assert_allclose(self.radii(wide, 850, 870), 165, atol=0.01)  # as wide as ever under the hem
+        # trousers that fit under it stay as they are, to the last bit
+        slender = self.round_the_hips('slender', 130, 1150, 850)
+        before = slender['polys'][0]['verts']['pos'].copy()
+        self.worn_under([coat], [slim], slender)
+        np.testing.assert_array_equal(slender['polys'][0]['verts']['pos'], before)
+
+    def test_a_tucked_in_top_changes_no_trousers_and_bare_skin_is_covered(self):
+        trousers = self.round_the_hips('own', 140, 1100, 850)
+        tucked = self.round_the_hips('top', 130, 1200, 1000)
+        wide = self.worn_under([tucked], [trousers], self.round_the_hips('wide', 150, 1090, 850))
+        np.testing.assert_allclose(self.radii(wide, 850, 1090), 150, atol=0.01)
+        # a belly 6 mm outside the garment's waistband
+        belly = self.round_the_hips('belly', 146, 1200, 1050, flags=wardrobe.SKIN_FLAGS)
+        low = self.round_the_hips('low', 120, 1040, 850)
+        skirt = self.worn_under([belly], [low], self.round_the_hips('skirt', 140, 1100, 850))
+        self.assertGreaterEqual(self.radii(skirt, 1062, 1100).min(), 146)
+        np.testing.assert_allclose(self.radii(skirt, 850, 960), 140, atol=0.01)
+
+    def test_a_belts_hanging_ends_do_not_draw_the_trousers_in(self):
+        coat = self.round_the_hips('coat', 150, 1200, 950)
+        slim = self.round_the_hips('slim', 120, 1150, 850)
+        judo = self.round_the_hips('judo', 135, 1150, 850)
+        end = mesh('end', [(-10, 1100, 230), (10, 1100, 230), (0, 1000, 230)], [(0, 1, 2)], 1)
+        judo['polys'] += end['polys']
+        self.worn_under([coat], [slim], judo)
+        np.testing.assert_allclose(self.radii(dict(polys=judo['polys'][:1]), 850, 1150), 135, atol=0.5)
+        np.testing.assert_allclose(judo['polys'][1]['verts']['pos'][:, 2], 230, atol=0.01)
+
+    def test_the_trousers_go_in_round_each_leg_under_a_long_coat(self):
+        def leg(name, radius, x, top, bottom):
+            m = self.round_the_hips(name, radius, top, bottom)
+            m['polys'][0]['verts']['pos'][:, 0] += x
+            return m
+        coat = [leg('coat', 90, x, 780, 300) for x in (-90, 90)]
+        slim = [leg('slim', 60, x, 780, 110) for x in (-90, 90)]
+        wide = leg('wide', 100, 90, 780, 110)
+        self.worn_under(coat, slim, wide)
+        pos = wide['polys'][0]['verts']['pos']
+        r = np.hypot(pos[:, 0] - 90, pos[:, 2])
+        outer = pos[:, 0] > 20                                                  # (its own side of the body)
+        self.assertLess(r[outer & (pos[:, 1] > 330)].max(), 90)
+        np.testing.assert_allclose(r[outer & (pos[:, 1] < 230)], 100, atol=0.01)
+
     def test_a_coat_keeps_its_tails_and_a_layer_goes_with_what_it_is_drawn_over(self):
         bon = skeleton(self.BODY)
         # a coat: chest (the trunk's) with a tail on a bone of its own under the trunk and a hem bound to the hips

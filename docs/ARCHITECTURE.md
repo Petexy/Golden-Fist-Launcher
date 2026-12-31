@@ -3656,7 +3656,15 @@ the title's, so where the fighter's own outfit bares the waist all the way
 round, the source's bare body and garments are moved onto that waist
 (`Waist`: the difference measured direction by direction, running out to
 nothing at the neck's root and under the hips); otherwise a garment worn with
-the fighter's own other half is cut through by the bare belly. The head, hair, worn
+the fighter's own other half is cut through by the bare belly. The source's
+trousers and skirts are also held against the fighter's own upper piece
+(`Beneath`), ring by ring and direction by direction round the hips and each
+leg: under a coat they are drawn in to 8 mm inside its first layer (Lars's
+jeans stood through the seat of Leroy's, Claudio's and Shaheen's coats, 850 to
+2100 cm2 of them; now 0 to 25), never tighter than the fighter's own trousers,
+and over a bare belly they are made wider to cover it (Josie, Geese). That is
+their shape with every top. With preset outfits it is the first one's coat,
+as a saved slot is worn on that body. The head, hair, worn
 head items, weapons and summoned things stay in the body model, so they
 show with any garment. Azazel has no garments by the size rule (a joint two
 metres from Lars's). Two things had to give way for this: Miary Zo's snake
