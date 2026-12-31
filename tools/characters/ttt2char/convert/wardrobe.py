@@ -87,8 +87,13 @@ UPPER, LOWER = '上半身(胴体)', '下半身'    # EquipPos of the upper-body 
 OWN_PIECES = (('_bdu', UPPER), ('_bdl', LOWER))     # the imported body's meshes (model.py's names) -> the item
 OWN_OTHERS = ('_bdf', '_dep')       # ... and its pieces that are the one or the other by what they cover (own_pieces)
 LOWER_ROOT = 'KOSHI_jnt'            # the joint the lower body hangs from (a piece bound to it and below is a lower)
-HEAD_ROOT = 'ATAMA_jnt'             # ... of the head
+HEAD_ROOT = 'ATAMA_jnt_assist'      # ... of the head (what its face, hair and hats hang from)
 WIG_SHARE = 0.9                     # the share of its weights on the head's joints from which a garment's part is a wig
+SKULL_TOP = 90.0                    # mm from the crown down to about the brows: the skin a skull's ball is fitted to
+SKULL_STEP = 4.0                    # mm between the places the skin is looked at (a scalp's vertices lie 10 to 15 apart)
+SKULL_BLUR = 0.05                   # radians over which the skin's distance is blended (about 5 mm on a skull)
+WIG_LOW, WIG_END = -0.15, -0.8      # heights of a direction from the skull's middle (-1: straight down): hair hanging
+                                    # lower than the first goes with what is above it, less and less down to the second
 HAIR_PARTS = ('_har', '_hed')       # how the meshes of a fighter's own hair and headgear are named, after its code
 PIECE_SIDE = 0.75                   # the share of a piece's weights on one half of the body that makes it that half's
 PIECE_WELD = 1                      # decimals of a mm within which two vertices of a piece are one point (split_piece)
@@ -118,9 +123,9 @@ FREE_BONES = range(700, 800)         # the numbers a garment's own bones get whe
                                     # 1010) and no body this importer makes (300 to 699, weapons from 800)
 SPRING_MAGIC = b'\x40\xa0\x00\x00'  # how a spring file begins (5.0): the game's loader insists on it
 TEXTURE_CHECKS = 6                  # how many of a texture pack's files are held against their models (source_packs)
-MOTION_NEAR = 200                   # how many entries round a fighter's item database are looked at for its held things'
+MOTION_NEAR = 200                   # how many entries round a fighter's item database are searched for its held things'
                                     # animations (Jun's: the one before it)
-COMMON_FIRST = 1000                 # own-pack member number of a changed common part: this and its number there
+COMMON_FIRST = 3000                 # own-pack member number of a changed common part: this and its number there
 SPRING_MATCH = 0.8                  # how well a spring pack's files must agree with their skeletons (spring_pack)
 GIRTH_BINS = 4                      # girth is measured in this many stretches of each bone of a limb's axis ...
 GIRTH_SECTORS = 6                   # ... and this many directions round it (a patch of skin is held against the same patch)
@@ -418,10 +423,11 @@ def _moved(verts, shifts):
     return (shifts[bones] * w[..., None]).sum(1)
 
 
-def fit(model, shifts, neck=None, girth=None):
+def fit(model, shifts, neck=None, girth=None, wig=None):
     """`model` (a NUD's dict, changed in place) moved to the target's bind pose; `neck` also draws what lies near
     the source head's rim to the target head's; `girth` (a Girth.of: per vertex array, how far its limb's girth
-    moves it) makes its limbs and trunk as thick as the fighter's."""
+    moves it) makes its limbs and trunk as thick as the fighter's; `wig` (a Wig's pull and which bones are the
+    head's) lays what is worn on the head on the fighter's skull."""
     for mesh in model['meshes']:
         points = []
         for poly in mesh['polys']:
@@ -435,6 +441,8 @@ def fit(model, shifts, neck=None, girth=None):
             if neck is not None:
                 new += neck.pull(old)
                 neck.bind(old, v)
+            if wig is not None:
+                new += wig(v, new)
             v['pos'] = new
             points.append(new)
         if points:
@@ -961,6 +969,65 @@ class Neck:
             verts['bones'][i] = bones
             verts['w'][i] = weights
         return int(ring.sum())
+
+
+class Skull:
+    """The upper head of a face mesh by direction: `centre` (of the ball that fits its top SKULL_TOP mm best) and how
+    far from it the skin lies. The skin is the mesh's polygon with the most vertices (Eliza's horns are others)."""
+
+    def __init__(self, face):
+        skin = max(face['polys'], key=lambda p: len(p['verts']))
+        pos = skin['verts']['pos'].astype(np.float64)
+        points = []
+        for t in pos[np.array(nudfile.strip_to_tris(skin['indices']), np.int64).reshape(-1, 3)]:
+            if t[:, 1].max() < pos[:, 1].max() - 2 * SKULL_TOP:
+                continue
+            n = int(np.ceil(np.linalg.norm(t - np.roll(t, 1, 0), axis=1).max() / SKULL_STEP)) or 1
+            i, j = np.nonzero(np.add.outer(np.arange(n + 1), np.arange(n + 1)) <= n)
+            points.append(np.stack([i, j, n - i - j], 1) / n @ t)
+        points = np.concatenate(points)
+        top = points[points[:, 1] > points[:, 1].max() - SKULL_TOP]
+        ball = np.linalg.lstsq(np.concatenate([2 * top, np.ones((len(top), 1))], 1), (top ** 2).sum(1), rcond=None)[0]
+        self.centre = ball[:3]
+        self.ways, self.reach = _polar(points - self.centre)
+
+    def at(self, ways):
+        """How far the skin lies in each direction: that of the skin within about SKULL_BLUR radians, blended."""
+        out = np.empty(len(ways))
+        for k in range(0, len(ways), 256):
+            w = np.exp((ways[k:k + 256] @ self.ways.T - 1) / SKULL_BLUR ** 2)
+            out[k:k + 256] = (w @ self.reach) / np.maximum(w.sum(1), 1e-300)
+        return out
+
+
+def _polar(points):
+    """-> the directions of points from the origin, their distances."""
+    r = np.linalg.norm(points, axis=1)
+    return points / np.maximum(r, 1e-9)[:, None], r
+
+
+class Wig:
+    """Moves what a costume with hair or a hat of its own wears on the head (the hair, a tiara that is a part of the
+    dress) from the source's head (its face mesh) to the fighter's: every point lies as far over the skin as it did.
+    The joints alone leave it on a skull of the source's size: Lucky Chloe's came through the hair at the crown, a hand
+    wide. What hangs lower than WIG_LOW (the direction's height) has no skull behind it: it goes with what is above
+    it, down to WIG_END not at all."""
+
+    def __init__(self, source_face, target_face):
+        self.source, self.target = Skull(source_face), Skull(target_face)
+
+    def pull(self, verts, moved, below):
+        """How far source-pose `verts`, by their joints at `moved`, still go, those that hang from the head's joint
+        (`below`: _below of the part's skeleton and HEAD_ROOT)."""
+        held = (verts['w'] * below[np.minimum(verts['bones'].astype(np.int64), len(below) - 1)]).sum(1)
+        ways, r = _polar(verts['pos'].astype(np.float64) - self.source.centre)
+        share = np.clip((ways[:, 1] - WIG_END) / (WIG_LOW - WIG_END), 0.0, 1.0)
+        flat = ways * [1, 0, 1]
+        flat /= np.maximum(np.linalg.norm(flat, axis=1, keepdims=True), 1e-9)
+        over = np.where(ways[:, 1:2] < WIG_LOW, flat * np.sqrt(1 - WIG_LOW ** 2) + [0, WIG_LOW, 0], ways)
+        goal = self.target.centre + ways * (r + self.target.at(over) - self.source.at(over))[:, None]
+        share = share * share * (3 - 2 * share) * np.clip((held - 0.5) / (WIG_SHARE - 0.5), 0.0, 1.0)
+        return (goal - moved) * share[:, None]
 
 
 # ------------------------------------------------------------------------------------------------ skin tone
@@ -2077,12 +2144,25 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
         groups[pos].append(('Filename', '%s/%s.nud' % (code, meshes[0]['name'])))
         number += 1
     # the garments: fitted, under the source's member numbers; their own textures as they are
+    wigs = {n for n, m in garments.items() if is_wig(m, garment_bones.get(n) or source_bon)}
+    capped = set()                  # those of the costumes one of them belongs to
+    for inst in wanted:
+        parts = {int(_attrs(g)['mi']) for g in itemdb.groups(inst) if 'mi' in _attrs(g) and not held(g)}
+        capped |= parts if parts & wigs else set()
+    wig = None
     for index, model in sorted(garments.items()):
         part = garment_bones.get(index)
         s = shifts if part is None else joint_shifts(source_bon, target_bon, part)
         if part is None and nudfile.used_bones(model)[1] >= len(shifts):
             s = np.concatenate([shifts, np.zeros((nudfile.used_bones(model)[1] + 1 - len(shifts), 3))])
-        model = fit(model, s, neck, thick.of(part))
+        on_head = None
+        if index in capped:         # (what of it is worn on the head: laid on the fighter's skull)
+            wig = wig or Wig(source_face, face)
+            below = _below(source_bon if part is None else part, HEAD_ROOT)
+
+            def on_head(verts, moved, below=below):
+                return wig.pull(verts, moved, below)
+        model = fit(model, s, neck, thick.of(part), on_head)
         if waist is not None:
             waist.fit(model, source_bon if part is None else part)
         out['parts/model/%d.nud' % index] = nudfile.write(renumber(shine(model, set(ids) | colour_ids, gain), ids))
@@ -2120,8 +2200,7 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
         if springs is not None:
             out['parts/mop/%s.mop' % a['pi']] = renumbered_springs(springs, moved) if moved else springs
     for k, inst in enumerate(wanted):       # (a costume with its own hair: the fighter's gives way)
-        parts = [int(_attrs(g)['mi']) for g in itemdb.groups(inst) if 'mi' in _attrs(g) and not held(g)]
-        if any(is_wig(garments[n], garment_bones.get(n) or source_bon) for n in parts):
+        if any(int(_attrs(g).get('mi', -1)) in wigs for g in itemdb.groups(inst)):
             wanted[k] = without_hair(inst, body, code)
     if spring_pack is None and any('pi' in _attrs(g) for i in wanted for g in itemdb.groups(i)):
         log('wardrobe: %s\'s spring files were not found in the game: its garments are worn without springs'

@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from ttt2char.convert import itemdb, wardrobe
-from ttt2char.ttt2 import archive, bone as bonefile, bxml, nud
+from ttt2char.ttt2 import archive, bone as bonefile, bxml, nud, nut
 
 
 def el(tag, attrs=(), children=()):
@@ -788,6 +788,120 @@ class ShopList(unittest.TestCase):
         self.assertIsNone(wardrobe.shop_list(self.archives, 'abc', self.database([7, 8])))
         self.assertIsNone(wardrobe.shop_list(self.archives, 'nobody', self.database([1, 42])))
         self.assertIsNone(wardrobe.shop_list(Archives({}), 'abc', self.database([1, 42])))
+
+
+class WithoutGarments(unittest.TestCase):
+    """A fighter the donor's clothes are not fitted to (a giant, one with no pieces): what CUSTOMIZE mode offers it."""
+
+    @staticmethod
+    def item(label, index, place, groups, kind='x'):
+        return el('Instance', [('label', label), ('index', str(index))], [
+            el('Data', [('EquipPos', place), ('EquipType', kind)]), el('Model', [('section', 'A')], groups)])
+
+    def setUp(self):
+        offset = el('Offset', [('Path', 'hand'), ('Name', 'held')])
+        upper = wardrobe.THING_PLACES[1]
+        umbrella = self.item('abc_umbrella', 19, upper, [
+            el('Group', [('mi', '3'), ('ti', '4'), ('Filename', 'abc/open.nud')],
+                                                            [offset])])
+        ring = self.item('abc_ring', 20, upper, [el('Group', [('mi', '5'), ('ti', '6'), ('Filename', 'abc/ring.nud')])])
+        bag = self.item('cmn_bag', 21, upper, [el('Group', [('mci', '7')], [offset])])
+        shirt = self.item('abc_shirt', 22, wardrobe.UPPER, [el('Group', [('mi', '8'), ('Filename', 'abc/shirt.nud')])])
+        own = [umbrella, ring, bag, shirt]
+        place = el('Offset', [('Path', 'hand'), ('Name', 'held')], [el('OffsetA', [('Joint', 'TE_R_jnt')])])
+        models, textures = 0x1234ABCD, 0x4321DCBA
+        names = {3: 'open', 5: 'ring', 8: 'shirt'}
+        entries = {archive.member_key(models, n): nud.write(dict(sphere=(0, 0, 0, 1), meshes=[
+            mesh(name, [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], 0, texture=n)])) for n, name in names.items()}
+        entries.update({archive.member_key(textures, n + 1): nut.write([dict(
+            fmt=0, w=4, h=4, mips=[bytes(8)], gidx=n)]) for n in names})
+        rows = [('abc_umbrella', '15_19_-1'), ('abc_ring', '15_20_-1'), ('abc_bag', '15_21_-1'),
+                ('abc_shirt', '8_22_-1')]
+        entries[wardrobe.SALE_KEY] = bxml.write([el('Fighter', [('id', '7')], [el('Equipment', [('Position', '9')], [
+            el('Item', [('label', label), ('instances', what)]) for label, what in rows])])])
+        self.umbrella = entries[archive.member_key(models, 3)]
+        self.archives = Archives({**entries, archive.key_of('abc.bon'): bonefile.write(SOURCE),
+                                  archive.key_of('abc.xml'): bxml.write([el('InstanceInfo', [], own),
+                                                                          el('OffsetInfo', [], [place])])})
+        self.archives.read_name = lambda name: self.archives.read(archive.key_of(name))
+        # (what the import leaves in its database: the items of the common packs)
+        self.contents = {'.xml': bxml.write([el('InstanceInfo', [], [bag]), el('OffsetInfo', [], [place])])}
+
+    def test_it_is_offered_the_items_that_are_no_clothes_with_the_donors_own_held_things(self):
+        import types
+        d = types.SimpleNamespace(CODE='xyz', DONOR='abc', NAME='X', WARDROBE=False)
+        made = wardrobe.for_pack(self.archives, d, self.contents, log=lambda s: None)
+        self.assertEqual(sorted(made), ['.xml', 'parts/model/3.nud', 'parts/texture/4.nut', wardrobe.SHOP_FILE])
+        self.assertEqual(made['parts/model/3.nud'], self.umbrella)
+        info, offsets = bxml.parse(made['.xml'])[:2]
+        self.assertEqual([dict(i['attrs'])['label'] for i in info['children']], ['cmn_bag', 'abc_umbrella'])
+        self.assertEqual(len(offsets['children']), 1)
+        shop = bxml.parse(made[wardrobe.SHOP_FILE])[0]
+        self.assertEqual([dict(i['attrs'])['label'] for i in shop['children'][0]['children']],
+                         ['abc_umbrella', 'abc_bag'])
+
+    def test_every_body_of_its_outfits_has_them_and_a_stand_in_none(self):
+        import types
+        d = types.SimpleNamespace(CODE='xyz', DONOR='abc', NAME='X', WARDROBE=False)
+        made = wardrobe.for_pack(self.archives, d, {**self.contents, 'ora.xml': self.contents['.xml']}, ['ora'],
+                                 log=lambda s: None)
+        self.assertEqual(made['ora.xml'], made['.xml'])
+        d.WITHOUT_OWN_MOVESET = True
+        self.assertEqual(wardrobe.for_pack(self.archives, d, self.contents, log=lambda s: None), {})
+
+
+def ball(name, radius, centre, bone, n=24):
+    """A ball's skin round `centre`, bound to one bone: n rings of n points."""
+    points, tris = [], []
+    for i in range(n + 1):
+        up, out = np.cos(np.pi * i / n), np.sin(np.pi * i / n)
+        for j in range(n):
+            a = 2 * np.pi * j / n
+            points.append((centre[0] + radius * out * np.cos(a), centre[1] + radius * up,
+                           centre[2] + radius * out * np.sin(a)))
+    for i in range(n):
+        for j in range(n):
+            a, b = i * n + j, i * n + (j + 1) % n
+            tris += [(a, b, a + n), (b, b + n, a + n)]
+    return mesh(name, points, tris, bone)
+
+
+class Wigs(unittest.TestCase):
+    HEADED = skeleton([('HARA', -1, (0, 1000, 0)), ('KUBI_jnt', 0, (0, 1400, 0)),
+                       ('ATAMA_jnt_assist', 1, (0, 1500, 0)), ('hair', 2, (0, 1500, 0))])
+
+    def test_a_wig_lies_as_far_over_the_fighters_skull_as_over_the_sources(self):
+        wig = wardrobe.Wig(ball('source', 90, (0, 1500, 0), 2), ball('target', 100, (0, 1520, 10), 2))
+        np.testing.assert_allclose(wig.source.centre, (0, 1500, 0), atol=1)
+        np.testing.assert_allclose(wig.target.centre, (0, 1520, 10), atol=1)
+        hair = ball('hair', 95, (0, 1500, 0), 3)['polys'][0]['verts']
+        below = wardrobe._below(self.HEADED, wardrobe.HEAD_ROOT)
+        old = hair['pos'].astype(float)
+        moved = old + [0, 20, 0]
+        new = moved + wig.pull(hair, moved, below)
+        top = (old[:, 1] - 1500) / 95 > wardrobe.WIG_LOW
+        over = np.linalg.norm(new[top] - (0, 1520, 10), axis=1) - 100
+        np.testing.assert_allclose(over, 5, atol=0.8)
+        low = (old[:, 1] - 1500) / 95 < wardrobe.WIG_END
+        np.testing.assert_allclose(new[low], moved[low])            # (what hangs under the head goes by the joints)
+        collar = ball('collar', 95, (0, 1500, 0), 0)['polys'][0]['verts']
+        np.testing.assert_allclose(wig.pull(collar, moved, below), 0)           # (and what the body carries)
+
+    def test_a_costume_with_a_wig_hides_the_fighters_own_hair_and_headgear(self):
+        tri = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        head = dict(meshes=[mesh('wig', tri, [(0, 1, 2)], 2)])
+        self.assertTrue(wardrobe.is_wig(head, self.HEADED))
+        self.assertFalse(wardrobe.is_wig(dict(meshes=head['meshes'] + [mesh('dress', tri, [(0, 1, 2)], 0)]), self.HEADED))
+        self.assertFalse(wardrobe.is_wig(dict(meshes=[]), self.HEADED))
+        body = dict(meshes=[dict(name=n) for n in ('xyz_fac', 'xyz_har_1p', 'xyz_fah_1p')])
+        costume = el('Instance', [('index', '5')], [el('Data'), el('Hides', [], [
+            el('Hide', [('ObjectName', 'belt')])])])
+        made = wardrobe.without_hair(costume, body, 'xyz')
+        self.assertEqual([c['tag'] for c in made['children']], ['Data', 'Hides'])
+        self.assertEqual([dict(h['attrs'])['ObjectName'] for h in made['children'][1]['children']], ['belt', 'xyz_har'])
+        self.assertEqual(len(costume['children'][1]['children']), 1)         # (the source's is left as it was)
+        bald = dict(meshes=[dict(name='xyz_fac')])
+        self.assertIs(wardrobe.without_hair(costume, bald, 'xyz'), costume)
 
 
 class Database(unittest.TestCase):
