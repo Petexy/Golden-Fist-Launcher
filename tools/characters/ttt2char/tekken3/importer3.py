@@ -41,7 +41,7 @@ import numpy as np
 from .. import InputError, pack, shared, source as sources
 from ..characters import CHARACTERS, definition, game_of
 from ..convert import art, chains, effects as fx, itemdb, model as cmodel, movelist_rows, namecall, outfits, \
-    tagsystem, tiger, voice, weapons
+    tagsystem, tiger, voice, wardrobe, weapons
 from ..ttt2 import bone, motbin, nut
 from ..ttt2.archive import key_of, member_key
 
@@ -865,6 +865,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         if getattr(d, 'OUTFITS', ()):
             contents.update(outfit_files(source, archives, rpx, d, slot, bodies, bon, mop, xml, log=sub))
             outfit_codes = list(d.OUTFITS)
+        contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=sub))
         phases('writing')
         target = pack.write(out, d, contents, slot, chr_tones=chr_tones, voice_extra=voice_extra,
                             sound_extra=sound_extra, weapons=weapons.of_skeleton(skel), outfits=outfit_codes,

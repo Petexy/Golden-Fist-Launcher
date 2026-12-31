@@ -87,6 +87,9 @@ UPPER, LOWER = '上半身(胴体)', '下半身'    # EquipPos of the upper-body 
 OWN_PIECES = (('_bdu', UPPER), ('_bdl', LOWER))     # the imported body's meshes (model.py's names) -> the item
 OWN_OTHERS = ('_bdf', '_dep')       # ... and its pieces that are the one or the other by what they cover (own_pieces)
 LOWER_ROOT = 'KOSHI_jnt'            # the joint the lower body hangs from (a piece bound to it and below is a lower)
+HEAD_ROOT = 'ATAMA_jnt'             # ... of the head
+WIG_SHARE = 0.9                     # the share of its weights on the head's joints from which a garment's part is a wig
+HAIR_PARTS = ('_har', '_hed')       # how the meshes of a fighter's own hair and headgear are named, after its code
 PIECE_SIDE = 0.75                   # the share of a piece's weights on one half of the body that makes it that half's
 PIECE_WELD = 1                      # decimals of a mm within which two vertices of a piece are one point (split_piece)
 PIECE_COVER = 0.98                  # the share of a polygon's vertices lying on another's that makes it drawn over it
@@ -95,6 +98,8 @@ WAIST_SECTORS = 24                  # directions round the hips in which the low
 HUMAN_REACH = 200.0                 # mm a joint may lie from the source's for the source's clothes to be fitted
                                     # (the human-sized fighters' joints: up to about 130; the giants': 250 and more)
 BODY_SLOTS = (8, 12)                 # the record's slots of the upper-body and the lower-body garment
+THING_PLACES = ('メガネ', 'その他上半身', 'その他下半身')    # EquipPos of glasses, upper, lower accessories (own_things)
+FULL_SLOT = 7                       # ... of a garment for the whole body (a dress), worn in place of both
 WORN_EXTRA = 216                    # extra (OPT) bones a body's skeleton and the parts worn on it may list in all
                                     # (piece_skeleton: 216 loads, 255 and more crash the fight while it loads)
 # The most of them one garment of a donor's wardrobe lists, for the upper and for the lower body (its default costume's
@@ -108,8 +113,14 @@ LUMA = np.array([0.2126, 0.7152, 0.0722])
 GAIN_KNEE = 0.6                     # linear level above which a brightened skin texture is eased toward white
                                     # instead of cut off at it (toned)
 SKIN_SATURATION = 0.15              # the least saturation (of the 8-bit colour) of a texel counted as skin (plain_skin)
+FREE_BONES = range(700, 800)         # the numbers a garment's own bones get when the fighter's body has theirs
+                                    # (renumbering): no part of a donor has them (they go to 453, 598, 599 and from
+                                    # 1010) and no body this importer makes (300 to 699, weapons from 800)
 SPRING_MAGIC = b'\x40\xa0\x00\x00'  # how a spring file begins (5.0): the game's loader insists on it
 TEXTURE_CHECKS = 6                  # how many of a texture pack's files are held against their models (source_packs)
+MOTION_NEAR = 200                   # how many entries round a fighter's item database are looked at for its held things'
+                                    # animations (Jun's: the one before it)
+COMMON_FIRST = 1000                 # own-pack member number of a changed common part: this and its number there
 SPRING_MATCH = 0.8                  # how well a spring pack's files must agree with their skeletons (spring_pack)
 GIRTH_BINS = 4                      # girth is measured in this many stretches of each bone of a limb's axis ...
 GIRTH_SECTORS = 6                   # ... and this many directions round it (a patch of skin is held against the same patch)
@@ -260,6 +271,41 @@ def source_packs(archives, db_info, base_nut):
     return model_pack, texture_pack, bone_pack, own_bone_pack, springs_of
 
 
+def common_spring_pack(archives, db_info, bone_pack):
+    """The key of the common packs' spring files (`pci`), or None: the pack whose members drive the bones of the common
+    skeletons (`bci`) the same Groups name."""
+    found = {}
+    for a in (_attrs(g) for inst in db_info['children'] for g in itemdb.groups(inst)):
+        if 'pci' in a and 'bci' in a and bone_pack is not None and archives.has(member_key(bone_pack, int(a['bci']))):
+            found.setdefault(int(a['pci']), int(a['bci']))
+    return spring_pack(archives, {pci: bonefile.read(archives.read(member_key(bone_pack, bci)))['opt']
+                                  for pci, bci in found.items()})
+
+
+def motion_pack(archives, code, db_info, bone_pack):
+    """The key of the source fighter's own pack of held things' animations (`gi`: an umbrella that opens), or None.
+    Its files have no name of any kind in them, only their size: {u32 frames, u32 3 x bones} little-endian, then a row
+    of three floats three times for each bone of each frame. So it is looked for beside the fighter's item database,
+    where the game keeps it: the nearest entry of that archive that is the animation of the skeleton the same Group
+    names (`bi`)."""
+    wanted = [(int(a['gi']), int(a['bi'])) for inst in db_info['children'] for a in map(_attrs, itemdb.groups(inst))
+              if 'gi' in a and 'bi' in a]
+    here = archives.where.get(key_of(code + '.xml'))
+    if not wanted or bone_pack is None or here is None:
+        return None
+    index, bones = wanted[0]
+    if not archives.has(member_key(bone_pack, bones)):
+        return None
+    tracks = 3 * len(bonefile.read(archives.read(member_key(bone_pack, bones)))['names'])
+    near = sorted((abs(place - here[1]), key) for key, (archive, place) in archives.where.items() if archive == here[0])
+    for distance, key in near[:MOTION_NEAR]:
+        data = archives.read(key)
+        if len(data) > 8 and struct.unpack_from('<I', data, 4)[0] == tracks and \
+                len(data) == 8 + 12 * tracks * struct.unpack_from('<I', data)[0]:
+            return pack_of(key, index)
+    return None
+
+
 def texture_ids(model):
     return {t['id'] for m in model['meshes'] for p in m['polys'] for mat in p['materials'] for t in mat['textures']}
 
@@ -289,8 +335,8 @@ def shop_rows(archives, labels):
 
 
 def outfit_rows(archives, code):
-    """The labels of fighter `code`'s shop rows that dress the upper or the lower body (its rows are the ones
-    labelled `<code>_...`), in the list's order."""
+    """The labels of fighter `code`'s shop rows that dress the upper, the lower or the whole body (its rows are the
+    ones labelled `<code>_...`), in the list's order."""
     out = []
     if not archives.has(SALE_KEY):
         return out
@@ -299,8 +345,8 @@ def outfit_rows(archives, code):
             for item in equipment['children']:
                 a = _attrs(item)
                 slots = [part.split('_')[0] for part in a.get('instances', '').split('|') if part]
-                if a.get('label', '').startswith(code + '_') and any(s in slots for s in map(str, BODY_SLOTS)) \
-                        and a['label'] not in out:
+                dresses = any(str(s) in slots for s in BODY_SLOTS + (FULL_SLOT,))
+                if dresses and a.get('label', '').startswith(code + '_') and a['label'] not in out:
                     out.append(a['label'])
     return out
 
@@ -337,10 +383,10 @@ def record_text(rows, defaults=()):
     slots = dict(defaults)
     colours = {}
     for row in rows:
-        for slot, index, _ in row['items']:
-            slots[slot] = index
+        for slot, index, variant in row['items']:       # (a variant: which of the item's textures, a swimsuit's colour)
+            slots[slot] = index if variant < 0 else '%d/%d' % (index, variant)
         colours.update(dict(row['colours']))
-    return ','.join(['%d=%d' % kv for kv in sorted(slots.items())] + ['c%d=%d' % kv for kv in sorted(colours.items())])
+    return ','.join(['%d=%s' % kv for kv in sorted(slots.items())] + ['c%d=%d' % kv for kv in sorted(colours.items())])
 
 
 # ------------------------------------------------------------------------------------------------ fitting
@@ -1025,14 +1071,15 @@ def garment_textures(part_nut, source_nut, copies, ids, colour_ids, gain):
     a skin polygon whose textures are only in the body's file is drawn black or with whatever was drawn before it).
     The fitted garments' skin polygons name the fighter's copies (`ids` {source id: new id}), so those textures go
     in under the new ids: the fighter's copy (`copies`) where the garment's is the base model's, else the
-    garment's own version treated the same way. -> [textures]."""
+    garment's own version treated the same way. A skin texture only the garment has (the trunk under a swimsuit) keeps
+    its id and gets the fighter's tone. -> [textures]."""
     base = {t['gidx']: t for t in source_nut['textures']}
     mine = {t['gidx']: t for t in copies}
     out = []
     for t in part_nut['textures']:
         new = ids.get(t['gidx'])
         if new is None:
-            out.append(t)
+            out.append(_skin_copy(t, t['gidx'], gain) if t['gidx'] in colour_ids else t)
         elif t['gidx'] in base and t['mips'] == base[t['gidx']]['mips'] and new in mine:
             out.append(mine[new])
         else:
@@ -1069,13 +1116,78 @@ def renumber(model, ids):
 
 # ------------------------------------------------------------------------------------------------ the item database
 def fits(inst):
-    """Whether an Instance can be fitted here: every own-pack member of its Groups is a model, a texture, a
-    skeleton or springs (none of the rarer kinds), and it is not a default costume (the source's own outfit: its
-    Instances are the ones the fighter's own outfit is worn as)."""
+    """Whether an Instance can be fitted here: it is not a default costume (the source's own outfit: its Instances are
+    the ones the fighter's own outfit is worn as), and names no member of the one kind no item of the game has
+    (`hi`)."""
     data = [c for c in inst['children'] if c['tag'] == 'Data']
     if data and _attrs(data[0]).get('EquipType') == itemdb.DEFAULT_COSTUME:
         return False
-    return not any(name in ('gi', 'hi', 'ei', 'ni', 'ci') for g in itemdb.groups(inst) for name, _ in g['attrs'])
+    return not any(name == 'hi' for g in itemdb.groups(inst) for name, _ in g['attrs'])
+
+
+def held(group):
+    """Whether a Group's model is placed by an Offset (a hat's, a sword's: a thing that lies in the place of the joint
+    the Offset names) and not modelled on the body: nothing of it is fitted."""
+    return any(c['tag'] == 'Offset' for c in group['children'])
+
+
+def held_files(archives, group, model_pack, texture_pack, own_bone_pack, motions):
+    """The pack's files of a held Group (`held`): its own-pack members as the source fighter has them, under their
+    numbers. None when one of the packs was not found."""
+    out = {}
+    for name, value in _attrs(group).items():
+        place, pack = {'mi': ('model/%s.nud', model_pack), 'ti': ('texture/%s.nut', texture_pack),
+                       'ni': ('texture/%s.nut', texture_pack), 'bi': ('bone/%s.bon', own_bone_pack),
+                       'ei': ('bone/%s.bon', own_bone_pack), 'gi': ('anim/%s.gyb2', motions)}.get(name, (None, None))
+        if place is None:
+            continue
+        if pack is None:
+            return None
+        out['parts/' + place % value] = archives.read(member_key(pack, int(value)))
+    return out
+
+
+def own_things(archives, source_code):
+    """The source fighter's own things that are not modelled on its body: glasses and accessories (THING_PLACES) with
+    models in its own packs, every one placed by an Offset (Jun's umbrella, Lars's sword and eyepiece; not Alex's swim
+    ring, which is bound to his body). They are worn by the added fighter as they are, garments or not.
+    -> ([Instances], {file name: bytes})."""
+    info = bxml.parse(archives.read_name(source_code + '.xml'))[0]
+    model_pack, texture_pack, _, own_bone_pack, _ = source_packs(
+        archives, info, bonefile.read(archives.read_name(source_code + '.bon')))
+    motions = motion_pack(archives, source_code, info, own_bone_pack)
+    things, files = [], {}
+    for inst in info['children']:
+        data = next((_attrs(c) for c in inst['children'] if c['tag'] == 'Data'), {})
+        parts = [g for g in itemdb.groups(inst) if any(name in ('mi', 'mci') for name, _ in g['attrs'])]
+        if data.get('EquipPos') not in THING_PLACES or data.get('EquipType') == itemdb.DEFAULT_COSTUME \
+                or itemdb.common_only(inst) or not parts or not all(map(held, parts)):
+            continue
+        found = [held_files(archives, g, model_pack, texture_pack, own_bone_pack, motions) for g in parts]
+        if None not in found:
+            things.append(inst)
+            for f in found:
+                files.update(f)
+    return things, files
+
+
+def is_wig(model, bon):
+    """Whether a garment's model is worn on the head (a costume with a wig or a hat of its own): all of it hangs from
+    the head's joint."""
+    return bool(model['meshes']) and all(lower_share(m, bon, HEAD_ROOT) > WIG_SHARE for m in model['meshes'])
+
+
+def without_hair(inst, body, code):
+    """The Instance with the fighter's own hair and headgear hidden while it is worn (the game leaves the default head
+    item off a fighter in such a costume; an added fighter's hair is in its body model): `Hides`, the texts in whose
+    presence in its name a mesh of the wearer is not drawn. The face and what is on it stay."""
+    texts = [t for t in (code + part for part in HAIR_PARTS) if any(t in m['name'] for m in body['meshes'])]
+    old = [c for c in inst['children'] if c['tag'] == 'Hides']
+    if not texts:
+        return inst
+    hides = dict(tag='Hides', attrs=[], children=[h for c in old for h in c['children']] + [
+        dict(tag='Hide', attrs=[('ObjectName', t)], children=[]) for t in texts])
+    return dict(inst, children=[c for c in inst['children'] if c['tag'] != 'Hides'] + [hides])
 
 
 def static(inst):
@@ -1099,6 +1211,53 @@ def part_skeleton(part, target):
         if j is not None:
             out['t'][i], out['r'][i], out['s'][i] = target['t'][j], target['r'][j], target['s'][j]
     return out
+
+
+def renumbering(skeletons, taken, base):
+    """New numbers for the own bones of the garments whose bones have the numbers of bones of the fighter's body:
+    {number: new number}. skeletons: the garments' extra bones (the numbers each lists); taken: the body's own; base:
+    those of the source's bare body, which every garment lists. Only the garments that have a taken number are changed,
+    and all of their own: in their order (a bone numbered before its parent is made without its bind pose), and a number
+    two of them list gets the same new one in both (a judo jacket and its trousers list the same skirt). None when
+    there are not enough free numbers (FREE_BONES)."""
+    move = set()
+    for numbers in skeletons:
+        own = set(numbers) - base
+        if own & taken:
+            move |= own
+    free = [n for n in FREE_BONES if n not in taken]
+    return dict(zip(sorted(move), free)) if len(move) <= len(free) else None
+
+
+def renumbered_skeleton(bon, numbers):
+    """A garment's skeleton with its own bones' numbers changed (`numbers` {old: new}), in its list and in the names."""
+    names = []
+    for name in bon['names']:
+        n = _extra_number(name)
+        if n in numbers:
+            head, short = name[:-len(name.split(':')[-1])], name.split(':')[-1]
+            name = '%sOPT%d%s' % (head, numbers[n], short[3 + len(str(n)):])
+        names.append(name)
+    out = dict(bon, names=names, opt=[numbers.get(n, n) for n in bon['opt']])
+    out.pop('names_raw', None)
+    return out
+
+
+def renumbered_springs(mop, numbers):
+    """A spring file with its bones' numbers changed (`numbers` {old: new}): in its entries, in the capsules each slides
+    over and in the bones each is tied to."""
+    from . import cloth
+    entries, capsules, pairs, links, _ = cloth.parse(mop)
+    out = bytearray(mop)
+    places = [cloth.MOP_ENTRIES + cloth.MOP_ENTRY * i for i in range(len(entries))]
+    at = cloth.MOP_ENTRIES + cloth.MOP_ENTRY * len(entries) + 16 + cloth.MOP_CAPSULE * len(capsules)
+    places += range(at, at + len(pairs), cloth.MOP_PAIR)
+    at += len(pairs)
+    places += [at + i + k for i in range(0, len(links), cloth.MOP_LINK) for k in (0, 4)]
+    for place in places:
+        n, = struct.unpack_from('>I', out, place)
+        struct.pack_into('>I', out, place, numbers.get(n, n))
+    return bytes(out)
 
 
 def spring_links(mop):
@@ -1172,8 +1331,9 @@ def extra_bones(bon, meshes, links=None):
 def worn_extra(slots, listed, own_extra):
     """The extra bones a shop row lists when worn: its parts' (`listed`) and those of the fighter's own pieces
     (own_extra {EquipPos: extra bones}) of the halves its `slots` leave (BODY_SLOTS: an upper-body row is worn with
-    the own lower piece)."""
-    return listed + sum(own_extra[pos] for slot, (_, pos) in zip(BODY_SLOTS, OWN_PIECES) if slot not in slots)
+    the own lower piece; a full-body one with neither)."""
+    return listed + sum(own_extra[pos] for slot, (_, pos) in zip(BODY_SLOTS, OWN_PIECES)
+                        if slot not in slots and FULL_SLOT not in slots)
 
 
 def chain_order(blocks, before, others, source_code, parts):
@@ -1299,7 +1459,7 @@ def is_cut(name):
 
 def source_of(d):
     """The code of the fighter of the game whose wardrobe definition `d` is fitted with, or None for none.
-    A definition's `WARDROBE`: False = no wardrobe (the fighter cannot be entered in CUSTOMIZE mode); left out (or
+    A definition's `WARDROBE`: False = no garments (CUSTOMIZE mode offers what is not clothing: for_pack); left out (or
     True) = its donor's (`DONOR`: the Instances its own outfit is worn as and its default items are the donor's, so
     the donor's shop rows mean the same items in its database), whichever game the fighter comes from. None too for
     a Tekken 8 fighter imported on its stand-in (importer.with_stand_in: another fighter's skeleton, moves and item
@@ -1310,22 +1470,24 @@ def source_of(d):
     return d.DONOR
 
 
-def _below(bon):
-    """Per bone (and one more, False: a number past the skeleton), whether it is of the lower body: LOWER_ROOT or
-    hanging from it."""
+def _below(bon, root=None):
+    """Per bone (and one more, False: a number past the skeleton), whether it is joint `root` (default: LOWER_ROOT,
+    the lower body's) or hangs from it."""
+    root = root or LOWER_ROOT
     names = [n.split(':')[-1] for n in bon['names']]
     below = np.zeros(len(names) + 1, bool)
     for i, name in enumerate(names):
         j = i
-        while j >= 0 and names[j] != LOWER_ROOT:
+        while j >= 0 and names[j] != root:
             j = bon['parent'][j]
         below[i] = j >= 0
     return below
 
 
-def lower_share(mesh, bon):
-    """The share of a mesh's skin weights that are on the lower body's joints (LOWER_ROOT and what hangs from it)."""
-    below = _below(bon)
+def lower_share(mesh, bon, root=None):
+    """The share of a mesh's skin weights that are on the lower body's joints (LOWER_ROOT, or `root`, and what hangs
+    from it)."""
+    below = _below(bon, root)
     lower = total = 0.0
     for poly in mesh['polys']:
         v = poly['verts']
@@ -1653,17 +1815,42 @@ def for_pack(archives, d, contents, outfit_codes=(), log=print):
     under another code, sharing the fighter's part packs: its own pieces get the next member numbers).
     d: the definition (CODE, SEX); contents: the pack's files {suffix or name: bytes}, those of the bodies' improved
     models (improved.py) among them: they are parted as the plain ones. -> files to add / replace."""
-    source_code = source_of(d)
-    if source_code is None:
+    if getattr(d, 'WITHOUT_OWN_MOVESET', False):
         return {}
+    source_code = source_of(d)
+    out = _dressed(archives, d, source_code, contents, outfit_codes, log) if source_code is not None else {}
+    things, files = own_things(archives, d.DONOR)
+    if things:
+        out.update(files)
+        source_db = bxml.parse(archives.read_name(d.DONOR + '.xml'))
+        for name in ('.xml',) + tuple(c + '.xml' for c in outfit_codes):
+            out[name] = itemdb.with_wardrobe(out.get(name, contents[name]), source_db, things, {})
+    # what CUSTOMIZE mode offers: the rows the body it shows can wear (the port shows the first preset outfit's
+    # body when there are presets, as a saved slot is worn on it in a fight). A fighter without the donor's garments
+    # has the donor's rows that are not clothes: its item database keeps them as every fighter's does
+    first = (outfit_codes[0] + '.xml') if outfit_codes else '.xml'
+    shop = shop_list(archives, d.DONOR, out.get(first, contents[first]))
+    if shop is None:
+        log('wardrobe: no shop list (CUSTOMIZE mode stays closed for this fighter)')
+    else:
+        out[SHOP_FILE] = shop
+    return out
+
+
+def _dressed(archives, d, source_code, contents, outfit_codes, log):
+    """for_pack's garments: the files of the bodies made to give way to them and of the garments, or {} for a fighter
+    they cannot be fitted to."""
     girth = pack_girth(archives, d.CODE, source_code, [(contents[c + '.nud'], contents[c + '.bon'])
                                                        for c in ('',) + tuple(outfit_codes)], rings=splits(d))
+
+    # (the garments are shared by all its bodies: their own bones' numbers must be free in every one)
+    numbered = {n for c in ('',) + tuple(outfit_codes) for n in bonefile.read(contents[c + '.bon'])['opt']}
 
     def improved(code):
         return tuple(contents.get('%s%s%s' % (IMPROVED, code, end)) for end in ('.nud', '.nut'))
     out = build(archives, d.CODE, source_code, {s: contents[s] for s in ('.nud', '.nut', '.bon', '.xml', '.mop')
                                                 if s in contents}, log=log,
-                girth=girth, split=splits(d), improved=improved(d.CODE))
+                girth=girth, split=splits(d), improved=improved(d.CODE), numbered=numbered)
     if not out:
         return {}
     base = min(t['gidx'] for t in nutfile.read(contents['.nut'])['textures']) & ~0xFFF
@@ -1671,7 +1858,8 @@ def for_pack(archives, d, contents, outfit_codes=(), log=print):
         files = {s: contents[code + s] for s in ('.nud', '.nut', '.bon', '.xml', '.mop') if code + s in contents}
         # (the garments' own skin names the copied skin textures by id: every body holds them under the first's)
         more = build(archives, d.CODE, source_code, files, own_first=OWN_FIRST + OWN_STEP * (k + 1),
-                     log=lambda s: None, texture_base=base, girth=girth, split=splits(d), improved=improved(code))
+                     log=lambda s: None, texture_base=base, girth=girth, split=splits(d), improved=improved(code),
+                     numbered=numbered)
         if not more:
             log('wardrobe: preset %s keeps its body whole (no outfits on it)' % code)
             continue
@@ -1683,19 +1871,11 @@ def for_pack(archives, d, contents, outfit_codes=(), log=print):
     for end in ('.nud', '.nut'):
         if IMPROVED + end in out:
             out[IMPROVED + d.CODE + end] = out.pop(IMPROVED + end)
-    # what CUSTOMIZE mode offers: the rows the body it shows can wear (the port shows the first preset outfit's
-    # body when there are presets, as a saved slot is worn on it in a fight)
-    first = (outfit_codes[0] + '.xml') if outfit_codes else '.xml'
-    shop = shop_list(archives, source_code, out[first]) if first in out else None
-    if shop is None:
-        log('wardrobe: no shop list (CUSTOMIZE mode stays closed for this fighter)')
-    else:
-        out[SHOP_FILE] = shop
     return out
 
 
 def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, log=print, texture_base=None,
-          girth=None, split=False, improved=(None, None)):
+          girth=None, split=False, improved=(None, None), numbered=()):
     """Fits the source fighter's outfits to the added fighter.
 
     files: the body's {'.nud', '.nut', '.bon', '.xml'} and its '.mop' when it has one (bytes, as the importer made
@@ -1706,7 +1886,8 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     labels: the shop rows to fit (default: outfit_rows of the source);
     girth: how much thicker than the source the fighter is (girth_of; default: measured on this body alone);
     split: a piece of its own outfit that covers both halves of the body is made two (own_pieces);
-    improved: the (model, textures) of its improved body (improved.py), or (None, None).
+    improved: the (model, textures) of its improved body (improved.py), or (None, None);
+    numbered: numbers of extra bones its other bodies (preset outfits) have, which wear the same garments.
     -> {file name: bytes} to add to the pack's files (the four changed, and `parts/...`; the improved ones under
     improved/), or {} when it cannot be done for this fighter (said through log)."""
     labels = outfit_rows(archives, source_code) if labels is None else labels
@@ -1749,32 +1930,28 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     if model_pack is None:
         log('wardrobe: no outfits: %s\'s part models were not found in the game' % source_code)
         return {}
-    missing = [kind for kind, pack in (('ti', texture_pack), ('bi', own_bone_pack), ('bci', bone_pack))
-               if pack is None]
-    # a garment's own bones are numbered (springs name them by number): one whose numbers the fighter's body already
-    # uses for bones of its own (hair, cloth) cannot be worn with it
-    taken = set(target_bon['opt']) - set(source_bon['opt'])
+    motions = motion_pack(archives, source_code, source_db[0], own_bone_pack)
+    missing = [kind for kinds, pack in ((('ti', 'ni'), texture_pack), (('bi', 'ei'), own_bone_pack),
+                                        (('bci',), bone_pack), (('gi',), motions)) for kind in kinds if pack is None]
+    # a garment's own bones are numbered (springs name them by number): where the fighter's body already uses the
+    # numbers for bones of its own (hair, cloth), the garment's get others (renumbering)
+    base_numbers = set(source_bon['opt'])
+    taken = (set(target_bon['opt']) | set(numbered)) - base_numbers
 
-    def listed(inst):               # the extra bones its parts' skeletons list
-        n = 0
-        for g in itemdb.groups(inst):
-            a = _attrs(g)
-            pack, index = (own_bone_pack, a.get('bi')) if 'bi' in a else (bone_pack, a.get('bci'))
-            if 'mi' in a and pack is not None and index is not None:
-                n += len(bonefile.read(archives.read(member_key(pack, int(index))))['opt'])
-        return n
+    def bones_of(group):            # the extra bones a part model's skeleton lists
+        a = _attrs(group)
+        pack, index = (own_bone_pack, a.get('bi')) if 'bi' in a else (bone_pack, a.get('bci'))
+        if 'mi' not in a or pack is None or index is None:
+            return []
+        return bonefile.read(archives.read(member_key(pack, int(index))))['opt']
 
-    def clashes(inst):
-        for g in itemdb.groups(inst):
-            a = _attrs(g)
-            if 'mi' not in a:
-                continue
-            pack, index = (own_bone_pack, a.get('bi')) if 'bi' in a else (bone_pack, a.get('bci'))
-            if pack is not None and index is not None and \
-                    set(bonefile.read(archives.read(member_key(pack, int(index))))['opt']) & taken:
-                return True
-        return False
+    def listed(inst):               # ... all its parts' together
+        return sum(len(bones_of(g)) for g in itemdb.groups(inst))
+
+    def clashes(insts):
+        return [numbers for i in insts for numbers in map(bones_of, itemdb.groups(i)) if set(numbers) & taken]
     wanted = []                     # the Instances the rows name, each once, in row order
+    clashing = []                   # the extra bones of those with the body's numbers
     for label in labels:
         row = rows.get(label)
         if row is None:
@@ -1788,10 +1965,6 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
                 log('wardrobe: %s left out (an item this cannot fit)' % label)
             rows.pop(label)
             continue
-        if any(clashes(i) for i in insts):
-            log('wardrobe: %s left out (its own bones\' numbers are taken by bones of %s\'s body)' % (label, code))
-            rows.pop(label)
-            continue
         worn = body_extra + worn_extra({slot for slot, _, _ in row['items']}, sum(listed(i) for i in insts),
                                         own_extra)
         if worn > WORN_EXTRA:
@@ -1799,7 +1972,22 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
                 % (label, code, worn, WORN_EXTRA))
             rows.pop(label)
             continue
+        if renumbering(clashing + clashes(insts), taken, base_numbers) is None:
+            log('wardrobe: %s left out (%s\'s body has its bones\' numbers, and no others are left)'
+                % (label, code))
+            rows.pop(label)
+            continue
+        clashing += clashes(insts)
         wanted += [i for i in insts if i not in wanted]
+    numbers = renumbering(clashing, taken, base_numbers)
+
+    def skeleton_of(group):         # a part model's skeleton (what its vertices' bone numbers mean), or None
+        a = _attrs(group)
+        if 'bi' not in a and ('bci' not in a or bone_pack is None):
+            return None
+        bon = bonefile.read(archives.read(member_key(own_bone_pack, int(a['bi'])) if 'bi' in a else
+                                          member_key(bone_pack, int(a['bci']))))
+        return renumbered_skeleton(bon, numbers) if set(bon['opt']) & taken else bon
 
     neck = Neck(source_face, face, shifts)
     if girth is None:
@@ -1814,12 +2002,11 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     for inst in wanted:
         for g in itemdb.groups(inst):
             a = _attrs(g)
-            if 'mi' in a:
+            if 'mi' in a and not held(g):
                 garments[int(a['mi'])] = nudfile.read(archives.read(member_key(model_pack, int(a['mi']))))
-                if 'bi' in a:               # (its own skeleton: what its vertices' bone numbers mean)
-                    garment_bones[int(a['mi'])] = bonefile.read(archives.read(member_key(own_bone_pack, int(a['bi']))))
-                elif 'bci' in a and bone_pack is not None:
-                    garment_bones[int(a['mi'])] = bonefile.read(archives.read(member_key(bone_pack, int(a['bci']))))
+                bon = skeleton_of(g)
+                if bon is not None:
+                    garment_bones[int(a['mi'])] = bon
     used = set()
     colour_ids = set()
     for model in [dict(meshes=cuts)] + list(garments.values()):
@@ -1898,19 +2085,44 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
         model = fit(model, s, neck, thick.of(part))
         if waist is not None:
             waist.fit(model, source_bon if part is None else part)
-        out['parts/model/%d.nud' % index] = nudfile.write(renumber(shine(model, ids, gain), ids))
-    for inst in wanted:
-        for g in itemdb.groups(inst):
-            a = _attrs(g)
-            if 'ti' in a:
-                out['parts/texture/%s.nut' % a['ti']] = nutfile.write(garment_textures(
-                    nutfile.read(archives.read(member_key(texture_pack, int(a['ti'])))), source_nut, textures, ids,
+        out['parts/model/%d.nud' % index] = nudfile.write(renumber(shine(model, set(ids) | colour_ids, gain), ids))
+    common_springs = None
+    if numbers and any('pci' in _attrs(g) for i in wanted for g in itemdb.groups(i)):
+        common_springs = common_spring_pack(archives, source_db[0], bone_pack)
+    wanted = copy.deepcopy(wanted)          # (a Group whose common skeleton is changed names its own: below)
+    for g in (g for inst in wanted for g in itemdb.groups(inst)):
+        a = _attrs(g)
+        if held(g):                         # (as it is: nothing of it is modelled on the body)
+            out.update(held_files(archives, g, model_pack, texture_pack, own_bone_pack, motions))
+            continue
+        for name in ('ti', 'ni'):           # (`ni`: the textures all the colours of an item share)
+            if name in a:
+                out['parts/texture/%s.nut' % a[name]] = nutfile.write(garment_textures(
+                    nutfile.read(archives.read(member_key(texture_pack, int(a[name])))), source_nut, textures, ids,
                     colour_ids, gain))
-            if 'bi' in a:
-                out['parts/bone/%s.bon' % a['bi']] = bonefile.write(part_skeleton(
-                    bonefile.read(archives.read(member_key(own_bone_pack, int(a['bi'])))), target_bon))
-            if 'pi' in a and spring_pack is not None:
-                out['parts/mop/%s.mop' % a['pi']] = archives.read(member_key(spring_pack, int(a['pi'])))
+        bon = skeleton_of(g)
+        moved = numbers if bon is not None and set(bon['opt']) & set(numbers.values()) else {}
+        springs = None
+        if 'pi' in a and spring_pack is not None:
+            springs = archives.read(member_key(spring_pack, int(a['pi'])))
+        if moved:                           # (common members with other numbers are the fighter's own)
+            own = {name: (name[0] + 'i', str(COMMON_FIRST + int(a[name]))) for name in ('bci', 'pci') if name in a}
+            if 'pci' in own:
+                if common_springs is None:  # (the common file would move the fighter's own bones of those numbers)
+                    del own['pci']
+                    g['attrs'] = [x for x in g['attrs'] if x[0] != 'pci']
+                else:
+                    springs = archives.read(member_key(common_springs, int(a['pci'])))
+            g['attrs'] = [own.get(name, (name, value)) for name, value in g['attrs']]
+            a = _attrs(g)
+        if 'bi' in a:
+            out['parts/bone/%s.bon' % a['bi']] = bonefile.write(part_skeleton(bon, target_bon))
+        if springs is not None:
+            out['parts/mop/%s.mop' % a['pi']] = renumbered_springs(springs, moved) if moved else springs
+    for k, inst in enumerate(wanted):       # (a costume with its own hair: the fighter's gives way)
+        parts = [int(_attrs(g)['mi']) for g in itemdb.groups(inst) if 'mi' in _attrs(g) and not held(g)]
+        if any(is_wig(garments[n], garment_bones.get(n) or source_bon) for n in parts):
+            wanted[k] = without_hair(inst, body, code)
     if spring_pack is None and any('pi' in _attrs(g) for i in wanted for g in itemdb.groups(i)):
         log('wardrobe: %s\'s spring files were not found in the game: its garments are worn without springs'
             % source_code)
