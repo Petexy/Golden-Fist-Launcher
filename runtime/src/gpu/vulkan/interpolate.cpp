@@ -533,6 +533,27 @@ void Renderer::note_target_read(const Target* c) {
     copy_image(t->image, t->start_copy);
 }
 
+// A texture made anew where it is: a flat draw of this frame sampled it from
+// memory and `t`, drawn into now, is that memory (the title tints a fighter's
+// parts so while it loads: the texture times a colour into a picture of its
+// own, compressed back over the texture, then over its smaller levels). A
+// replay would sample the result and tint it again (Combot's blue shoulders
+// went black): it leaves both draws out, and the clears of what they drew
+// into (clear_color), and has what the frame made.
+void Renderer::note_remade(Target& t, uint32_t draw_index) {
+    const auto it = texture_pages_.find(t.address >> 16);
+    if (it == texture_pages_.end()) return;
+    std::vector<DrawRecord>& draws = frame_records_[current_record_].draws;
+    for (const Texture* made : it->second) {
+        if (made->read_frame != frame_number_ || made->read_draw >= draw_index ||
+            std::find(made->level_address.begin(), made->level_address.end(), t.address) == made->level_address.end()) {
+            continue;
+        }
+        draws[made->read_draw].skipped = draws[draw_index].skipped = true;
+        t.remade_frame = made->read_into->remade_frame = frame_number_;
+    }
+}
+
 void Renderer::copy_image(const Image& src, const Image& dst) {
     if (bench_.flags & Bench::kNoCopies) return;
     ++side_work_;

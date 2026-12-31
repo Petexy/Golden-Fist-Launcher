@@ -28,6 +28,12 @@
 // over the whole picture, 3 to 6 vertices, the texture unswizzled. Once a
 // frame, and once in each of its extra frames (below); never in the replay
 // for Practice's view from above.
+// Not every such quad covers the picture: Combot Tuning's screen shows its
+// scene in a monitor, drawn over the lists beside it (Renderer::scene_in_part
+// looks where its corners land; its viewport is the whole picture's all the
+// same). There FSR and GSR 2 make their picture as ever, and the game's own
+// quad shows that in the scene's place, on the monitor; the upscalers of one
+// picture and frame generation leave the frame alone.
 // There the motion vectors are made and upscale_dispatch() runs; when it
 // writes the output, that is copied into the TV image and the stretch left
 // out. Otherwise our own bilinear stretch takes the output's place (the
@@ -735,7 +741,7 @@ void Renderer::upscale_end() {
     u.history = {};
     u.output_frame = UINT64_MAX;
     u.ran = u.ran_cut = false;
-    u.scene_pass = u.slot_pass = UINT64_MAX;
+    u.scene_pass = u.slot_pass = u.part_pass = UINT64_MAX;
     u.scene_target = nullptr;
     u.scene_width = 0;
     u.dynamic = u.jittered = u.shown_jittered = false;
@@ -772,7 +778,7 @@ void Renderer::upscale_scene_draw(const Target* color, const Target* depth) {
 }
 
 bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderModule* ps, const Target& tv,
-                            const Texture& picture) {
+                            const Texture& picture, bool in_part) {
     Upscale& u = upscale_;
     if (u.slot_pass == u.pass || u.scene_pass != u.pass) return false;
     const auto r = [&](uint32_t address) { return regs[address]; };
@@ -804,6 +810,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     }
     if (tv.image.format != VK_FORMAT_R8G8B8A8_UNORM) return miss("the TV image is not RGBA8");
     if (((picture.words[4] >> 16) & 0xFFF) != 03210) return miss("its texture's components are swizzled");
+    if (in_part && u.ffx == nullptr && u.gsr2 == nullptr) return miss("it shows the scene in a part of the screen");
     const Image& image = picture.viewed != nullptr ? origin->image : picture.image;
     const uint32_t width = ((picture.words[0] >> 19) & 0x1FFF) + 1, height = (picture.words[1] & 0x1FFF) + 1;
     u.slot_pass = u.pass;
@@ -857,9 +864,10 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     if (extra) {
         if (u.output_frame != u.frame) return false;
         if (!u.ran || u.ran_cut || !replay_blend_) {
-            show_output(u.output, {u.output.width, u.output.height});
+            if (in_part) u.part_pass = u.pass;
+            else show_output(u.output, {u.output.width, u.output.height});
             ++u.window_repeated;
-            return true;
+            return !in_part;
         }
     }
     UpscaleHistory& h = u.history;
@@ -920,7 +928,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     h.output_size = f.output_size;
     if (extra) {
         if (ran) ++u.window_extra;
-        else upscale_show(f, 3); // (bilinear)
+        else if (!in_part) upscale_show(f, 3); // (bilinear)
     } else {
         u.ran = ran;
         u.ran_cut = ran && (f.reset || f.restart);
@@ -933,11 +941,17 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
             ++u.window_frames;
         } else {
             ++u.window_fallbacks;
-            if (u.game_fallback) return false;
+            if (u.game_fallback || in_part) return false;
             upscale_show(f, 3); // (bilinear)
             ++u.fallbacks;
         }
         u.output_frame = u.frame;
+    }
+    if (in_part) {
+        if (rendering_) end_rendering();
+        barrier(); // (written: the quad reads it)
+        if (ran) u.part_pass = u.pass;
+        return false;
     }
     if (u.spatial != nullptr) {
         // GSR 1 (or the bilinear stretch) into the TV image as ever, and a copy of it before the 2D layer.

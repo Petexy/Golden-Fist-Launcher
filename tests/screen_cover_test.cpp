@@ -57,6 +57,48 @@ void bounds() {
     check(!ndc_bounds(v, m).valid, "w = 0");
 }
 
+// The scene's picture over the whole screen, or in a part of it (Combot
+// Tuning's monitor): there the upscaler leaves the screen round it alone.
+void parts() {
+    float m[4][4], v[4][4];
+    matrix(m);
+    quad(v, 0, 0, 1280, 720);
+    check(!in_part(ndc_bounds(v, m)), "a fight's scene is over the whole screen");
+    quad(v, 1, 1, 1279, 719);
+    check(!in_part(ndc_bounds(v, m)), "a pixel short of the edges: the whole screen");
+    quad(v, -40, -22, 1320, 742);
+    check(!in_part(ndc_bounds(v, m)), "past the edges: the whole screen");
+    quad(v, 655, 94, 1167, 382);
+    check(in_part(ndc_bounds(v, m)), "a monitor beside a list");
+    quad(v, 0, 0, 1280, 360);
+    check(in_part(ndc_bounds(v, m)), "as wide as the screen, half as high");
+    quad(v, 640, 0, 1280, 720);
+    check(in_part(ndc_bounds(v, m)), "as high as the screen, half as wide");
+    v[2][3] = 0;
+    check(!in_part(ndc_bounds(v, m)), "not known: as before, the whole screen");
+}
+
+// What a monitor in the 16:9 box shows of a scene drawn wider or higher.
+void middles() {
+    const auto corners = [](float uv[4][2], float u0, float v0, float u1, float v1) {
+        const float k[4][2] = {{u0, v0}, {u1, v0}, {u0, v1}, {u1, v1}};
+        for (int i = 0; i < 4; ++i) uv[i][0] = k[i][0], uv[i][1] = k[i][1];
+    };
+    float uv[4][2];
+    corners(uv, 0, 0, 1, 1);
+    const float same[2] = {1, 1};
+    show_middle(uv, same);
+    check(near(uv[0][0], 0) && near(uv[3][0], 1) && near(uv[0][1], 0) && near(uv[3][1], 1), "16:9: all of it");
+    const float wide[2] = {0.8f, 1}; // (20:9)
+    show_middle(uv, wide);
+    check(near(uv[0][0], 0.1f) && near(uv[1][0], 0.9f) && near(uv[2][0], 0.1f) && near(uv[3][0], 0.9f), "20:9: a tenth less at each side");
+    check(near(uv[0][1], 0) && near(uv[3][1], 1), "20:9: all its height");
+    corners(uv, 1, 1, 0, 0); // (turned round: it stays so)
+    const float high[2] = {1, 0.9f}; // (16:10)
+    show_middle(uv, high);
+    check(near(uv[0][0], 1) && near(uv[3][0], 0) && near(uv[0][1], 0.95f) && near(uv[3][1], 0.05f), "16:10: less above and below");
+}
+
 void kinds() {
     float m[4][4], v[4][4];
     matrix(m);
@@ -346,6 +388,8 @@ void bands() {
 int main() {
     bounds();
     borders();
+    parts();
+    middles();
     kinds();
     decisions();
     spilling();

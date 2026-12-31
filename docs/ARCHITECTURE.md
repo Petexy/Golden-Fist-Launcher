@@ -593,7 +593,16 @@ attachment formats and blend state.
   title frame's. Unblended extra frames and those of a cut show their title
   frame's finished picture. The view window's replay stays out of it (the
   title's stretch, no jitter), and FSR's time counts in the rules that leave
-  extra frames out. Logs: `ttt2: upscale: <implementation>, version <v>,
+  extra frames out. One screen, Fight Lab's COMBOT TUNING, shows its scene in
+  a part of the picture, a monitor, and draws it last, over the interface: the
+  same quad, viewport and textures, with other corners. An upscaler writing
+  the whole TV image there covered the interface, so the slot is a quad that
+  reaches the screen's edges (`Renderer::scene_in_part`: its corners, read as
+  for the 16:9 box below). In a part of the screen FSR and GSR 2 upscale the
+  scene into their own picture, which the title's quad then samples in place
+  of the scene (`Upscale::part_pass`); with GSR 1 and bilinear the quad
+  samples the scene itself, filtered. No frames are generated there
+  (`extra_frames = fsr`). Logs: `ttt2: upscale: <implementation>, version <v>,
   <render> -> <output>` at the start and every 10 s `ttt2: upscale: N
   frames, X ms each on the GPU, M fallbacks; E extra frames as well, R that
   show their title frame's picture`.
@@ -799,7 +808,14 @@ attachment formats and blend state.
   (stream-out writes, CPU-side surface copies; a stream-out draw that
   rasterises nothing, the fighters' skinning, is not run at all); render
   targets a frame reads before writing them start replays from their
-  start-of-frame content, and the next frame sees the real frame's. With
+  start-of-frame content, and the next frame sees the real frame's. A
+  texture made anew where it is, in one frame, has no such start: the title
+  tints a fighter's coloured parts so while it loads (the texture, from
+  memory, times a colour into a picture of its own, compressed back over the
+  texture and its smaller levels). A replay read the result and tinted it a
+  second time (Combot's blue shoulders were black at 120 fps), so it leaves
+  those draws and the clears of their targets out
+  (`Renderer::note_remade`). With
   unblended replays (`TTT2_INTERP_TEST=1`) every extra frame equals its
   real frame pixel for pixel (checked through menus, character select and
   fights). Particles whose geometry the CPU rebuilds each frame and the HUD
@@ -1695,7 +1711,9 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   box in the middle at the render scale, `gl_FragCoord` counted from the
   box's corner. The scene reaches the TV image in a draw without a depth
   buffer (the upscale from its own target) and stays across the whole
-  picture, as does a draw showing a picture of the scene (a texture of a
+  picture (but in COMBOT TUNING's monitor, a part of the layout: drawn in the
+  box, inside its frame, showing the scene's 16:9 middle,
+  `Renderer::show_scene_middle`), as does a draw showing a picture of the scene (a texture of a
   screen-sized target: the pause menu's frozen fight behind it). Screens
   with a 3D scene behind (the main menu's stadium, Arcade's intros, fights,
   win poses) fill; 2D-only screens (the Offline menu, character select, VS,

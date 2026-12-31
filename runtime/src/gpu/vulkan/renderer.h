@@ -145,6 +145,7 @@ struct Target {
     // content between frames; replays start from their content at the
     // start of the frame, and the next frame gets the real frame's.
     uint64_t written_frame = 0; // frame_number_ of the last write by a real frame
+    uint64_t remade_frame = 0;  // ... in which a texture was made anew in it (note_remade): its replays leave it as it is
     bool carried = false;       // read before written in this frame
     bool start_copied = false;  // start_copy holds this frame's start
     bool rewrites = false;      // was rewritten after being carried before: copy its start
@@ -200,6 +201,11 @@ struct Texture {
     // for the contents of hash `border_of` (0: not worked out).
     uint64_t border_of = 0;
     bool dark_border = false;
+    // The last flat draw that sampled it from memory: its frame, its place in
+    // the frame's record and its target (Renderer::note_remade).
+    uint64_t read_frame = 0;
+    uint32_t read_draw = 0;
+    Target* read_into = nullptr;
     uint64_t used_frame = 0, used_value = 0; // last bound: the title frame, the submission recording it
     // TTT2_GPU_AB with BC textures decoded: the contents decoded as well, for
     // the frames rendered with them (`image` keeps the device's BC format).
@@ -867,10 +873,11 @@ public: // record types, shared with interpolate.cpp's helpers
         uint32_t first_index = 0, last_index = 0;
         uint32_t look = 0;      // a fighter's look (draw.cpp's fighter_look), for replays
         uint8_t look_kind = 0;
-        bool skipped = false;   // left out while its shaders compiled: replays leave it out too
+        bool skipped = false;   // left out while its shaders compiled: replays leave it out too (and note_remade's)
         bool whole_screen = false; // a draw of the 2D layer over the whole screen (Renderer::whole_screen)
         bool spill = false;        // an effect past the screen's edges over a wide picture (screen_cover::spills)
         uint8_t extend = 0;        // ... drawn on out to the picture's edges: 1 a tile, 2 a band (out_of_box)
+        bool in_part = false;      // the scene's picture in a part of the screen (Renderer::scene_in_part)
         // What the frame's draw found, for its replays (the same registers):
         // its shaders and pipeline, and its converted indices in the upload
         // ring while their chunk is not written again (ring_turns_).
@@ -953,6 +960,7 @@ private:
     void forget_snapshots(uint32_t address, uint32_t size);
     void note_target_written(const Target* t);
     void note_target_read(const Target* t);
+    void note_remade(Target& t, uint32_t draw_index);
     void copy_image(const Image& src, const Image& dst);
     std::vector<Target*> carried_; // this frame's carried targets
     uint64_t replays_ = 0, blended_replays_ = 0, skipped_replays_ = 0, busy_skipped_replays_ = 0, slow_skipped_replays_ = 0;
@@ -1328,9 +1336,10 @@ private:
     void upscale_scene_draw(const Target* color, const Target* depth);
     // draw.cpp: the slot's draw? (Into the TV image alone, without a depth
     // buffer, sampling `picture`, a render target's.) True: done in its
-    // place, the draw left out.
+    // place, the draw left out. `in_part` (scene_in_part): never; the draw
+    // shows the upscaler's picture where it is there (upscale_.part_pass).
     bool upscale_slot(const Registers& regs, const Draw& d, const ShaderModule* ps, const Target& tv,
-                      const Texture& picture);
+                      const Texture& picture, bool in_part);
     // The upscaler itself (FSR), in the slot: writes frame.output whole and
     // says true, or false (our bilinear stretch).
     bool upscale_dispatch(const UpscaleFrame& frame);
@@ -1415,6 +1424,7 @@ private:
         const Target* scene_target = nullptr;
         uint32_t scene_width = 0; // the scene target's image width (for the phase count)
         uint64_t slot_pass = UINT64_MAX;
+        uint64_t part_pass = UINT64_MAX; // the last whose `output` the game's own quad shows, in a part of the screen
         const char* missed = nullptr; // why a draw that might have been the slot was not
         // The jitter of this pass's scene draws (a title frame's is set at
         // the swap before it, an extra frame's as it begins).
@@ -1764,6 +1774,22 @@ private:
     // for quads (strips of four vertices) of Lumen's two vertex shaders
     // (draw.cpp); others: kPart. `vertices`: vertex buffer 0's guest address.
     screen_cover::Cover whole_screen(const Registers& regs, const Draw& d, uint32_t vertices, const ShaderModule* ps);
+    // Such a quad: what it reaches of the screen and, a sprite, of its
+    // texture (the corners' least and greatest coordinates). False: the draw
+    // is not one.
+    struct LumenQuad {
+        screen_cover::Bounds bounds;
+        bool sprite = false;
+        float uv[2][2] = {{INFINITY, INFINITY}, {-INFINITY, -INFINITY}};
+    };
+    bool lumen_quad(const Registers& regs, const Draw& d, uint32_t vertices, LumenQuad& quad);
+    // Whether a draw into the TV image alone, without a depth buffer, shows
+    // the scene's finished `picture` in a part of the screen
+    // (screen_cover::in_part: Combot Tuning's monitor); on a picture that is
+    // not 16:9 its vertices then get the texture coordinates of the scene's
+    // 16:9 middle (in the upload ring).
+    bool scene_in_part(const Registers& regs, const Draw& d, const Texture& picture);
+    void show_scene_middle(latte::abi::DrawConstants& dc);
     // Whether the texture of resource `words`, as loaded, has a dark border
     // all round (screen_cover::dark_border; worked out once per contents).
     bool dark_border(const uint32_t words[7]);
