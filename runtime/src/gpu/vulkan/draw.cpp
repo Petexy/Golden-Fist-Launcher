@@ -1954,17 +1954,13 @@ uint8_t Renderer::fighter_look(const Registers& regs, const ShaderModule* vs, ui
 // float2 at +32.
 constexpr uint64_t kLumenSprites = 0xECE48BCCDF801E16ull, kLumenColour = 0x38E58D2A85599C95ull;
 
-screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d, uint32_t vertices,
-                                           const ShaderModule* ps) {
-    using screen_cover::Cover;
+bool Renderer::lumen_quad(const Registers& regs, const Draw& d, uint32_t vertices, LumenQuad& quad) {
     const auto r = [&](uint32_t address) { return regs[address]; };
-    if (d.source != Draw::kAuto || d.count != 4 || r(reg::VGT_PRIMITIVE_TYPE) != 0x06 || vertices == 0) {
-        return Cover::kPart;
-    }
+    if (d.source != Draw::kAuto || d.count != 4 || r(reg::VGT_PRIMITIVE_TYPE) != 0x06 || vertices == 0) return false;
     uint64_t hash = 0;
     if (program(r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3, hash) == nullptr ||
         (hash != kLumenSprites && hash != kLumenColour)) {
-        return Cover::kPart;
+        return false;
     }
     const uint32_t block = r(reg::SQ_ALU_CONST_CACHE_VS_0 + 2 * 4) << 8;
     const uint32_t block_size = r(reg::SQ_ALU_CONST_BUFFER_SIZE_VS_0 + 2 * 4) << 8;
@@ -1973,7 +1969,7 @@ screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d,
     const uint32_t first = r(reg::SQ_VTX_BASE_VTX_LOC);
     const bool sprite = hash == kLumenSprites;
     if (block == 0 || block_size < 12 * 16 || stride < (sprite ? 40u : 16u) || (uint64_t{first} + 4) * stride > size) {
-        return Cover::kPart;
+        return false;
     }
     const auto vertex_float = [&](uint32_t i, uint32_t at) {
         uint32_t word;
@@ -1985,18 +1981,71 @@ screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d,
     for (uint32_t i = 0; i < 4; ++i) {
         for (uint32_t c = 0; c < 4; ++c) v[i][c] = vertex_float(i, 4 * c);
     }
-    const screen_cover::Bounds bounds = screen_cover::ndc_bounds(v, m);
-    // (A sprite: its texture's size and how much of it the quad shows.)
-    const bool textured = sprite && ps != nullptr && ps->info.texture_mask != 0;
-    const uint32_t t0 = kResourceBase + resource::kPsTexture * resource::kWords * 4;
-    const uint32_t width = textured ? (r(t0) >> 19) + 1 : 0, height = textured ? (r(t0 + 4) & 0x1FFF) + 1 : 0;
-    float uv[2][2] = {{INFINITY, INFINITY}, {-INFINITY, -INFINITY}};
-    for (uint32_t i = 0; textured && i < 4; ++i) {
+    quad.bounds = screen_cover::ndc_bounds(v, m);
+    quad.sprite = sprite;
+    for (uint32_t i = 0; sprite && i < 4; ++i) {
         for (uint32_t c = 0; c < 2; ++c) {
-            uv[0][c] = std::min(uv[0][c], vertex_float(i, 32 + 4 * c));
-            uv[1][c] = std::max(uv[1][c], vertex_float(i, 32 + 4 * c));
+            quad.uv[0][c] = std::min(quad.uv[0][c], vertex_float(i, 32 + 4 * c));
+            quad.uv[1][c] = std::max(quad.uv[1][c], vertex_float(i, 32 + 4 * c));
         }
     }
+    return true;
+}
+
+bool Renderer::scene_in_part(const Registers& regs, const Draw& d, const Texture& picture) {
+    const Target* origin = picture.viewed != nullptr ? picture.viewed : picture.source;
+    if (origin == nullptr || origin->depth || origin->height != 720 || origin->address == tv_address_) return false;
+    const uint32_t vb = kResourceBase + resource::kVsAttrib * resource::kWords * 4;
+    if ((regs[vb + 24] >> 30) != (resource::kTypeValidBuffer >> 30)) return false;
+    LumenQuad quad;
+    return lumen_quad(regs, d, regs[vb], quad) && quad.sprite && screen_cover::in_part(quad.bounds);
+}
+
+// (Its vertices as a copy in the upload ring, read where they are now: guest
+// memory, or the frame's record in a replay. Texture coordinates: a sprite's
+// float2 at +32, big-endian.)
+void Renderer::show_scene_middle(latte::abi::DrawConstants& dc) {
+    abi::Buffer& vb = dc.vb[0];
+    const uint32_t stride = vb.stride;
+    const VkDeviceAddress vertices = (uint64_t{vb.address_hi} << 32 | vb.address_lo) + uint64_t{dc.base_vertex} * stride;
+    DeviceBytes from;
+    if (stride < 40 || stride > 256 || vb.size < (uint64_t{dc.base_vertex} + 4) * stride || !locate_bytes(vertices, 4 * stride, from)) {
+        return; // (the whole width of the scene, squeezed)
+    }
+    VkDeviceSize offset = 0;
+    uint8_t* const out = upload(4 * stride, 256, offset);
+    std::memcpy(out, from.host, 4 * stride);
+    float uv[4][2];
+    const auto swapped = [](float v) { return std::bit_cast<float>(__builtin_bswap32(std::bit_cast<uint32_t>(v))); };
+    for (uint32_t i = 0; i < 4; ++i) {
+        std::memcpy(uv[i], from.host + i * stride + 32, sizeof(uv[i]));
+        for (float& v : uv[i]) v = swapped(v);
+    }
+    const float share[2] = {static_cast<float>(box_w_) / static_cast<float>(picture_w_),
+                            static_cast<float>(box_h_) / static_cast<float>(picture_h_)};
+    screen_cover::show_middle(uv, share);
+    for (uint32_t i = 0; i < 4; ++i) {
+        for (float& v : uv[i]) v = swapped(v);
+        std::memcpy(out + i * stride + 32, uv[i], sizeof(uv[i]));
+    }
+    chunks_touched_ |= 1u << ring_.chunk();
+    const VkDeviceAddress a = ring_.address() + offset;
+    vb = {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), 4 * stride, stride};
+    dc.base_vertex = 0;
+}
+
+screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d, uint32_t vertices,
+                                           const ShaderModule* ps) {
+    using screen_cover::Cover;
+    const auto r = [&](uint32_t address) { return regs[address]; };
+    LumenQuad quad;
+    if (!lumen_quad(regs, d, vertices, quad)) return Cover::kPart;
+    const screen_cover::Bounds& bounds = quad.bounds;
+    const auto& uv = quad.uv;
+    // (A sprite: its texture's size and how much of it the quad shows.)
+    const bool textured = quad.sprite && ps != nullptr && ps->info.texture_mask != 0;
+    const uint32_t t0 = kResourceBase + resource::kPsTexture * resource::kWords * 4;
+    const uint32_t width = textured ? (r(t0) >> 19) + 1 : 0, height = textured ? (r(t0 + 4) & 0x1FFF) + 1 : 0;
     // (Blended by adding: target 0's blending on, its colour's destination
     // factor ONE.)
     const bool adds_light = (r(reg::CB_COLOR_CONTROL) >> 8) & 1 && ((r(reg::CB_BLEND0_CONTROL) >> 8) & 0x1F) == 1;
@@ -2653,6 +2702,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     };
     bool samples_target = false; // a texture that a render target's content came from
     const Texture* picture = nullptr; // the first such of the pixel shader's (the upscaler's slot)
+    uint32_t picture_slot = 0;
     std::copy(colors.begin(), colors.end(), attached_.begin());
     attached_[8] = depth;
     Bound vs_textures[abi::kTextureSlots]{}, ps_textures[abi::kTextureSlots]{};
@@ -2695,7 +2745,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                              t->scale};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
-            if (out == ps_textures && picture == nullptr && (t->source != nullptr || t->viewed != nullptr)) picture = t;
+            if (out == ps_textures && picture == nullptr && (t->source != nullptr || t->viewed != nullptr)) {
+                picture = t;
+                picture_slot = slot;
+            }
         }
         return true;
     };
@@ -2737,10 +2790,30 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // The upscaler's slot (upscale.cpp): the game's stretch of its scene
     // into the TV image (one target, no depth buffer, a render target's
     // picture sampled), done in its place or drawn as it is.
-    if (upscaler_ && upscale_.active && !bench_.on && picture != nullptr && color_count == 1 && colors[0] != nullptr &&
-        colors[0]->address == tv_address_ && depth == nullptr && !stream_out && !rasterizer_discard &&
-        upscale_slot(regs, d, ps, *colors[0], *picture)) {
-        return;
+    const bool shows_scene = picture != nullptr && color_count == 1 && colors[0] != nullptr && colors[0]->address == tv_address_ &&
+                             depth == nullptr && !stream_out && !rasterizer_discard;
+    bool in_part = false; // (in a part of the screen: scene_in_part)
+    if (shows_scene) {
+        in_part = replaying_ ? frame_draw != nullptr && frame_draw->in_part : scene_in_part(regs, d, *picture);
+        if (frame_draw != nullptr) frame_draw->in_part = in_part;
+    }
+    if (upscaler_ && upscale_.active && !bench_.on && shows_scene && upscale_slot(regs, d, ps, *colors[0], *picture, in_part)) return;
+    if (in_part) {
+        // The game's own quad puts the scene there: the upscaler's picture of
+        // it where there is one, and filtered (the game takes the nearest
+        // texel, which leaves out rows and columns or doubles them).
+        Bound& shown = ps_textures[picture_slot];
+        if (upscaler_ && upscale_.active && !bench_.on && upscale_.part_pass == upscale_.pass) {
+            shown.view = upscale_.output.view;
+            shown.scaled = output_screen_scale_.upscaled();
+            shown.scale = output_screen_scale_;
+        }
+        uint32_t words[3];
+        for (uint32_t i = 0; i < 3; ++i) words[i] = r(kSamplerBase + ((sampler::kPs + picture_slot) * sampler::kWords + i) * 4);
+        words[0] = (words[0] & ~(0x3Fu << 9)) | 1u << 9 | 1u << 12; // (magnified, minified: linear)
+        float border[4];
+        for (uint32_t i = 0; i < 4; ++i) border[i] = std::bit_cast<float>(r(reg::TD_PS_SAMPLER_BORDER0_RED + picture_slot * 16 + i * 4));
+        shown.sampler = sampler(words, border, false);
     }
 
     VkFormat formats[8]{};
@@ -2929,7 +3002,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         }
         whole = whole || spill;
     }
-    if (!shows_picture && !whole && boxed(colors[0], depth)) {
+    // The scene's picture in a part of the screen belongs to the layout: in
+    // the box with the frame round it, showing its 16:9 middle.
+    const bool part_in_box = in_part && (box_x_ != 0 || box_y_ != 0) && colors[0]->scale.upscaled();
+    if (part_in_box || (!shows_picture && !whole && boxed(colors[0], depth))) {
         pass_scale = {output_scale_, output_scale_};
         pixel_offset[0] = box_x_;
         pixel_offset[1] = box_y_;
@@ -3201,6 +3277,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     };
     // (After the vertex buffers' redirection: the tile's vertices as drawn.)
     const uint32_t vertex_count = extend != 0 ? out_of_box(dc, d.count, extend) : d.count;
+    if (part_in_box) show_scene_middle(dc);
     give_addresses(dc);
     // The upscaler's motion vectors (upscale_motion.cpp): the scene's draws
     // (its depth, viewport, camera) and the velocity pass's, noted.

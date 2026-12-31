@@ -182,6 +182,31 @@ inline void band_ends(float lo, float hi, float share, float ends[2]) {
     ends[1] = std::fmin(hi, share);
 }
 
+// The scene's finished picture on a quad reaching `b`: whether that shows it
+// in a part of the screen (Combot Tuning's screen: a monitor beside the
+// lists of moves, drawn over them) and not over all of it, as fights and
+// the menus with a room or a stadium behind them do. The interface round
+// it then stays: the upscaler must not put its picture over the whole
+// screen in the quad's place, and on a picture wider or higher than 16:9
+// the quad belongs in the box with the frame it fills. A quad that is not
+// known is not one.
+inline bool in_part(const Bounds& b) {
+    return b.valid && !(b.lo[0] <= -kEdge[0] && b.hi[0] >= kEdge[0] && b.lo[1] <= -kEdge[1] && b.hi[1] >= kEdge[1]);
+}
+
+// What such a quad shows of a scene drawn wider or higher than 16:9: its
+// 16:9 middle, all the game's own picture has. `uv`: the corners' texture
+// coordinates, moved towards their middle; `share`: the 16:9 box's share of
+// the picture's width and height.
+inline void show_middle(float uv[4][2], const float share[2]) {
+    for (int a = 0; a < 2; ++a) {
+        float lo = INFINITY, hi = -INFINITY;
+        for (int i = 0; i < 4; ++i) lo = std::fmin(lo, uv[i][a]), hi = std::fmax(hi, uv[i][a]);
+        const float middle = (lo + hi) / 2;
+        for (int i = 0; i < 4; ++i) uv[i][a] = middle + (uv[i][a] - middle) * share[a];
+    }
+}
+
 // Whether a picture's border is dark all round, black or see-through: a
 // logo or a card on black (the CRIWARE logo at boot), which stretched to a
 // wider picture would only be squashed, its sides black either way. `data`:
