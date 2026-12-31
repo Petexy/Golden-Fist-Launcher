@@ -3660,9 +3660,10 @@ donor's list of the same move, as one shared group, before the first row a
 press of the fighter's own can take: a worn item takes its command from the
 fighter's move, as it does for the title's own fighters. The partner's tag-in
 list keeps its rows too (`tagsystem.kept_hub`). Without the item none of the
-rows can be taken. A Tekken 8 moveset's own item rows ask for Tekken 8's
-item numbers, which mean other items here: they are made false
-(`conv_reqs`), and the moves only they led to are left out of the pack. A
+rows can be taken. The source game's own item rows ask for its own item
+numbers, which mean other items here, so they are left out (`conv_reqs`); the
+moves they led to are still converted, because other lists lead into some of
+them and the pack is then the same as before but for the new rows. A
 prop is drawn by the wearer's item (its `Changed` part) and heard from the
 common sound list, so neither needs anything of the pack. The command lists
 show no item moves, as none of the title's does.

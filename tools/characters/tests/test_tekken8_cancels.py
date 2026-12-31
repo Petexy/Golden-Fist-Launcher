@@ -13,6 +13,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from test_counted_holds import Map, Source7, converter as converter7  # noqa: E402
 from test_tekken8_convert import Source8, converter, converted  # noqa: E402
 from ttt2char.convert import idmaps as M  # noqa: E402
 from ttt2char.convert import moveset  # noqa: E402
@@ -285,6 +286,21 @@ class ItemMoves(unittest.TestCase):
         self.assertEqual(c.conv_reqs(self.k.req((50, 0), (700, 29))), (None, False))
         self.assertTrue(c.conv_reqs(self.k.req((50, 0)))[1])
         self.assertEqual(c.stats['tests of the source\'s own items -> false'], 1)
+
+    def test_the_sources_item_move_is_converted_without_its_row(self):
+        """What the row alone brought into the pack (Tekken 8's unnamed moves) stays, for other lists lead there too; a
+        row false for another reason as well brings nothing, as before."""
+        k = Source7()
+        k.tables['moves'] = [dict(cancel=0), dict(cancel=None), dict(cancel=None)]
+        k.cancels((0, k.req((700, 29)), 0, 11), (0, k.req((700, 29), (701, 0)), 0, 12))
+        c = converter7(k)
+        c.req_map = Map({0: 0, 700: moveset.ITEM_WORN})
+        c.usage['req'].add(moveset.ITEM_WORN)
+        asked = []
+        c.target = lambda mid, input_target=False: asked.append(mid) or mid
+        self.assertEqual([r['direction'] for r in c.conv_cancel_list(0)], [M.LIST_END])
+        self.assertIn(11, asked)
+        self.assertNotIn(12, asked)
 
 
 class GroupCounts(unittest.TestCase):

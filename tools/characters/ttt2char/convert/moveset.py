@@ -2274,7 +2274,7 @@ class Converter:
             key += ('hit', self.hit_latch, whiff)
         if key in self.cache:
             return self.cache[key]
-        rows, res = [], None
+        rows, res, item = [], None, False
         for c, p, row in self.req_rows(i):
             if arc_way is not None and c in arcs.WAY[g]:          # (either way: the pair's other list is this one)
                 continue
@@ -2375,8 +2375,8 @@ class Converter:
             c2 = overrides[c] if overrides and c in overrides else self.map_req(c)
             if c2 == ITEM_WORN:                   # an item of the game it comes from (ITEM_WORN)
                 self.stats['tests of the source\'s own items -> false'] += 1
-                res = (None, False)
-                break
+                item = True
+                continue
             if held and c in HIT_HELD[g] and c2 in HELD:      # "the move hit" / "it was blocked": the latch (HIT_HELD)
                 rows.append({'condition': LATCH_REQ['ttt2'] + self.hit_latch, 'param': HELD[c2]})
                 self.stats['Tekken 8 "the move hit" tests -> the latch set on the hit\'s frame' if c2 == HIT_NOW else
@@ -2423,6 +2423,9 @@ class Converter:
                 res = (None, False)
                 break
             rows.append({'condition': c2, 'param': p})
+        if res is None and item:
+            self.cache['item', i] = True          # (false by the item alone: conv_cancel_list)
+            res = (None, False)
         if res is None:
             rows.append({'condition': TT_END, 'param': 0})
             start = len(self.T['requirements'])
@@ -2478,6 +2481,11 @@ class Converter:
             reqs = [r for r, ok in (self.conv_reqs(c['req'], o, way) for o in self.or_variants(c['req'])) if ok]
             if not reqs:
                 self.stats['cancel dropped: requirement'] += 1
+                if self.cache.get(('item', c['req'])) and c['direction'] != M.GROUP:
+                    # its move is converted all the same: a Tekken 8 move without a name comes into the pack by the
+                    # first row that leads to it, and rows of other lists into the same moves go with it (Azazel's
+                    # recovery in the air into Got_#350, which only an item's move had brought in)
+                    self.target(c['move_id'], input_target=True)
                 continue
             if c['direction'] == M.GROUP:
                 d['move_id'] = self.conv_group(c['move_id'])
