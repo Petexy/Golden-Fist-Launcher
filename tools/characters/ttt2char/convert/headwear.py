@@ -1,0 +1,1030 @@
+"""Tekken Tag Tournament 2's hats, masks, ears and hairstyles on an added fighter (wardrobe.py's part for the head).
+
+(being written: see the notes)
+"""
+import copy
+
+import numpy as np
+
+from ..ttt2 import bone as bonefile, bxml, nud as nudfile, nut as nutfile
+from ..ttt2.archive import member_key
+from . import itemdb, strips
+
+DIRECTIONS = 6000                   # the directions a head is looked at from its middle (2.6 degrees apart)
+HEAD_JOINT = 'ATAMA_Joint'
+HEAD_BONES = ('ATAMA_jnt', 'ATAMA_jnt_assist')      # the head's own bones; the skin of a hat hangs on the second
+BROW_JOINT, EYE_JOINT = 'R_Mayu3_Joint', 'R_Eye_Joint'
+
+
+# ------------------------------------------------------------------------------------------------ directions
+def sphere(n=DIRECTIONS):
+    """n directions spread evenly (a spiral from pole to pole)."""
+    k = np.arange(n) + 0.5
+    y = 1 - 2 * k / n
+    turn = np.pi * (1 + 5 ** 0.5) * k
+    r = np.sqrt(1 - y * y)
+    return np.stack([np.cos(turn) * r, y, np.sin(turn) * r], 1)
+
+
+SPHERE = sphere()
+SPACING = float(np.sqrt(4 * np.pi / DIRECTIONS))
+
+
+def triangles(polys):
+    """The corners (n, 3, 3) of the polygons' triangles."""
+    out = []
+    for p in polys:
+        ix = np.asarray(p['indices']).astype(np.int64)
+        v = p['verts']['pos'].astype(np.float64)
+        t = strip_triangles(ix)
+        if len(t):
+            out.append(v[t])
+    return np.concatenate(out) if out else np.zeros((0, 3, 3))
+
+
+def strip_triangles(ix):
+    """The triangles (n, 3) of a strip with restarts (0xFFFF), each with its strip's winding."""
+    if len(ix) < 3:
+        return np.zeros((0, 3), np.int64)
+    ix = np.asarray(ix).astype(np.int64)
+    t = np.stack([ix[:-2], ix[1:-1], ix[2:]], 1)
+    cut = np.flatnonzero(ix == 0xFFFF)
+    start = np.zeros(len(ix), np.int64)
+    start[cut] = cut + 1
+    start = np.maximum.accumulate(start)[:-2]
+    odd = (np.arange(len(t)) - start) % 2 == 1
+    t[odd] = t[odd][:, [1, 0, 2]]
+    ok = (t != 0xFFFF).all(1) & (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
+    return t[ok]
+
+
+def rays(tris, centre, directions=SPHERE, far=True, beyond=None):
+    """How far from `centre` the surface `tris` lies in each direction: its farthest (or nearest) point there, nan
+    where there is none. beyond: only points farther than this (one number per direction) count."""
+    out = np.full(len(directions), -np.inf if far else np.inf)
+    if len(tris):
+        t = tris - centre
+        mid = t.mean(1)
+        size = np.linalg.norm(mid, axis=1)
+        reach = np.linalg.norm(t - mid[:, None], axis=2).max(1)
+        # a triangle is met only by directions within its own angle of its middle
+        cos = np.where(size > reach * 1.02, np.sqrt(np.clip(1 - (reach / np.maximum(size, 1e-9)) ** 2, 0, 1)), -1.0)
+        for k in range(0, len(t), 2000):
+            part = slice(k, k + 2000)
+            near = (mid[part] / np.maximum(size[part], 1e-9)[:, None]).astype(np.float32) @ directions.T.astype(np.float32)
+            i, j = np.nonzero(near >= (cos[part] - 1e-3)[:, None])
+            a, b, c = t[part][i, 0], t[part][i, 1], t[part][i, 2]
+            d = directions[j]
+            e1, e2 = b - a, c - a
+            h = np.cross(d, e2)
+            det = (e1 * h).sum(1)
+            ok = np.abs(det) > 1e-9
+            inv = np.where(ok, 1 / np.where(ok, det, 1), 0)
+            u = -(a * h).sum(1) * inv
+            q = np.cross(-a, e1)
+            v = (d * q).sum(1) * inv
+            r = (e2 * q).sum(1) * inv
+            hit = ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (r > (0 if beyond is None else beyond[j]))
+            (np.maximum if far else np.minimum).at(out, j[hit], r[hit])
+    out[~np.isfinite(out)] = np.nan
+    return out
+
+
+def sample(values, directions, count=4):
+    """`values` at the SPHERE's directions, at `directions` (nan where most of the nearest are)."""
+    out = np.empty((len(directions),) + values.shape[1:])
+    grid = SPHERE.T.astype(np.float32)
+    for k in range(0, len(directions), 2000):
+        near = directions[k:k + 2000].astype(np.float32) @ grid
+        i = np.argpartition(-near, count, axis=1)[:, :count]
+        w = 1 / (np.arccos(np.clip(np.take_along_axis(near, i, 1), -1, 1)) + 1e-3) ** 2
+        got = values[i]
+        there = np.isfinite(got)
+        w = w * there
+        total = w.sum(1)
+        out[k:k + 2000] = np.where(there.sum(1) * 2 >= count, (np.where(there, got, 0) * w).sum(1) / np.maximum(total, 1e-12),
+                                   np.nan)
+    return out
+
+
+def smooth(values, width, at=SPHERE):
+    """`values` (nan: none) at the SPHERE's directions blended over `width` radians, at the directions `at`."""
+    there = np.isfinite(values)
+    out = np.empty(len(at))
+    grid = SPHERE[there].T.astype(np.float32)
+    v = values[there].astype(np.float32)
+    for k in range(0, len(at), 2000):
+        w = np.exp((at[k:k + 2000].astype(np.float32) @ grid - 1) / width ** 2)
+        out[k:k + 2000] = (w @ v) / np.maximum(w.sum(1), 1e-30)
+    return out
+
+
+def nearest(way):
+    """The number of the SPHERE's direction nearest to each."""
+    grid = SPHERE.T.astype(np.float32)
+    return np.concatenate([np.argmax(way[k:k + 2000].astype(np.float32) @ grid, axis=1)
+                           for k in range(0, len(way), 2000)] or [np.zeros(0, np.int64)])
+
+
+def polar(points, centre):
+    """-> directions, distances of points from centre."""
+    p = np.asarray(points, np.float64) - centre
+    r = np.linalg.norm(p, axis=1)
+    return p / np.maximum(r, 1e-9)[:, None], r
+
+
+# ------------------------------------------------------------------------------------------------ a head
+class Head:
+    """A head's skull as hats and hair need it.
+
+    face: its face mesh; joints: {bone name: place}. The skin is the face mesh's polygon with the most vertices (the
+    others are the eyes, the lashes, the mouth). Measured from the head joint: the crown, the forehead, the back and
+    the sides above the brows, the top of the ears; `centre` lies in the middle of the skull a finger over the ears,
+    `skull` is how far its surface is from there in each direction of the SPHERE (at the sides the nearest surface:
+    the head behind the ear)."""
+
+    def __init__(self, face, joints):
+        skin = max(face['polys'], key=lambda p: len(p['verts']))
+        self.tris = triangles([skin])
+        points = skin['verts']['pos'].astype(np.float64)
+        joint = joints[HEAD_JOINT]
+        self.joint = joint
+        p = points - joint
+        self.brow = joints[BROW_JOINT][1] - joint[1]
+        above = p[p[:, 1] > self.brow + 15]
+        self.crown = p[:, 1].max()
+        self.front, self.back = above[:, 2].max(), above[:, 2].min()
+        self.half = np.abs(above[:, 0]).max()
+        side = p[(np.abs(p[:, 2]) < 45) & (p[:, 1] < self.brow + 20) & (p[:, 1] > self.brow - 75)]
+        wide = np.abs(side[:, 0])
+        ear = side[wide > wide.max() - 6]
+        self.ear = np.array([wide.max(), ear[:, 1].max(), ear[:, 2].mean()])
+        self.centre = joint + np.array([0.0, self.ear[1] + 20, (self.front + self.back) / 2])
+        far, near = rays(self.tris, self.centre), rays(self.tris, self.centre, far=False)
+        front = SPHERE[:, 2] > 0.45
+        self.skull = np.where(front, far, near)
+        self.outer = far
+
+    def face_side(self, directions, distances=None):
+        """Which directions look at the face below the brows, or at the neck's opening."""
+        low = directions[:, 1] < (self.brow + self.joint[1] - self.centre[1] + 6) / 110.0
+        return low & (directions[:, 2] > 0.35)
+
+
+class Landing:
+    """How far along each direction from the wearer's head's middle something has to go that was made for one surface
+    and lies on another now: `mapped` the points of the first surface where a map puts them, `surface` the second's
+    distance per direction of the SPHERE, `use(directions)` which of them say anything. Blended over `width` radians,
+    and over `wide` where nothing was measured near."""
+
+    def __init__(self, mapped, surface, centre, width, wide, use=None):
+        self.centre = centre
+        way, r = polar(mapped, centre)
+        rest = sample(surface, way) - r
+        ok = np.isfinite(rest) & (True if use is None else use(way))
+        self.raw = np.full(DIRECTIONS, np.nan)
+        self.raw[nearest(way[ok])] = rest[ok]
+        near = smooth(self.raw, width)
+        known = smooth(np.where(np.isfinite(self.raw), 1.0, 0.0), width)
+        f = np.clip(known / max(known.max(), 1e-9) * 3, 0, 1)
+        self.rest = near * f + smooth(self.raw, wide) * (1 - f)
+
+    def __call__(self, points):
+        way, _ = polar(points, self.centre)
+        return points + way * sample(self.rest, way)[:, None]
+
+
+class HeadMap:
+    """Moves what was made for one head onto another: as the skull's height, width and depth differ, then along each
+    direction from its middle by what is left (Landing), so a cap sits as high over the skull as it did. `hug` lays
+    what lies on the skin exactly as far from it as it lay on the first head's."""
+    BLEND, WIDE = 0.14, 0.45            # radians (Landing)
+    CLOSE = 15.0                        # mm from the skin within which hug takes hold
+    LEAST = 0.8                         # mm hair stays over the skin that lay over it
+
+    def __init__(self, source, target):
+        self.source, self.target = source, target
+        up = (target.crown + target.joint[1] - target.centre[1]) / (source.crown + source.joint[1] - source.centre[1])
+        self.scale = np.array([target.half / source.half, up,
+                               (target.front - target.back) / (source.front - source.back)])
+        there = np.isfinite(source.skull) & ~source.face_side(SPHERE) & (SPHERE[:, 1] > -0.75)
+        self.landing = Landing(self._plain(source.centre + SPHERE[there] * source.skull[there][:, None]),
+                               target.skull, target.centre, self.BLEND, self.WIDE, lambda way: ~target.face_side(way))
+
+    def error(self):
+        """mm by which the blended map misses the target's skull (95 % of it lies nearer)."""
+        ok = np.isfinite(self.landing.raw)
+        return float(np.percentile(np.abs(self.landing.raw - self.landing.rest)[ok], 95))
+
+    def _plain(self, points):
+        p = np.asarray(points, np.float64) - self.source.centre
+        k = np.broadcast_to(self.scale, p.shape).copy()
+        k[:, 1] = np.where(p[:, 1] > 0, k[:, 1], 1.0)
+        return self.target.centre + p * k
+
+    def __call__(self, points):
+        return self.landing(self._plain(points))
+
+    def hug(self, points):
+        """As called, and what lay within CLOSE of the first skull as far from the second."""
+        way, r = polar(points, self.source.centre)
+        over = r - sample(self.source.skull, way)
+        out = self(points)
+        way, r = polar(out, self.target.centre)
+        there = sample(self.target.skull, way)
+        f = np.clip(1.5 - np.abs(over) / self.CLOSE * 1.5, 0, 1)
+        f = np.where(np.isfinite(over) & np.isfinite(there), f, 0)
+        to = there + np.where(over > -0.5, np.maximum(over, self.LEAST), over)
+        return self.target.centre + way * np.where(f > 0, r + (to - r) * f, r)[:, None]
+
+
+# ------------------------------------------------------------------------------------------------ hair under a hat
+NECK = 80.0                         # mm from the head's middle where the open neck counts as closed
+INSIDE = 2.0                        # mm the pressed hair stays inside a hat
+FREE = 0.55                         # the share of the room under a hat the hair fills as it is, before it is pressed
+OPENING = 1.1                       # how fast the room grows below a hat's rim (mm out per mm from the rim)
+OPENS = 0.55                        # .. and how far from the rim (radians) it is limited at all
+HIDDEN = 0.16                       # radians inside the rim from where on what lies under a hat is never seen
+HELD = 12.0                         # mm of pressing from which on hair hangs on the head bone alone
+
+
+class Hat:
+    """The room under a hat (its triangles, in the wearer's pose) over a head: `room`, in each direction of the
+    SPHERE, how far from the head's middle hair may reach, inf where nothing holds it; `deep`, whether a direction lies
+    HIDDEN inside the rim."""
+
+    def __init__(self, tris, head):
+        # (many hats are closed below by a plate that lies in the head: only what is outside the skull holds hair)
+        inner = rays(tris, head.centre, far=False, beyond=np.where(np.isfinite(head.skull), head.skull, NECK) - 6)
+        self.inner = inner
+        covered = np.isfinite(inner)
+        self.covered = covered
+        self.share = float(covered[SPHERE[:, 1] > 0.6].mean())
+        room = np.full(DIRECTIONS, np.inf)
+        ball = np.arange(DIRECTIONS)
+        over = np.flatnonzero(covered)
+        self.deep = np.zeros(DIRECTIONS, bool)
+        if len(over):
+            limit = np.maximum(inner[over] - INSIDE, 1.0)
+            points = SPHERE.astype(np.float32)
+            out = np.flatnonzero(~covered)
+            for k in range(0, DIRECTIONS, 1000):
+                part = ball[k:k + 1000]
+                angle = np.arccos(np.clip(points[part] @ points[over].T, -1, 1))
+                wide = np.where(angle < OPENS, limit[None] * (1 + OPENING * np.maximum(angle - SPACING, 0)), np.inf)
+                room[part] = wide.min(1)
+                if len(out):
+                    self.deep[part] = np.arccos(np.clip((points[part] @ points[out].T).max(1), -1, 1)) > HIDDEN
+                else:
+                    self.deep[part] = True
+            self.deep &= covered
+        self.room = room
+
+
+def pressed(r, skull, room):
+    """The distance r of a hair point, its skull's there and the room -> where it goes: unchanged in the FREE share
+    of the room, then ever nearer to the hat."""
+    room = np.maximum(room - skull, 0.6)
+    x = np.maximum(r - skull, 0) / room
+    y = np.where(x > FREE, FREE + (1 - FREE) * (1 - np.exp(-(x - FREE) / (1 - FREE))), x)
+    return np.where((r > skull) & np.isfinite(room), skull + np.where(np.isfinite(room), y * np.where(np.isfinite(room), room, 0), 0), r)
+
+
+def under_hat(meshes, hat, head, bone):
+    """The fighter's own hair `meshes` (changed in place) under a hat: each point in a direction the hat covers goes
+    inside it (pressed), below the rim it comes out again over OPENING, hair that hangs lower stays as it is. What is
+    moved hangs on the head bone (index `bone`) and no longer on its spring bones: they would swing it through the hat.
+    Triangles HIDDEN inside the rim are left out."""
+    kept = []
+    for mesh in meshes:
+        polys = []
+        for poly in mesh['polys']:
+            v = poly['verts']
+            p = v['pos'].astype(np.float64)
+            way, r = polar(p, head.centre)
+            at = nearest(way)
+            room = _least(hat.room, way)
+            skull = sample(head.skull, way)
+            skull = np.where(np.isfinite(skull), skull, 0)
+            to = pressed(r, skull, room)
+            v['pos'] = head.centre + way * to[:, None]
+            f = np.clip((r - to) / HELD, 0, 1)
+            f = np.maximum(f, np.where(hat.covered[at], 1.0, 0.0))
+            _hold(v, f, bone)
+            t = strip_triangles(poly['indices'])
+            t = t[~hat.deep[at][t].all(1)]
+            if len(t):
+                polys.append(_cut(poly, t))
+        if polys:
+            kept.append(dict(mesh, polys=polys))
+    return kept
+
+
+def _least(values, way, count=4):
+    """The least of `values` at the `count` directions of the SPHERE nearest to each."""
+    grid = SPHERE.T.astype(np.float32)
+    out = np.empty(len(way))
+    for k in range(0, len(way), 2000):
+        near = way[k:k + 2000].astype(np.float32) @ grid
+        out[k:k + 2000] = values[np.argpartition(-near, count, axis=1)[:, :count]].min(1)
+    return out
+
+
+def _hold(v, share, bone):
+    """Gives `share` (0..1 per vertex) of each vertex's weight to `bone`."""
+    if 'bones' not in v.dtype.names:
+        return
+    bones, w = v['bones'].astype(np.int64), v['w'].astype(np.float64)
+    w = w / np.maximum(w.sum(1, keepdims=True), 1e-9)
+    w = w * (1 - share)[:, None]
+    slots = w.shape[1]
+    has = np.where((bones == bone) & (w > 0), 1, 0)
+    slot = np.where(has.any(1), has.argmax(1), w.argmin(1))
+    i = np.arange(len(v))
+    lost = np.where(has.any(1), 0, w[i, slot])
+    w[i, slot] = np.where(has.any(1), w[i, slot], 0) + share + lost
+    bones[i, slot] = bone
+    bones[w <= 1e-6] = bone
+    v['bones'], v['w'] = bones, w
+    assert slots == v['w'].shape[1]
+
+
+def _cut(poly, t):
+    """The polygon with only the triangles t (n, 3) and their vertices, as one strip."""
+    used, t = np.unique(t, return_inverse=True)
+    t = t.reshape(-1, 3)
+    return dict(poly, verts=poly['verts'][used].copy(), indices=np.asarray(strips.stripify(t), np.int64))
+
+
+# ------------------------------------------------------------------------------------------------ the bare scalp
+PAINTED = (0.14, 0.34)              # how far a texel's colour is from skin towards the painted hair's: none, all
+FACE_CORE = (48, 56, 6, 12)          # mm beside the middle and over the eyes: the face inside the first of each pair is
+                                    # never touched, outside the second it may be (between: more and more)
+SHADE = 8.0                         # mm round the paint its shade reaches (the outer half less and less)
+SOURCE_NEAR = 22.0                  # (of 255) the skin the paint is filled from: this near to the plain skin (no make-up)
+BROW_CARDS = 0x23000000             # materials (the top byte) of the brows' and lashes' cards
+SKIN_NEAR = 45.0                    # (of 255) a texel this near to the plain skin's colour is skin to fill others from
+BALD = 25.0                         # .. and a crown this near to the cheeks' colour has no hair painted on it (measured on 21
+                                    # heads: painted 33 and more, but for one fair one of 17; bare ones, a tattooed one too, 3 to 19)
+SCALP_OUT = 0.45                    # mm the skin drawn over a painted scalp lies outside it
+
+
+def _texels(poly, shape):
+    """Where each texel of a picture (h, w) lies on the polygon: (h, w, 3), nan where nothing is drawn with it."""
+    h, w = shape
+    out = np.full((h, w, 3), np.nan)
+    v = poly['verts']
+    uv = v['uv'][:, 0].astype(np.float64)
+    pos = v['pos'].astype(np.float64)
+    for a, b, c in strip_triangles(poly['indices']):
+        t = uv[[a, b, c]]
+        t = (t - np.floor(t.mean(0))) * (w, h)
+        x0, y0 = np.floor(t.min(0) - 0.5).astype(int)
+        x1, y1 = np.ceil(t.max(0) + 0.5).astype(int)
+        if x1 - x0 > w or y1 - y0 > h:
+            continue
+        d = (t[1, 1] - t[2, 1]) * (t[0, 0] - t[2, 0]) + (t[2, 0] - t[1, 0]) * (t[0, 1] - t[2, 1])
+        if abs(d) < 1e-9:
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+        l0 = ((t[1, 1] - t[2, 1]) * (gx - t[2, 0]) + (t[2, 0] - t[1, 0]) * (gy - t[2, 1])) / d
+        l1 = ((t[2, 1] - t[0, 1]) * (gx - t[2, 0]) + (t[0, 0] - t[2, 0]) * (gy - t[2, 1])) / d
+        l2 = 1 - l0 - l1
+        inside = (l0 > -0.02) & (l1 > -0.02) & (l2 > -0.02)
+        if inside.any():
+            where = l0[inside, None] * pos[a] + l1[inside, None] * pos[b] + l2[inside, None] * pos[c]
+            out[(gy[inside] - 0.5).astype(int) % h, (gx[inside] - 0.5).astype(int) % w] = where
+    return out
+
+
+def _doubled(a):
+    """A picture (h, w, 3) at twice the size, each texel between its four nearest."""
+    for axis in (0, 1):
+        before, after = np.roll(a, 1, axis), np.roll(a, -1, axis)
+        a = np.stack([0.75 * a + 0.25 * before, 0.75 * a + 0.25 * after], axis + 1)
+        a = a.reshape(a.shape[:axis] + (-1,) + a.shape[axis + 2:])
+    return a
+
+
+def _filled(image, weight):
+    """`image` (h, w, 3) where weight is 1, elsewhere filled from it: each texel from the finest level of halved
+    pictures that holds anything there, the levels blended into each other (in steps they were seen as bands)."""
+    levels = [(image * weight[..., None], weight)]
+    while min(levels[-1][1].shape) > 1:
+        c, w = levels[-1]
+        h2, w2 = w.shape[0] // 2, w.shape[1] // 2
+        levels.append((c.reshape(h2, 2, w2, 2, 3).mean((1, 3)), w.reshape(h2, 2, w2, 2).mean((1, 3))))
+    c, w = levels[-1]
+    got = c / np.maximum(w, 1e-9)[..., None]
+    for c, w in reversed(levels[:-1]):
+        k = np.clip(w, 0, 1)[..., None]
+        got = c / np.maximum(w, 1e-9)[..., None] * k + _doubled(got) * (1 - k)
+    return got
+
+
+def bare_scalp(face, textures, head, eyes, gidx):
+    """The skin drawn over the hair painted on a head (Tekken 7 and 8 paint the scalp and a fringe in the hair's
+    colour, down to the brows on some): -> (mesh, texture) of the painted triangles, SCALP_OUT outside the head, with
+    the paint taken out of the picture, or None for a head without any. A hairstyle of the title's has its hairline
+    where its own fighters' heads are bare.
+    textures: {id: texture}; eyes: the eyes' height; gidx: the new texture's id."""
+    skin = max(face['polys'], key=lambda p: len(p['verts']))
+    texture = textures.get(skin['materials'][0]['textures'][0]['id']) if skin['materials'][0]['textures'] else None
+    if texture is None or texture['fmt'] not in nutfile.FMT_BLOCK:
+        return None
+    image = nutfile.decode(texture)[..., :3].astype(np.float64)
+    place = _texels(skin, image.shape[:2])
+    drawn = np.isfinite(place[..., 0])
+    way = np.zeros_like(place)
+    way[drawn], _ = polar(place[drawn], head.centre)
+    height = np.where(drawn, place[..., 1], 0)
+    beside = np.where(drawn, np.abs(place[..., 0]), 0)
+    front = drawn & (way[..., 2] > 0.35)
+    cheeks = image[front & (height < eyes - 25) & (height > eyes - 60) & (beside < 45) & (beside > 15)]
+    crown = image[drawn & (way[..., 1] > 0.6)]
+    if len(cheeks) < 20 or len(crown) < 20:
+        return None
+    plain, paint = np.median(cheeks, 0), np.median(crown, 0)
+    if np.abs(paint - plain).max() < BALD:
+        return None                                 # (a bald head, or hair of the skin's colour)
+    near = np.abs(image - plain).max(-1) < SKIN_NEAR
+    plain = np.median(image[near & front & (beside < 45) & (np.abs(height - eyes + 15) < 40)], 0)
+    line = paint - plain
+    share = ((image - plain) @ line) / (line @ line)
+    off = np.linalg.norm(image - plain - np.clip(share, 0, 1.3)[..., None] * line, axis=-1)
+    painted = np.clip((share - PAINTED[0]) / (PAINTED[1] - PAINTED[0]), 0, 1) * (off < SKIN_NEAR * 1.5)
+    # (the face itself: 1 on the eyes and between them, less and less towards the temples and the forehead)
+    core = np.clip((FACE_CORE[1] - beside) / (FACE_CORE[1] - FACE_CORE[0]), 0, 1) * \
+        np.clip((eyes + FACE_CORE[3] - height) / (FACE_CORE[3] - FACE_CORE[2]), 0, 1) * front
+    painted = painted * (1 - core)
+    # (.. and the shade round it, less and less: by the distance on the head, a texel is not as high as it is wide)
+    apart = np.where(painted > 0.5, 0.0, np.inf)
+    steps = [(a, d, np.linalg.norm(place - np.roll(place, d, a), axis=-1)) for a in (0, 1) for d in (1, -1)]
+    steps = [(a, d, np.where(np.isfinite(gap), gap, np.inf)) for a, d, gap in steps]
+    while True:
+        new = np.min([apart] + [np.roll(apart, d, a) + gap for a, d, gap in steps], axis=0)
+        new = np.where(new > 2 * SHADE, np.inf, new)
+        if (new == apart).all():
+            break
+        apart = new
+    painted = np.maximum(painted, np.clip(2 - 2 * apart / SHADE, 0, 1)) * (1 - core)
+    shaded = np.isfinite(apart)                     # (.. nor is it filled from the skin beside its shade)
+    source = (drawn & (np.abs(image - plain).max(-1) < SOURCE_NEAR) & ~shaded).astype(np.float64)
+    if source.sum() < 200:
+        return None
+    bare = image + (_filled(image, source) - image) * painted[..., None]
+    h, w = image.shape[:2]
+    v = skin['verts']
+    uv = v['uv'][:, 0].astype(np.float64)
+    t = strip_triangles(skin['indices'])
+    corners = uv[t]
+    spots = np.concatenate([corners, corners.mean(1, keepdims=True), (corners + np.roll(corners, 1, 1)) / 2], 1)
+    x, y = (np.floor(spots[..., 0] * w).astype(int) % w, np.floor(spots[..., 1] * h).astype(int) % h)
+    t = t[painted[y, x].max(1) > 0.02]
+    if not len(t):
+        return None
+    poly = _cut(copy.deepcopy(skin), t)
+    normal = poly['verts']['nrm'][:, :3].astype(np.float64)
+    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
+    poly['verts']['pos'] = poly['verts']['pos'] + normal * SCALP_OUT
+    old = texture['gidx']
+    for m in poly['materials']:
+        m['textures'] = [dict(x, id=gidx if x['id'] == old else x['id']) for x in m['textures']]
+    rgba = np.concatenate([np.clip(bare + 0.5, 0, 255), np.full((h, w, 1), 255.0)], -1).astype(np.uint8)
+    # (the brows lie closer to the skin than this: they come along, outside it)
+    brows = [copy.deepcopy(p) for p in face['polys'] if p['materials'] and
+             p['materials'][0]['flags'] & 0xFF000000 == BROW_CARDS and p['verts']['pos'][:, 1].max() > eyes + FACE_CORE[2]]
+    for p in brows:
+        out = p['verts']['pos'].astype(np.float64) - (head.centre[0], p['verts']['pos'][:, 1].mean(), head.centre[2])
+        p['verts']['pos'] = p['verts']['pos'] + out / np.linalg.norm(out, axis=1, keepdims=True) * SCALP_OUT * 1.6
+    return dict(face, polys=[poly] + brows), nutfile.make_texture(rgba, gidx, 0, mips=len(texture['mips']))
+
+
+# ------------------------------------------------------------------------------------------------ the fighter's own things
+NOT_WORN = ('_fac', '_fah', '_bdu', '_bdl', '_bdf', '_wpn')      # .. and a weapon carried on the head
+ON_HEAD = 0.8                       # the share of a mesh's weights on the head (and what hangs from it) that makes it the head's
+TOGETHER = 6.0                      # mm between two pieces of one thing (an earring's links, a pair of glasses)
+LOW = 25.0                          # mm over the middle of the skull to which what hangs on the head may reach
+AT_SKIN = 7.0                       # mm from the face within which a thing hangs on the head, not on the hair
+CLEAR = 1.5                         # mm a thing may reach over the room under a hat and still be worn with it
+
+
+def head_bones(bon):
+    """The bones of the head: HEAD_BONE and every bone that hangs from it (the hair's chains)."""
+    names = [n.split(':')[-1] for n in bon['names']]
+    out = np.zeros(len(names) + 1, bool)
+    for i, name in enumerate(names):
+        out[i] = name in HEAD_BONES or (bon['parent'][i] >= 0 and out[bon['parent'][i]])
+    return out
+
+
+def own_head(body, code, bon):
+    """The meshes on the fighter's head: (hair, things). The face, the beard and what NOT_WORN names are neither."""
+    mine = head_bones(bon)
+    hair, things = [], []
+    for mesh in body['meshes']:
+        name = mesh['name'].split(':')[-1]
+        if not name.startswith(code + '_') or name[len(code):len(code) + 4] in NOT_WORN:
+            continue
+        on = total = 0.0
+        for p in mesh['polys']:
+            v = p['verts']
+            if 'bones' in v.dtype.names:
+                w = v['w'].astype(np.float64)
+                on += float((w * mine[np.minimum(v['bones'].astype(np.int64), len(mine) - 1)]).sum())
+                total += float(w.sum())
+        if total and on / total >= ON_HEAD:
+            (hair if name[len(code):].startswith('_har') else things).append(mesh)
+    return hair, things
+
+
+def islands(poly):
+    """The polygon's separate pieces: [(n, 3) triangles], points in one place counted as one."""
+    t = strip_triangles(poly['indices'])
+    if not len(t):
+        return []
+    _, same = np.unique(np.round(poly['verts']['pos'].astype(np.float64), 1), axis=0, return_inverse=True)
+    same = same.reshape(-1)
+    group = np.arange(same.max() + 1)
+    corners = same[t]
+    while True:
+        least = group[corners].min(1)
+        new = group.copy()
+        np.minimum.at(new, corners.reshape(-1), np.repeat(least, 3))
+        new = new[new]
+        if (new == group).all():
+            break
+        group = new
+    of = group[corners[:, 0]]
+    return [t[of == g] for g in np.unique(of)]
+
+
+def clusters(pieces):
+    """Which of the pieces (point arrays) make one thing: those that come within TOGETHER of each other. -> a number
+    per piece."""
+    low = np.array([p.min(0) for p in pieces]) - TOGETHER / 2
+    high = np.array([p.max(0) for p in pieces]) + TOGETHER / 2
+    group = np.arange(len(pieces))
+    touch = ((low[:, None] <= high[None]) & (high[:, None] >= low[None])).all(2)
+    some = [p[::max(1, len(p) // 300)].astype(np.float32) for p in pieces]
+    for i, j in zip(*np.nonzero(np.triu(touch, 1))):
+        touch[i, j] = touch[j, i] = ((some[i][:, None] - some[j][None]) ** 2).sum(2).min() < TOGETHER ** 2
+    while True:
+        new = np.where(touch, group[None], len(pieces)).min(1)
+        if (new == group).all():
+            return group
+        group = new
+
+
+def things_left(meshes, keeps):
+    """Copies of the meshes with only the things (clusters of pieces, over all of them) for which keeps(points) is
+    true; and whether any went."""
+    found = [(i, j, t) for i, mesh in enumerate(meshes) for j, poly in enumerate(mesh['polys']) for t in islands(poly)]
+    if not found:
+        return [], False
+    points = [meshes[i]['polys'][j]['verts']['pos'].astype(np.float64)[np.unique(t)] for i, j, t in found]
+    group = clusters(points)
+    stay = {g: keeps(np.concatenate([p for p, k in zip(points, group) if k == g])) for g in np.unique(group)}
+    left = []
+    for i, mesh in enumerate(meshes):
+        polys = []
+        for j, poly in enumerate(mesh['polys']):
+            t = [f[2] for f, g in zip(found, group) if f[:2] == (i, j) and stay[g]]
+            if t:
+                polys.append(_cut(poly, np.concatenate(t)))
+        if polys:
+            left.append(dict(mesh, polys=polys))
+    return left, not all(stay.values())
+
+
+def on_the_skin(face, head):
+    """keeps() for what is worn with a hairstyle of the title's: what touches the head's skin and lies below the middle
+    of the skull (earrings, glasses, a headset round the neck), not what sits on the hair that goes."""
+    skin = np.concatenate([p['verts']['pos'].astype(np.float64) for p in face['polys']])
+
+    def keeps(points):
+        if points[:, 1].max() > head.centre[1] + LOW:
+            return False
+        some = points[::max(1, len(points) // 200)]
+        near = min(np.linalg.norm(skin[k:k + 500, None] - some[None], axis=2).min() for k in range(0, len(skin), 500))
+        return near < AT_SKIN
+    return keeps
+
+
+def beside_hat(hat, head):
+    """keeps() for what is worn with a hat: what does not reach through it."""
+    def keeps(points):
+        way, r = polar(points, head.centre)
+        return bool((r <= hat.room[nearest(way)] + CLEAR).all())
+    return keeps
+
+
+# ------------------------------------------------------------------------------------------------ what sits on the hair
+HAIR_BLEND = 0.10                   # radians a head of hair's surface is taken over (single strands stick out of it)
+SEAT = 10                           # the percentile of an item's points by their height over the hair that is its seat
+COVERS = 0.6                        # the share of the directions over the head an item closes that makes it a hat
+
+
+def surface(head, meshes):
+    """How far a head with hair reaches in each direction of the SPHERE: its skull or, over it, the hair's outer
+    surface, blended over HAIR_BLEND."""
+    out = np.where(np.isfinite(head.outer), head.outer, 0.0)
+    hair = rays(triangles([p for m in meshes for p in m['polys']]), head.centre)
+    over = np.fmax(out, np.where(np.isfinite(hair), hair, 0.0))
+    over[over <= 0] = np.nan
+    return np.fmax(smooth(over, HAIR_BLEND), out)
+
+
+def seated(points, first, first_surface, second, second_surface):
+    """How far (x, y, z) a rigid thing has to go to sit on the second head's hair as it sat on the first's: with the
+    head joint, then along the line from the head's middle through it until its seat (the SEAT percentile of its points'
+    heights over the hair) is as high over the hair."""
+    way, r = polar(points, first.centre)
+    was = np.nanpercentile(r - sample(first_surface, way), SEAT)
+    along = points.mean(0) - first.centre
+    along /= np.linalg.norm(along)
+    move = second.centre - first.centre
+    for _ in range(12):
+        way, r = polar(points + move, second.centre)
+        now = np.nanpercentile(r - sample(second_surface, way), SEAT)
+        move = move + along * (was - now)
+    return move
+
+
+# ------------------------------------------------------------------------------------------------ the items
+HAIR_KIND = 'ヘアカスタマイズ'            # EquipType of the title's hairstyles and what is worn with them
+HEAD_PLACE = '頭'                     # EquipPos of hats and hairstyle bases
+PLACES = (HEAD_PLACE, 'ヘアカス前髪', 'ヘアカスもみあげ', 'ヘアカスその他')     # .. front hair, sideburns, hair accessories
+WHOLE_FACE = 'フルフェイス'              # the Hides rule of an item over the whole head: the face is not drawn
+OWN_COPY = 'x_'                     # the copies' mesh names: `<code>x_har..` holds no name the item hides
+COMMON_FIRST = 1000                 # own-pack member numbers: a common part fitted to this head = this + its number,
+PRESSED_FIRST = 2000                # the fighter's own hair under hats from here,
+PRESSED_STEP = 60                   # .. this many numbers for each of its bodies
+SCALP_ID = 0x7F0                    # the bare scalp's texture's id in the fighter's range (after the wardrobe's skin)
+OWN_HAIR_FLAGS = (0x21800011, 0x21C00001)       # the materials of the donors' own hair
+MAP_ERROR = 4.0                     # mm (HeadMap.error) over which a head is not the shape of a person's
+PRESS_FACE = 1.0                    # mm the face stays inside a mask
+
+
+def _attrs(el):
+    return dict(el['attrs'])
+
+
+def _data(inst):
+    return next((_attrs(c) for c in inst['children'] if c['tag'] == 'Data'), {})
+
+
+def _short(name):
+    return name.split(':')[-1]
+
+
+def joints(bon):
+    """{bone name: place in the bind pose}."""
+    return {_short(n): m[:3, 3] for n, m in zip(bon['names'], bonefile.world_matrices(bon))}
+
+
+def common_packs(archives, info):
+    """The common model and bone packs' keys (None for one not found): those whose members are the meshes the donor's
+    Instances name, and the skeletons they name (wardrobe.source_packs)."""
+    from . import wardrobe
+    models = wardrobe._group_members(info, 'mci')
+
+    def is_model(index, data):
+        name = models[index][1].rsplit('/', 1)[-1].replace('.nud', '')
+        return data[:4] == b'NDP3' and any(_short(m['name']) == name for m in nudfile.read(data)['meshes'])
+    return wardrobe.find_pack(archives, models, is_model, sorted(models)[:wardrobe.TEXTURE_CHECKS])
+
+
+def fitted_skeleton(part, target, move):
+    """A hair part's skeleton on the fighter: the body's joints are the fighter's (wardrobe.part_skeleton), its own
+    bones (the locks' chains, the place an accessory hangs from) go where `move` puts them, turned as they were."""
+    from . import wardrobe
+    out = wardrobe.part_skeleton(part, target)
+    where = {_short(n) for n in target['names']}
+    was, now = bonefile.world_matrices(part), None
+    own = [i for i, n in enumerate(part['names']) if _short(n) not in where]
+    if not own:
+        return out
+    goal = dict(zip(own, move(was[own, :3, 3])))
+    now = [None] * len(part['names'])
+    for i, parent in enumerate(part['parent']):
+        if i in goal and parent >= 0:
+            out['t'][i] = np.linalg.solve(now[parent][:3, :3], goal[i] - now[parent][:3, 3])
+        local = bonefile.local_matrix(out, i)
+        now[i] = local if parent < 0 else now[parent] @ local
+    return out
+
+
+def fitted(model, move):
+    """`model` (changed in place) with every point where `move` puts it."""
+    every = []
+    for mesh in model['meshes']:
+        points = []
+        for p in mesh['polys']:
+            p['verts']['pos'] = move(p['verts']['pos'].astype(np.float64))
+            points.append(p['verts']['pos'].astype(np.float64))
+        if points:
+            mesh['sphere'] = nudfile.bounding_sphere(np.concatenate(points))
+            mesh['center'] = mesh['sphere'][:3]
+            every += points
+    if every:
+        model['sphere'] = nudfile.bounding_sphere(np.concatenate(every))
+    return model
+
+
+def _model(meshes):
+    return fitted(dict(version=0x0201, meshes=meshes, sphere=(0.0, 0.0, 0.0, 1.0), bone_first=None, bone_last=None),
+                  lambda p: p)
+
+
+def hides(inst, names):
+    """Lets the Instance hide the meshes of these names: the title takes a Hide's ObjectName that is none of its own
+    rule names for a mesh's name and hides, in every model the fighter wears, its body's too, each mesh whose name
+    holds it."""
+    if not names:
+        return
+    box = next((c for c in inst['children'] if c['tag'] == 'Hides'), None)
+    if box is None:
+        box = dict(tag='Hides', attrs=[], children=[])
+        at = max([i for i, c in enumerate(inst['children']) if c['tag'] in ('Data', 'Model', 'ModelBConditions')]) + 1
+        inst['children'].insert(at, box)
+    have = {_attrs(h).get('ObjectName') for h in box['children']}
+    box['children'] += [dict(tag='Hide', attrs=[('ObjectName', n)], children=[]) for n in names if n not in have]
+
+
+class _Parts:
+    """The part files made for a fighter (numbers and bytes), and the Group attributes that name them."""
+
+    def __init__(self, own_first):
+        self.files, self.next = {}, own_first
+
+    def add(self, kind, data, number=None):
+        if number is None:
+            number, self.next = self.next, self.next + 1
+        folder, end = {'mi': ('model', 'nud'), 'ti': ('texture', 'nut'), 'bi': ('bone', 'bon'), 'pi': ('mop', 'mop')}[kind]
+        self.files['parts/%s/%d.%s' % (folder, number, end)] = data
+        return kind, str(number)
+
+
+def renamed(meshes, code):
+    return [dict(m, name=_short(m['name']).replace(code + '_', code + OWN_COPY, 1)) for m in meshes]
+
+
+def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=None, log=print):
+    """The donor's hats, masks, hairstyles and hair accessories for one body of a fighter.
+
+    files: the body's {'.nud', '.nut', '.bon', '.xml'} and '.mop' (its pack's, the wardrobe made); own_first: the first
+    member number for the parts made of the fighter's own hair; scalp_id: the bare scalp's texture's id (default: the
+    body's range + SCALP_ID). -> {file name: bytes}: '.xml' and `parts/...`, and 'hair_colour': the number of the shop
+    colour nearest to its own hair; {} when it cannot be done (said through log)."""
+    from . import wardrobe
+    source_db = bxml.parse(archives.read_name(source_code + '.xml'))
+    source_bon = bonefile.read(archives.read_name(source_code + '.bon'))
+    source = nudfile.read(archives.read_name(source_code + '.nud'))
+    body, bon = nudfile.read(files['.nud']), bonefile.read(files['.bon'])
+    source_face = next((m for m in source['meshes'] if m['name'] == wardrobe.FACE_MESH), None)
+    face = next((m for m in body['meshes'] if _short(m['name']) == code + '_fac'), None)
+    there = joints(bon)
+    if face is None or source_face is None or HEAD_JOINT not in there or BROW_JOINT not in there:
+        log('headwear: none: no face mesh or no head joints')
+        return {}
+    first, second = Head(source_face, joints(source_bon)), Head(face, there)
+    move = HeadMap(first, second)
+    if move.error() > MAP_ERROR:
+        log('headwear: none: the head is not a person\'s in shape (%.1f mm off after the fit)' % move.error())
+        return {}
+    model_pack, texture_pack, bone_pack, own_bone_pack, spring_pack = \
+        wardrobe.source_packs(archives, source_db[0], source_bon)
+    common_model = common_packs(archives, source_db[0])
+    if None in (model_pack, texture_pack, bone_pack, own_bone_pack, spring_pack, common_model):
+        log('headwear: none: the donor\'s parts were not found in the game')
+        return {}
+    nut = nutfile.read(files['.nut'])
+    if scalp_id is None:
+        scalp_id = (min(t['gidx'] for t in nut['textures']) & ~0xFFF) + SCALP_ID
+    textures = {t['gidx']: t for t in nut['textures']}
+    hair, things = own_head(body, code, bon)
+    head_bone = [_short(n) for n in bon['names']].index(HEAD_BONES[1])
+    parts = _Parts(own_first)
+
+    def read_model(a):
+        if 'mi' in a:
+            return nudfile.read(archives.read(member_key(model_pack, int(a['mi']))))
+        return nudfile.read(archives.read(member_key(common_model, int(a['mci']))))
+
+    def read_bones(a):
+        if 'bi' in a:
+            return bonefile.read(archives.read(member_key(own_bone_pack, int(a['bi']))))
+        return bonefile.read(archives.read(member_key(bone_pack, int(a['bci'])))) if 'bci' in a else None
+
+    def donors_hair(a):                 # (the Group of an item that is the donor's own hair: jun/jun_hed_..)
+        return 'mi' in a and a.get('Filename', '').rsplit('/', 1)[-1].startswith(source_code + '_')
+    hair_textures = {m['textures'][0]['id'] for i in source_db[0]['children'] for g in itemdb.groups(i)
+                     if donors_hair(_attrs(g)) and _data(i).get('EquipPos') == HEAD_PLACE
+                     for mesh in read_model(_attrs(g))['meshes'] for p in mesh['polys'] for m in p['materials']
+                     if m['textures'] and m['flags'] in OWN_HAIR_FLAGS}
+
+    # what every item needs of the fighter's own once: its hair's bones and textures, its bare scalp
+    shared = {}
+
+    def own_group(meshes, key):
+        """The Group attributes of a part of the fighter's own meshes. The parts of one `key` share skeleton, springs
+        and textures: those of all the fighter's own things on the head."""
+        if key not in shared:
+            every = copy.deepcopy(hair + things) if key == 'hair' else copy.deepcopy([face])
+            links = wardrobe.spring_links(files['.mop']) if files.get('.mop') else None
+            skeleton = wardrobe.piece_skeleton(bon, every, links)
+            attrs = [parts.add('bi', bonefile.write(skeleton))]
+            springs = wardrobe.piece_springs(files['.mop'], bon, skeleton) if files.get('.mop') else None
+            if springs is not None:
+                attrs.append(parts.add('pi', springs))
+            drawn = wardrobe.texture_ids(dict(meshes=every))
+            mine = [t for t in nut['textures'] if t['gidx'] in drawn] or nut['textures'][:1]
+            attrs.append(parts.add('ti', nutfile.write(mine)))
+            shared[key] = attrs, skeleton
+        attrs, skeleton = shared[key]
+        count = len(skeleton['names'])
+        for mesh in meshes:
+            for p in mesh['polys']:
+                assert not len(p['verts']) or int(np.where(p['verts']['w'] > 0, p['verts']['bones'], 0).max()) < count
+        order = {'mi': 0, 'ti': 1, 'bi': 2, 'pi': 3}
+        named = [parts.add('mi', nudfile.write(_model(renamed(meshes, code))))] + attrs
+        return dict(tag='Group', attrs=sorted(named, key=lambda kv: order[kv[0]]) + [
+            ('Filename', '%s/%s.nud' % (code, renamed(meshes, code)[0]['name']))], children=[])
+    left_with_hair, gone = things_left(things, on_the_skin(face, second))
+    with_hair = [own_group(left_with_hair, 'hair')] if gone and left_with_hair else []
+    scalp = bare_scalp(face, textures, second, there[EYE_JOINT][1], scalp_id)
+    if scalp is not None:
+        mesh, texture = scalp
+        skin_textures = [t for t in nut['textures'] if t['gidx'] in wardrobe.texture_ids(dict(meshes=[mesh]))]
+        skeleton = wardrobe.piece_skeleton(bon, [mesh], None)
+        with_hair.append(dict(tag='Group', attrs=[
+            parts.add('mi', nudfile.write(_model([dict(mesh, name=code + OWN_COPY + 'scalp')]))),
+            parts.add('ti', nutfile.write(skin_textures + [texture])), parts.add('bi', bonefile.write(skeleton)),
+            ('Filename', '%s/%sscalp.nud' % (code, code + OWN_COPY))], children=[]))
+    own_names = [_short(m['name']) for m in hair]
+    all_things = [_short(m['name']) for m in things]
+    second_surface = surface(second, hair)
+    surfaces = {}
+    instances, offsets = [], {}
+    source_offsets = {(_attrs(o).get('Name'), _attrs(o).get('Path')): o for o in source_db[1]['children']}
+    done = set()
+
+    def fit_group(g, how, take=None):
+        """The Group with its model (and skeleton) fitted to this head by `how`; take: which polygons of it."""
+        a = _attrs(g)
+        number = int(a['mi']) if 'mi' in a else COMMON_FIRST + int(a['mci'])
+        model = read_model(a)
+        if take is not None:
+            for mesh in model['meshes']:
+                mesh['polys'] = [p for p in mesh['polys'] if take(p)]
+            model['meshes'] = [m for m in model['meshes'] if m['polys']]
+        fitted(model, how)
+        model['bone_first'] = model['bone_last'] = None
+        if ('mi', number) not in done:
+            done.add(('mi', number))
+            parts.add('mi', nudfile.write(model), number)
+        bones = read_bones(a)
+        attrs = [('mi', str(number))] + [(k, v) for k, v in g['attrs'] if k in ('ti', 'tci')]
+        if 'ti' in a:
+            parts.add('ti', archives.read(member_key(texture_pack, int(a['ti']))), int(a['ti']))
+        if bones is not None:
+            at = int(a['bi']) if 'bi' in a else COMMON_FIRST + int(a['bci'])
+            parts.add('bi', bonefile.write(fitted_skeleton(bones, bon, how)), at)
+            attrs.append(('bi', str(at)))
+        if 'pi' in a:
+            parts.add('pi', archives.read(member_key(spring_pack, int(a['pi']))), int(a['pi']))
+        attrs += [(k, v) for k, v in g['attrs'] if k in ('pi', 'pci', 'Filename')]
+        return dict(g, attrs=attrs), model
+    for inst in source_db[0]['children']:
+        data = _data(inst)
+        if data.get('EquipPos') not in PLACES or data.get('EquipType') == itemdb.DEFAULT_COSTUME:
+            continue
+        found = itemdb.groups(inst)
+        if not found or any(k in ('gi', 'hi', 'ei', 'ni', 'ci') for g in found for k, _ in g['attrs']) or \
+                not any(k in ('mi', 'mci') for g in found for k, _ in g['attrs']):
+            continue
+        inst = copy.deepcopy(inst)
+        section = next(c for c in inst['children'] if c['tag'] == 'Model' and _attrs(c).get('section') == 'A')
+        if data['EquipType'] == HAIR_KIND:
+            if data['EquipPos'] != PLACES[-1]:          # (an accessory hangs from the hairstyle's own bone)
+                section['children'] = [fit_group(g, move.hug)[0] if g['tag'] == 'Group' else g
+                                       for g in section['children']]
+            if data['EquipPos'] == HEAD_PLACE:
+                section['children'] += copy.deepcopy(with_hair)
+                hides(inst, own_names + (all_things if gone else []))
+            instances.append(inst)
+            continue
+        kept, mine, was_hair = [], [], []
+        for g in section['children']:
+            a = _attrs(g)
+            if g['tag'] == 'Group' and donors_hair(a):
+                was_hair.append(int(a['mi']))
+            elif g['tag'] == 'Group' and 'mi' in a:
+                mine.append(g)
+            else:
+                kept.append(g)
+        whole = any(_attrs(h).get('ObjectName') == WHOLE_FACE for c in inst['children'] if c['tag'] == 'Hides'
+                    for h in c['children'])
+        fits, models = [], []
+        for g in mine:
+            if any(is_item_of(p, hair_textures) for m in read_model(_attrs(g))['meshes'] for p in m['polys']):
+                if not was_hair:
+                    was_hair.append(-int(_attrs(g)['mi']))
+                g = dict(g, attrs=[kv for kv in g['attrs'] if kv[0] not in ('pi', 'pci')])
+            fit, model = fit_group(g, move, lambda p: not is_item_of(p, hair_textures))
+            fits.append(fit)
+            models.append(model)
+        room = Hat(triangles([p for m in models for mesh in m['meshes'] for p in mesh['polys']]), second) if models else None
+        if room is not None and (whole or room.share >= COVERS):
+            keeps = beside_hat(room, second)
+            left, went = things_left(things, keeps)
+            shown = under_hat(copy.deepcopy(hair), room, second, head_bone) + (left if went else [])
+            extra = [own_group(shown, 'hair')] if shown else []
+            hidden = own_names + (all_things if went else [])
+            if whole:
+                extra += [own_group(m, 'face') for m in [in_mask(face, room, second)] if m]
+                hidden += [_short(m['name']) for m in body['meshes'] if _short(m['name'])[len(code):len(code) + 4]
+                           in ('_fac', '_fah') and _short(m['name']).startswith(code)]
+            section['children'] = fits + extra + kept
+            hides(inst, hidden)
+        else:
+            key = tuple(sorted(was_hair))
+            if key not in surfaces:
+                worn = [mesh for n in key for mesh in nudfile.read(archives.read(member_key(model_pack, abs(n))))['meshes']]
+                for mesh in worn:
+                    mesh['polys'] = [p for p in mesh['polys'] if not is_item_of(p, hair_textures)]
+                surfaces[key] = surface(first, worn)
+            first_surface = surfaces[key]
+            if mine:                    # (made for the donor's head and hair: goes out as far as this hair reaches)
+                landing = Landing(move(first.centre + SPHERE * first_surface[:, None]), second_surface, second.centre,
+                                  0.2, 0.5, lambda way: way[:, 1] > -0.3)
+                fits = [fit_group(dict(g, attrs=[kv for kv in g['attrs'] if kv[0] not in ('pi', 'pci')]),
+                                  lambda p: landing(move(p)), lambda p: not is_item_of(p, hair_textures))[0] for g in mine]
+            for g in kept:
+                for o in g['children'] if g['tag'] == 'Group' else ():
+                    name = (_attrs(o).get('Name'), _attrs(o).get('Path')) if o['tag'] == 'Offset' else None
+                    if name in source_offsets and name not in offsets:
+                        offsets[name] = placed_on_hair(source_offsets[name], read_model(_attrs(g)), source_bon, bon, first,
+                                                       first_surface, second, second_surface)
+            section['children'] = fits + kept
+        instances.append(inst)
+    db = bxml.parse(files['.xml'])[:2]
+    have = {_attrs(i).get('index') for i in db[0]['children']}
+    db[0]['children'] += [i for i in instances if _attrs(i).get('index') not in have]
+    db[1]['children'] = [o for o in db[1]['children'] if (_attrs(o).get('Name'), _attrs(o).get('Path')) not in offsets] + \
+        list(offsets.values())
+    out = dict(parts.files)
+    out['.xml'] = bxml.write(db)
+    log('headwear: %d items for the head (skull met within %.1f mm; %s; %d parts, %.1f MB)' % (
+        len(instances), move.error(), 'its painted scalp made bare under the hairstyles' if scalp else 'a bare scalp',
+        len(parts.files), sum(map(len, parts.files.values())) / 2 ** 20))
+    return out
+
+
+def is_item_of(poly, textures):
+    """Whether a polygon is drawn with one of these textures."""
+    return bool(poly['materials'] and poly['materials'][0]['textures'] and
+                poly['materials'][0]['textures'][0]['id'] in textures)
+
+
+def in_mask(face, room, head):
+    """What of the fighter's face mesh shows under a mask over the whole head: its neck, drawn in where the mask is
+    narrower; [] when nothing does."""
+    polys = []
+    for poly in copy.deepcopy(face['polys']):
+        v = poly['verts']
+        way, r = polar(v['pos'], head.centre)
+        i = nearest(way)
+        limit = _least(room.room, way) - PRESS_FACE
+        v['pos'] = head.centre + way * np.minimum(r, np.maximum(limit, 5.0))[:, None]
+        t = strip_triangles(poly['indices'])
+        t = t[~room.deep[i][t].all(1)]
+        if len(t):
+            polys.append(_cut(poly, t))
+    return [dict(face, polys=polys)] if polys else []
+
+
+def placed_on_hair(offset, model, first_bon, second_bon, first, first_surface, second, second_surface):
+    """The Offset of an item that sits on the hair, for the fighter's hair (seated)."""
+    offset = copy.deepcopy(offset)
+    for side in offset['children']:
+        a = _attrs(side)
+        joint = a.get('Joint')
+        i = next((k for k, n in enumerate(first_bon['names']) if joint and joint in n), None)
+        j = next((k for k, n in enumerate(second_bon['names']) if joint and joint in n), None)
+        if i is None or j is None:
+            continue
+        one, two = bonefile.world_matrices(first_bon)[i], bonefile.world_matrices(second_bon)[j]
+        x, y, z, w = (float(a[k]) for k in ('rx', 'ry', 'rz', 'rw'))
+        turn = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+        size = np.array([float(a[k]) for k in ('sx', 'sy', 'sz')])
+        at = np.array([float(a[k]) for k in ('tx', 'ty', 'tz')])
+        points = np.concatenate([p['verts']['pos'].astype(np.float64) for m in model['meshes'] for p in m['polys']])
+        world = ((points * size) @ turn.T + at) @ one[:3, :3].T + one[:3, 3]
+        go = seated(world, first, first_surface, second, second_surface)
+        now = two[:3, :3].T @ (one[:3, :3] @ at + one[:3, 3] + go - two[:3, 3])
+        side['attrs'] = [(k, '%.7g' % now['xyz'.index(k[1])] if k in ('tx', 'ty', 'tz') else v) for k, v in side['attrs']]
+    return offset
