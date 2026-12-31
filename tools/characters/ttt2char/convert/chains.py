@@ -38,6 +38,11 @@ SHORT = 500.0                       # a lock this long (mm) or longer takes the 
 # locks: at least so long (mm), with so many vertices' worth of skin weights, at most so far off straight down (degrees:
 # no ornaments standing up)
 LOCK_LENGTH, LOCK_WEIGHT, LOCK_ANGLE = 90.0, 30.0, 75.0
+# cords: at least so long (mm), with LOCK_WEIGHT of skin, modelled at least so far off straight down (degrees: the others
+# hang as they are, Akuma's and Kunimitsu's belts' ends)
+CORD_LENGTH, CORD_LEAN = 300.0, 20.0
+CORD_NAME = 'cloth80_%d_%d'         # a cord's bones are named as the cloth's are (cloth.NAME), as one more cloth
+ANYWHERE = 1e5                      # mm: how far a cord may leave how it was modelled: nothing pulls it back there
 
 # The spring file (big-endian): f32 5.0 and 28 zero bytes, u32 count and 12 zero bytes, count x 0x60-byte entries
 # (u32 OPT number first), then u32 count and 12 zero bytes, count x 0x50-byte colliders (u32 1, u32 bone index, ..)
@@ -89,6 +94,38 @@ def locks(k, named=()):
                 continue
             taken |= set(bones)
             out.append((part, bones))
+    return out
+
+
+def cords(k, named=()):
+    """Cords on OPT bones from the hips in the other parts that are modelled standing out (CORD_*), besides the chains a
+    definition names (`named`: [merged bone indices]): Josie's four with their tassels, beside her spread legs, stood
+    there like sticks. -> chains as cloth.rig's, which the port lets hang (coat.py): free to go wherever they fall
+    ('loose'). Their bones get the cloth's names and lie along their links (k's bones, in place)."""
+    world, s = k['bones']['world'], k['prims'][0]
+    names = k['bones']['names'] = list(k['bones']['names'])
+    taken, out = {b for bones in named for b in bones}, []
+    for part, sk in k['parts'].items():
+        if part.startswith('har'):
+            continue
+        for name, parent in zip(sk['names'], sk['parents']):
+            if not re.match(r'Hip.*OPT\d+', name) or parent < 0 or 'OPT' in sk['names'][parent]:
+                continue
+            bones = find(k, part, name)
+            at = np.array([world[b][:3, 3] for b in bones])
+            along = np.concatenate([[0.0], np.linalg.norm(np.diff(at, axis=0), axis=1).cumsum()])
+            held = (np.isin(s['joints'], bones) * s['weights']).sum(1)
+            if len(bones) < 3 or taken & set(bones) or along[-1] < CORD_LENGTH or held.sum() < LOCK_WEIGHT:
+                continue
+            if _unit(at[-1] - at[0]) @ [0, -1, 0] > np.cos(np.radians(CORD_LEAN)):
+                continue
+            taken |= set(bones)
+            align(k, [bones])
+            out.append(dict(part=part, bones=bones, neighbours=set(), parent=int(sk['remap'][parent]), name=name,
+                            cord=True, loose=[0.0] + [ANYWHERE] * (len(bones) - 1), vertices=np.nonzero(held > 0.5)[0]))
+    for n, c in enumerate(out):
+        for j, b in enumerate(c['bones']):
+            names[b] = CORD_NAME % (n, j)
     return out
 
 

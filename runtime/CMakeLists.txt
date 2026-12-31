@@ -102,6 +102,7 @@ add_library(cafe_runtime OBJECT
     src/title/fight_replay.cpp
     src/title/fighter_detail.cpp
     src/title/improved_models.cpp
+    src/title/coats.cpp
     src/title/giant_body.cpp
     src/title/framedata.cpp
     src/title/gauge.cpp

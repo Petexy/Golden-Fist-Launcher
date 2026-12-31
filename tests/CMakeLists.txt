@@ -589,6 +589,13 @@ target_compile_features(round_call_test PRIVATE cxx_std_20)
 target_compile_options(round_call_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME round_call_test COMMAND round_call_test)
 
+# Added fighters' coats and skirts (title/coat.h); a made-up skirt round two legs.
+add_executable(coat_test coat_test.cpp)
+target_include_directories(coat_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(coat_test PRIVATE cxx_std_20)
+target_compile_options(coat_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME coat_test COMMAND coat_test)
+
 # Fades of a Tekken 8 fighter's summoned weapons (title/summon_fade.h); made-up values.
 add_executable(summon_fade_test summon_fade_test.cpp)
 target_include_directories(summon_fade_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

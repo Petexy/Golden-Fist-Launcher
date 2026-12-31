@@ -116,8 +116,8 @@ REVISION = 15                   # what packs made before lack, for every fighter
                                 # 14: its face in the close-up of the intros it speaks in: convert/shots.py;
                                 # 15: its speaking mouth opens as the title's own do, round and not as a wide dark
                                 # square: convert/lips.py, and the inside of a mouth is no brighter than theirs:
-                                # convert/mouths.py;
-                                # 15: pendants, cords and belt ends hang: convert/pendants.py)
+                                # convert/mouths.py; pendants, cords and belt ends hang: convert/pendants.py; its
+                                # coat, jacket or skirt is moved by the port as one cloth: convert/coat.py)
 # Added fighter k's place as the port gives it (roster.cpp): select id 64 + k, a motion row (what the moveset's
 # fighter fields hold: the rows no fighter has first, then 69 on) and a select grid cell (roster.cpp kCells): the free
 # ends of the top row, then columns beyond the grid's ends (-1 and 23, then -2 and 24), then (ROW_CELLS) a new top row

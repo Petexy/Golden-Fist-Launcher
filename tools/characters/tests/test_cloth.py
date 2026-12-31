@@ -313,7 +313,8 @@ class Rig(unittest.TestCase):
 
     def test_a_coat_lying_on_a_skirt_goes_with_it(self):
         """A skirt of six rows that stays skinned (half to each thigh) under a coat of twelve: the coat takes its weights
-        where it lies on it and hangs on its chains below; over trousers it hangs all the way."""
+        where it lies on it and hangs on its chains below, whose joints may not leave the skirt further up (Eliza's tails
+        made an S: held there, the joints under them 5 cm further in); over trousers it hangs all the way."""
         k, drawn = model(self.asset)
         world = np.tile(np.eye(4), (4, 1, 1))
         world[1:, :3, 3] = (0, 1100, 0)
@@ -336,6 +337,11 @@ class Rig(unittest.TestCase):
         on_chains = np.where(s['joints'] >= first, s['weights'], 0).sum(1)[drawn].reshape(12, 24)
         self.assertTrue((legs[2:6] > 0.99).all())
         self.assertTrue((on_chains[8:] > 0.99).all())
+        height, hem = k['bones']['world'][:, 1, 3], s['pos'][under][:, 1].min()
+        for c in made:
+            for b, may in zip(c['bones'], c['loose']):
+                if not hem > height[b] > hem - cloth.LYING_OFF:              # (between: as it lies there)
+                    self.assertEqual(may == 0, height[b] >= hem)
         off = np.linalg.norm(s['pos'][drawn] - before[drawn], axis=1).reshape(12, 24)       # (held off the skirt)
         self.assertTrue((off[0] == 0).all())
         self.assertTrue((abs(off[4:6] - cloth.LYING_UP) < 1).all())
@@ -446,6 +452,32 @@ class Rig(unittest.TestCase):
         level = s['pos'][drawn][np.abs(s['pos'][drawn][:, 1] - s['pos'][tip][:, 1].mean()) <= 40]
         off = np.linalg.norm(s['pos'][tip][:, [0, 2]], axis=1).mean() - np.linalg.norm(level[:, [0, 2]], axis=1).max()
         self.assertTrue(-10 < off < 20, off)
+
+    def test_a_tails_edges_go_with_its_tip(self):
+        """Two tails of 3 columns with a slit between them from row 4 on, 10 rows down, and a short strip beside them that
+        ends at row 4. First by the root nearest the pinned line: of the second tail the inner column is the first one's
+        down to row 6, the outer one the strip's down to row 5."""
+        rows, wide = 10, 7
+        at = lambda column, row: column * rows + row
+        there = lambda column, row: 0 <= column < wide and 0 <= row < (5 if column == 6 else rows)
+        chain, hang, adjacency = np.full(wide * rows, -1), np.zeros(wide * rows), [[] for _ in range(wide * rows)]
+        for column in range(wide):
+            for row in range(rows):
+                if not there(column, row):
+                    continue
+                hang[at(column, row)] = row * 50.0
+                chain[at(column, row)] = 0 if column < 3 or (column == 3 and row < 7) else 2 if column == 6 or (
+                    column == 5 and row < 6) else 1
+                near = [(column, row - 1), (column, row + 1)]
+                near += [(o, row) for o in (column - 1, column + 1) if row < 4 or {o, column} not in ({2, 3}, {5, 6})]
+                adjacency[at(column, row)] = [at(*o) for o in near if there(*o)]
+        now = cloth._with_their_tips(chain, hang, adjacency)
+        for row in range(rows):
+            self.assertEqual([now[at(column, row)] for column in (0, 1, 2, 4)], [0, 0, 0, 1], row)
+            if row >= 4:
+                self.assertEqual([now[at(3, row)], now[at(5, row)]], [1, 1], row)
+        self.assertEqual({now[at(6, row)] for row in range(5)}, {2})
+        self.assertEqual({now[at(6, row)] for row in range(5, rows)}, {-1})
 
     def test_the_largest_weights_come_and_go_at_nothing(self):
         self.assertEqual(cloth._largest({1: 0.7, 2: 0.3}), [(1, 0.7), (2, 0.3)])

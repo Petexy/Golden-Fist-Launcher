@@ -36,6 +36,8 @@ layout below). So for each clothing asset whose vertices may move at least FREE_
   more for what hangs before it and behind it, its middle on the far side (beyond), pairs (every bone below the
   chest with the hips and legs, kicks reach anywhere, a chain's top one but with the shins, and with the belly or
   chest when near; none for chains hung from an arm), and links between neighbouring chains (Lars's values).
+What hangs from the hips (coats, jackets, skirts) the port itself moves, as one sheet that falls by its weight and lies on
+the legs (coat.py: the title's springs can not do both). Its entries stay in the file; settle leaves it as modelled.
 Tekken 8's cloth (tekken8/cloth.py: what its Catwalk Cloth lets swing, from the particles' max distances: Reina's
 jacket below her chest, its cords, Azucena's sleeves' fringes) comes in as such cloths too, strands with their own
 link length, shortest chain, how they hang and, hung from an arm, their own spring entries ('spring'), all hung from
@@ -544,6 +546,20 @@ def _evened(pos, vertices, piece, below, hang):
     return out
 
 
+def _with_their_tips(chain, hang, adjacency):
+    """The chain of each point of a cloth cut into tails (-1: none; hang: mm below the pinned line): that of the cloth
+    below it, wherever its own does not go on. A point's first chain is that of the root nearest the line it hangs from,
+    and a slit begins below that line: on Eliza's right the outer edge of the long tail was the strip beside it down to
+    half its length and went with her skirt as a short tail does, and the inner edge was the other tail's as far down;
+    both stood out as corners beside the tail that hung. (Her left tail was all one chain.)"""
+    out = chain.copy()
+    for i in sorted(np.nonzero((chain >= 0) & np.isfinite(hang))[0], key=lambda i: -hang[i]):
+        below = [int(out[j]) for j in adjacency[i] if chain[j] >= 0 and hang[j] > hang[i]]
+        if below and out[i] not in below:
+            out[i] = max(sorted(set(below)), key=below.count)
+    return out
+
+
 def _with_the_face(pos, vertices, hang):
     """How far below the pinned line a cloth's vertices hang, a lining no further than the face it lies behind (FACE).
     A coat of two layers is pinned by its face alone: the upper edge of Eliza's lining, 4 mm behind the pinned waist,
@@ -936,6 +952,8 @@ def rig(k, cloths, log=print, spacing=SPACING, link=LINK):
         if sheet is not None:
             chain, roots, step = sheet[0], range(sheet[1]), step * SHEET_LINK / LINK
             blends = {len(out) + r: SHEET_LINK for r in range(len(roots))}    # (it lies on him over its first link)
+        if 'over' in c:
+            chain = _with_their_tips(chain, g, adjacency)
         chains = [np.nonzero(chain == r)[0] for r in range(len(roots))]
         # the drawn vertices: where they are on the physical mesh
         drawn = c['vertices']
@@ -963,12 +981,13 @@ def rig(k, cloths, log=print, spacing=SPACING, link=LINK):
                 mine = (dchain == r) & (dg > 0)
                 if (mine & (lying > 0.5)).any() and dg[mine & (lying > 0.5)].max() >= LYING_WHOLE * dg[mine].max():
                     whole.add(r)
-                    for i in np.nonzero(mine)[0]:
-                        top = _largest(below[i])
-                        total = sum(w for _, w in top)
-                        joints[drawn[i]], weights[drawn[i]] = 0, 0.0
-                        joints[drawn[i], :len(top)] = [j for j, _ in top]
-                        weights[drawn[i], :len(top)] = [w / total for _, w in top]
+            for r in whole:
+                for i in np.nonzero((dchain == r) & (dg > 0))[0]:
+                    top = _largest(below[i])
+                    total = sum(w for _, w in top)
+                    joints[drawn[i]], weights[drawn[i]] = 0, 0.0
+                    joints[drawn[i], :len(top)] = [j for j, _ in top]
+                    weights[drawn[i], :len(top)] = [w / total for _, w in top]
             log('  %s: %d of its vertices lie on cloth that stays skinned and move with it, %d chains\' whole' % (
                 c['name'], (lying > 0.5).sum(), len(whole)))
         lies = ci in upon and len(chains) <= len(_patches(free, adjacency))                  # (strips: _upon)
@@ -991,6 +1010,7 @@ def rig(k, cloths, log=print, spacing=SPACING, link=LINK):
                 continue
             levels = list(np.arange(0.0, reach - step / 3, step)[1:]) + [reach]
             nodes = [sim[source[members]].mean(0)]
+            loose = [0.0]                            # (cm each may leave where its skin puts it: Tekken 7's own)
             for j, lv in enumerate(levels):
                 lo = lv - step / 2 if j + 1 < len(levels) else lv - step / 3
                 band = members[(g[members] >= lo) & (g[members] <= lv + step / 2)]
@@ -1000,6 +1020,8 @@ def rig(k, cloths, log=print, spacing=SPACING, link=LINK):
                 if np.linalg.norm(node - nodes[-1]) < 1e-6:          # (the same band again where the particles
                     continue                                         # are sparse, Azazel's bandage cards: no link)
                 nodes.append(node)
+                there = lying[(dchain == r) & (dg >= lo) & (dg <= lv + step / 2)]      # (what lies on skin stays with it)
+                loose.append(0.0 if len(there) and there.mean() > 0.5 else float(np.median(a.max_distance[band])))
             nodes = np.array(nodes)
             if len(nodes) < 2:
                 made.append(None)
@@ -1037,7 +1059,8 @@ def rig(k, cloths, log=print, spacing=SPACING, link=LINK):
                 parents.append(parent if j == 0 else bones[-2])
                 world.append(m)
             made.append((len(out), nodes, bones))
-            out.append(dict(part=c['part'], bones=bones, neighbours=set(), parent=parent))
+            out.append(dict(part=c['part'], bones=bones, neighbours=set(), parent=parent,
+                            loose=[10.0 * x for x in loose]))
             if past:                                 # (it lies over the belt: springs())
                 out[-1]['past_hips'] = True
             if c.get('spring'):                      # (its own spring entries: springs())
@@ -1560,8 +1583,8 @@ def springs(skel, made, chains, body, rules=None):
     settle()'s margin}.
     -> {'entries': [(OPT number, link, length, (outward, inward limit or None) or None: Lars's, or the chain's own
     'spring' {'flags', 'parameters', 'limits', 'last'})], 'capsules': [(bone index, offset, sizes)], 'pairs': [(OPT
-    number, capsule)], 'links': [(OPT number, other OPT number, link)]}. The hair's chains (rig 'hair') touch no
-    capsule: no pairs, and the capsules are not fitted to them."""
+    number, capsule)], 'links': [(OPT number, other OPT number, link)]}. The hair's chains (rig 'hair') and cords
+    (chains.cords) touch no capsule: no pairs, and the capsules are not fitted to them."""
     rules = rules or {}
     world = bone.world_matrices(skel)
     names = list(skel['names'])
@@ -1602,8 +1625,8 @@ def springs(skel, made, chains, body, rules=None):
     brief, jacket = short(skel, made, part), short(skel, made, min(part, SKIRT))
     gaps = close(skel, made, chains, body)
     over = THIGH_OVER if gaps else rules.get('wide', THIGH_OVER)
-    candidates = [x for bones, chain in zip(made, chains) if not chain.get('hair') and not chain.get('limb')
-                  for x in touches(bones)]
+    alone = [any(chain.get(x) for x in ('hair', 'limb', 'cord')) for chain in chains]
+    candidates = [x for bones, by_itself in zip(made, alone) if not by_itself for x in touches(bones)]
     hung = {b: chain['leg'] for bones, chain in zip(made, chains) if chain.get('leg') for b in bones}
     below = {b for bones in made if names[skel['parent'][bones[0]]] == 'cha:KOSHI_jnt' for b in bones}
     for c in range(len(caps)):                   # thickness: touching the nearest cloth bone at rest
@@ -1649,8 +1672,8 @@ def springs(skel, made, chains, body, rules=None):
                 size = size * np.array([1.0, over, over])
             caps[c] = (b, offset, size)
     touching = set(candidates)                   # (the top bones after the sizes: at rest their ends are the next's)
-    touching |= {x for bones, chain in zip(made, chains) if not chain.get('hair') and not chain.get('limb')
-                 for x in top_touches(bones) if x[0] not in jacket}
+    touching |= {x for bones, by_itself in zip(made, alone) if not by_itself for x in top_touches(bones)
+                 if x[0] not in jacket}
     # the knees, for every bone that keeps out of a leg, as they are: a bone resting a little inside is pushed out by
     # that little (shrunk to 0.94 to touch it, Leroy's left one came through); not for cloth hung from that leg
     limbs = [c for c, cap in enumerate(caps) if names[cap[0]][4:8] in ('MOMO', 'HIZA')]
@@ -1734,7 +1757,7 @@ def parse(m):
 
 def spring_file(mop, template_mop, cloth):
     """mop with the cloth's entries (Lars's coat's for each link), capsules, pairs and links after its own
-    (springs()'s result)."""
+    (springs()'s result), then the port's own block for the coats it moves itself ('coat': coat.py)."""
     entries, capsules, old_pairs, old_links, rest = parse(mop)
     t_entries = parse(template_mop)[0]
     by_number = {struct.unpack_from('>I', e)[0]: e for e in t_entries}
@@ -1767,4 +1790,4 @@ def spring_file(mop, template_mop, cloth):
                            for b, offset, size in cloth['capsules']]
     return (mop[:MOP_COUNT] + struct.pack('>I', len(out)) + bytes(12) + b''.join(out)
             + struct.pack('>I', len(capsules)) + bytes(12) + b''.join(capsules) + old_pairs + pairs + old_links + links
-            + rest)
+            + cloth.get('coat', b'') + rest)

@@ -1250,8 +1250,10 @@ def piece_springs(mop, bon, piece_bon):
     (a part listing a bone without an entry in its own spring file holds it still where its joint carries it: the
     coat tails of Noctis's jacket hung stiff and stretched once the jacket was a part). So a piece carries the
     entries the body's file had for its bones, and moves as it did in the body."""
-    from . import cloth
+    from . import cloth, coat
     entries, capsules, pairs, links, rest = cloth.parse(mop)
+    block = coat.of(mop)            # (what the port moves its coats by)
+    rest = coat.renumbered(block, bon['names'], piece_bon['names']) + rest[len(block):]
     keep = set(piece_bon['opt'])
     where = {n.split(':')[-1]: i for i, n in enumerate(piece_bon['names'])}
     found = {}                      # capsule number in the body's file -> in the piece's
