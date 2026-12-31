@@ -1541,8 +1541,8 @@ def hair_last(chains):
     """The chains with the hair's (rig 'hair') after the others, each kind's order kept and the neighbours (chain
     numbers) renumbered; the dicts are the same. A wardrobe piece keeps every body bone up to its last extra bone, at
     the body's indices (wardrobe.piece_skeleton), and the hair stays with the body: Miary Zo's waist cloths after her
-    hair's 58 bones made her lower piece list 105 extra bones and her stock outfit 255, over what a fight loads
-    (wardrobe.WORN_EXTRA: she was left whole, no wardrobe); before them, 47 and 197 (CLOTH_ORDER 'hair_last')."""
+    hair's 58 bones made her lower piece list 105 extra bones and her stock outfit 255, before them 47 and 197
+    (CLOTH_ORDER 'hair_last'): fewer to move each frame, and more than a fight of the port's first wardrobes loaded."""
     order = [i for i, c in enumerate(chains) if not c.get('hair')] + [i for i, c in enumerate(chains) if c.get('hair')]
     new = {old: n for n, old in enumerate(order)}
     for c in chains:

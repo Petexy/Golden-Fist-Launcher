@@ -95,8 +95,9 @@ WAIST_SECTORS = 24                  # directions round the hips in which the low
 HUMAN_REACH = 200.0                 # mm a joint may lie from the source's for the source's clothes to be fitted
                                     # (the human-sized fighters' joints: up to about 130; the giants': 250 and more)
 BODY_SLOTS = (8, 12)                 # the record's slots of the upper-body and the lower-body garment
-WORN_EXTRA = 216                    # extra (OPT) bones a body's skeleton and the parts worn on it may list in all
-                                    # (piece_skeleton: 216 loads, 255 and more crash the fight while it loads)
+WORN_EXTRA = 400                    # extra (OPT) bones a body's skeleton and a row's parts worn on it may list in all:
+                                    # the port was seen to fight with 523 on one fighter, and hair, a hat and what
+                                    # else is worn on top bring up to about 120 (piece_skeleton)
 # The most of them one garment of a donor's wardrobe lists, for the upper and for the lower body (its default costume's
 # aside, which is not offered): Lars's armour and his judo trousers; Jun's shirt with a tie and her hakama
 GARMENT_EXTRA = {'lar': (14, 13), 'jun': (11, 22)}
@@ -1126,21 +1127,17 @@ def piece_skeleton(bon, meshes, links=None):
 
     What the game was seen to do with a part's skeleton (fights loaded or not, 2026-11-19): it must list (its `opt`
     numbers) exactly the extra bones it holds (the body's whole skeleton with an empty list, or with a part of the
-    list: the fight never finishes loading), and the parts worn together must not list too many (two pieces with
-    the body's 86 cloth bones each: a null read under sub_0491B558 while the fight loads; 55 each, or 86 in one
-    piece and none in the other: fine). Its extra bones are its own, moved by its own springs (piece_springs).
+    list: the fight never finishes loading). Its extra bones are its own, moved by its own springs (piece_springs).
     And they must sit at the body's indices (2026-11-21): a piece that left out extra bones before the ones it held
     (Reina's hair chain, the body's first) had its chains posed from the wrong bones, and her jacket threw long black
     needles in fights and in CUSTOMIZE; with every bone up to its last one the body's, nothing moves out of place.
     (Every skeleton the importer makes has its 138 plain bones first and its extra bones after them.)
-    Such a skeleton can list many extra bones that are not the piece's own, and a body's skeleton and the parts worn
-    on it must not list more than WORN_EXTRA extra bones in all (2026-11-21, fights of the pieces this makes; over
-    it, the same null read under sub_0491B558 every time). Loaded: Reina 67 + 63 + 53 = 183, Leroy 95 + 94 = 189,
-    Akuma's Niou outfit 78 + 78 + 53 = 209, Clive 163 + 40 in his jacket with Lars's dougi trousers (13) = 216.
-    Crashed: Miary Zo 149 + 1 + 105 = 255, Geese's Houou outfit 98 + 61 + 98 = 257, Miary Zo with more bones in a
-    piece (283, 287, 294). The pieces alone do not tell it: 131 loads for Akuma, 106 crashes for Miary Zo. A body
-    that would go over stays whole, a row that would is left out (build: extra_bones, worn_extra). Miary Zo's chains
-    now list her waist cloths before her hair (cloth.hair_last): 149 + 1 + 47 = 197, her wardrobe back."""
+    Such a skeleton can list many extra bones that are not the piece's own. Today's port loads any number of them
+    (runtime/src/title/spring_bones.h; seen: 523 on Miary Zo in a match of four such fighters, 2026-12-31). The title
+    itself, and the port before that, counts them in eight bits: 252 and more on one fighter crashed the fight while it
+    loaded (Miary Zo 149 + 1 + 105 = 255, Geese's Houou outfit 98 + 61 + 98 = 257), whatever each piece listed, and
+    hair or a hat on top counted too. Fewer are still better: every one is moved each frame. A body that would go
+    over WORN_EXTRA stays whole, a row that would is left out (build: extra_bones, worn_extra)."""
     order = piece_bones(bon, meshes, links)
     new = {old: i for i, old in enumerate(order)}
     numbers = {_extra_number(bon['names'][i]) for i in order} - {None}
@@ -1735,8 +1732,8 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     body_extra = len(target_bon['opt'])
     own_extra = {pos: extra_bones(target_bon, pieces[pos], links) for _, pos in OWN_PIECES}
     if body_extra + sum(own_extra.values()) > WORN_EXTRA:
-        log('wardrobe: no outfits: the body and its own pieces would list %d extra bones (%d + %d + %d; the fight '
-            'loads with %d at most)' % (body_extra + sum(own_extra.values()), body_extra, own_extra[UPPER],
+        log('wardrobe: no outfits: the body and its own pieces would list %d extra bones (%d + %d + %d; at most '
+            '%d)' % (body_extra + sum(own_extra.values()), body_extra, own_extra[UPPER],
                                         own_extra[LOWER], WORN_EXTRA))
         return {}
     source_face = next((m for m in source['meshes'] if m['name'] == FACE_MESH), None)
@@ -1795,7 +1792,7 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
         worn = body_extra + worn_extra({slot for slot, _, _ in row['items']}, sum(listed(i) for i in insts),
                                         own_extra)
         if worn > WORN_EXTRA:
-            log('wardrobe: %s left out (worn on %s\'s body it lists %d extra bones; the fight loads with %d at most)'
+            log('wardrobe: %s left out (worn on %s\'s body it lists %d extra bones; at most %d)'
                 % (label, code, worn, WORN_EXTRA))
             rows.pop(label)
             continue
