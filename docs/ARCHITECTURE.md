@@ -3641,7 +3641,7 @@ is said on the screen by the port (`framedata::notice`: a box in the title's
 fonts over the picture, the overlay Practice's panels use, in the language
 shown), and again when
 a later try has written it. The mode's two other screens with a character
-grid, REGISTER TAG and TOUCH SELECT, are the title's own code with the
+grid, REGISTER TAG and TOUCH SELECT (no longer in the menu, below), are the title's own code with the
 fights' grid, where the cursor stands on an added fighter's cell as on any
 other; both keep their picks in the title's save by select id and read
 tables of 63 fighters by it (the tag screen's costume panel never finished
@@ -3652,6 +3652,16 @@ that place their cursor through the class (the profile's character
 information, the gallery's ending movies) keep handlers of their own over
 the title's 3 x 22 cells: no added cell can be reached there, and the class
 now draws their cursor a row down with the new top row, as the layouts do.
+
+**The mode's menu.** CUSTOMIZE's menu (menus' file, frame FrameMode004-01, menu MenuMode004-01) has no TOUCH
+SELECT, for anyone: it set up the GamePad's touch moves (frame FrameCustomizeEasyInput, which nothing else opens),
+and there is no GamePad. `menudata::remove_touch_select_row` takes its row (MenuItemMode004-08, the last) out of the
+file at start-up, so the cursor goes round at REGISTER TAG, and hides its description and value
+(StaticMode004-08, StaticValueMode004-08: `visible` and `focusable` false), as the title's own file hides those of
+rows 04 and 05. A row's bar and icon are drawn while its description or value is visible, whether or not there is
+a row: without that an empty bar with the icon stayed. The two are not taken out, for the script that moves the
+cursor hides a description for each entry of the menu's icon array. The change is made where SOLO GHOST BATTLE's
+row is added, and again in `prepare_customize_select`.
 
 **Testing its wardrobe.** Three developer switches, off unless set, none of
 them a player's option: `TTT2_TEST_CUSTOMIZE=<code or #id>:<record text>`

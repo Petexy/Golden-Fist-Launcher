@@ -91,6 +91,14 @@ std::string setting_label(SettingsScreen screen, size_t row);
 std::string setting_value(SettingsScreen screen, size_t row);
 std::string setting_description(SettingsScreen screen, size_t row);
 
+// CUSTOMIZE's menu (frame FrameMode004-01, menu MenuMode004-01) without its last row, TOUCH SELECT
+// (MenuItemMode004-08): it sets up the Wii U GamePad's touch moves (frame FrameCustomizeEasyInput), and there is no
+// GamePad here. The cursor goes round at the last row there is. The row's bar and icon are drawn for as long as its
+// description or value is there to be seen, so these two are hidden, as the title hides those of the menu's rows
+// 04 and 05; they are not taken out, for the cursor's script asks for a description for each of its icons.
+// Null when the file is not as expected (or the row is gone already).
+std::optional<std::vector<uint8_t>> remove_touch_select_row(const std::vector<uint8_t>& file);
+
 constexpr const char* kSelectInterface = "IFCharacterSelect";
 constexpr const char* kCursorScript = "cursor";
 constexpr const char* kSelectFrame = "FrameCharacterSelect";

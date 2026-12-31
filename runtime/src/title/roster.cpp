@@ -7154,6 +7154,7 @@ void cafe::title::prepare_customize_select() {
         if (!file) continue;
         if (auto solo = menudata::add_solo_ghost_row(*file)) file = std::move(solo);
         if (auto graphics = with_graphics_menu(*file)) file = std::move(graphics);
+        if (auto fewer = menudata::remove_touch_select_row(*file)) file = std::move(fewer);
         const auto changed = menudata::with_select_handlers(
             *file, {customize_grid::handler(-1, 0, "KeyLeft", "KeyLSLeft"),
                     customize_grid::handler(1, 0, "KeyRight", "KeyLSRight"),

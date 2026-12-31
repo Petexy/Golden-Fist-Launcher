@@ -740,4 +740,46 @@ std::optional<std::vector<uint8_t>> add_graphics_menu(const std::vector<uint8_t>
     return write_file(file, *f);
 }
 
+namespace {
+
+constexpr const char* kCustomizeFrame = "FrameMode004-01";
+constexpr const char* kCustomizeMenu = "MenuMode004-01";
+constexpr const char* kTouchSelectRow = "MenuItemMode004-08";
+constexpr std::string_view kTouchSelectFrame = "FrameCustomizeEasyInput"; // (what it opens)
+
+} // namespace
+
+std::optional<std::vector<uint8_t>> remove_touch_select_row(const std::vector<uint8_t>& file) {
+    auto f = read_file(file);
+    if (!f) return std::nullopt;
+    const auto item = number_of(file, f->tags, "menuitemtext"), on_enter = number_of(file, f->tags, "OnEnter"),
+               name = number_of(file, f->attributes, "name"), visible = number_of(file, f->attributes, "visible"),
+               focusable = number_of(file, f->attributes, "focusable");
+    if (!item || !on_enter || !name || !visible || !focusable) return std::nullopt;
+    Element* frame = nullptr;
+    for (Element& root : f->roots) {
+        if (!frame) frame = find_named(root, kCustomizeFrame, *name);
+    }
+    Element* menu = frame ? find_named(*frame, kCustomizeMenu, *name) : nullptr;
+    if (!menu) return std::nullopt;
+    // It has to be the last row: a later one's icon, description and value go by its place.
+    const auto row = std::find_if(menu->children.rbegin(), menu->children.rend(), [&](const Element& e) { return e.tag == *item; });
+    if (row == menu->children.rend() || find_named(*row, kTouchSelectRow, *name) != &*row || row->children.size() != 1 ||
+        row->children[0].tag != *on_enter) {
+        return std::nullopt;
+    }
+    const std::vector<uint8_t>& script = row->children[0].text; // (compiled: the frame's name is among its strings)
+    if (std::search(script.begin(), script.end(), kTouchSelectFrame.begin(), kTouchSelectFrame.end()) == script.end()) {
+        return std::nullopt;
+    }
+    menu->children.erase(std::next(row).base());
+    for (const char* line : {"StaticMode004-08", "StaticValueMode004-08"}) {
+        Element* e = find_named(*frame, line, *name);
+        if (!e) return std::nullopt;
+        set_attribute(*e, *visible, "false");
+        set_attribute(*e, *focusable, "false");
+    }
+    return write_file(file, *f);
+}
+
 } // namespace cafe::title::menudata
