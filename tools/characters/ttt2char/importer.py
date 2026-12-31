@@ -390,7 +390,8 @@ def phases_of(d, make_outfits, progress):
                   [('pictures', 'pictures', 7), ('voice', 'voice', 10), ('moves', 'moves', 15)] +
                   ([('gauge', 'moves', 3)] if gauge.of(d) else []) +
                   ([('outfits', 'outfits', 17 * presets)] if presets else []) +
-                  ([('wardrobe', 'outfits', 12)] if wardrobe.source_of(d) is not None else []) +
+                  ([('wardrobe', 'outfits', 12), ('customize', 'pictures', 10)]
+                   if wardrobe.source_of(d) is not None else []) +
                   [('writing', 'writing', 3)])
 
 
@@ -619,12 +620,14 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         phases('wardrobe')
         step('wardrobe: the Customize outfits of Tekken Tag Tournament 2 fitted to %s' % d.NAME)
         contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
-        if wardrobe.SHOP_FILE in contents:                  # (CUSTOMIZE mode can be entered with it)
-            held = weapons.of_skeleton(bone.read(bon), getattr(d, 'WEAPONS', ()) if weapons8 is None else weapons8)
-            contents.update(art.customize_files(
-                source, archives, rpx, d, wardrobe.listed_under(contents[wardrobe.SHOP_FILE]), contents,
-                {weapons.OPT_FIRST + k for k, _, _, summon in held if summon is not None},
-                log=lambda s: log('         ' + s)))
+    if wardrobe.SHOP_FILE in contents:                      # (CUSTOMIZE mode can be entered with it; what is worn is
+        phases('customize')                                 # drawn as it is by now: after all that changes it)
+        step('CUSTOMIZE mode: %s\'s panels and the pictures of what it wears' % d.NAME)
+        held = weapons.of_skeleton(bone.read(bon), getattr(d, 'WEAPONS', ()) if weapons8 is None else weapons8)
+        contents.update(art.customize_files(
+            source, archives, rpx, d, wardrobe.listed_under(contents[wardrobe.SHOP_FILE]), contents,
+            {weapons.OPT_FIRST + k for k, _, _, summon in held if summon is not None},
+            log=lambda s: log('         ' + s)))
     contents = improved.finished(contents, d.CODE, outfit_codes)
     gauge_sound = effects.number(gauge.full_sound(d)) if effects and gauge.full_sound(d) else None
     # (a Tekken 8 fighter's own command list keeps Tekken 8's Polish in TTT2's Chinese place: the pack says so)
