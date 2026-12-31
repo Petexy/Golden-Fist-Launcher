@@ -450,7 +450,7 @@ TEKKEN8_EFFECT_TUNE = {
     'roles': ((r'^tail', {'dim': 0.15}),),          # the streaks of light (rising wind, warp, chains: hundreds in
                                                     # Tekken 8's units) were white blots in the frames
 }
-# Lars's tops would take his head and face, which are in his body mesh (convert/wardrobe.py)
+# no garments: Lars's tops would take his head and face, which are in his body mesh (convert/wardrobe.py)
 WARDROBE = False
 
 # Tekken 8 material instance -> (template, use its normal map, keep the colour texture's alpha); None: left out.

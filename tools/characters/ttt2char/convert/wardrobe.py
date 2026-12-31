@@ -33,7 +33,8 @@ So an added fighter, whose body is one imported model with its own outfit in it,
 
 What an outfit is comes from the game's shop list (key C0810D5D: a row names the Instances of one purchase, such as
 a T-shirt with its sleeves and gloves, and its default colours); every row of the source fighter that dresses the
-upper or the lower body is fitted (`outfit_rows`), except its own default costumes.
+upper body, the lower body or the whole (slot 7: neither of the fighter's own pieces is drawn under it) is fitted
+(`outfit_rows`), except its own default costumes.
 
 A garment with bones of its own (`bi`: a skeleton that is the source's body plus the garment's swaying bones, held
 by the body's joints) keeps them: the bones' places are relative to the body joint that holds them, so the skeleton
@@ -43,22 +44,26 @@ a hakama's legs and a necktie swing on the fighter as on the source. The game's 
 game on a member that does not begin as a spring file does (`SPRING_MAGIC`: its own check, a write to address 0 in
 sub_02102D68), so only such members are copied, and when the source's spring pack is not found the garments are
 worn without springs (`static`: the bones stay where their joints hold them) rather than with a wrong file.
+A garment whose own bones are numbered like bones of the fighter's body gets free numbers for them (`renumbering`).
+
+A costume with hair or a hat of its own (`is_wig`: Zelda's, Link's) hides the fighter's (`without_hair`) and is laid on
+its skull (`Wig`). The donor's held things made of its own packs' members (an umbrella, a sword) come with them as they
+are (`own_things`), for every fighter: also for one without garments.
 
 Whose wardrobe: the fighter's donor's (`source_of`: the default items and the Instances its own outfit is worn as
 are the donor's, so the donor's shop rows mean the same items in its database; women: Jun, men: Lars). A definition
-says `WARDROBE = False` to have none; there is no list of garments or of fighters anywhere: what is fitted is read
+says `WARDROBE = False` to have no garments; there is no list of garments or of fighters anywhere: what is fitted is read
 from the player's game by the rules here, and a fighter is left without a wardrobe by rule too: one that is not the
 source's size (HUMAN_REACH: the giants, Azazel among them), one whose body is not an upper piece, a lower piece and
 a face (a Tekken 7 preset outfit in one piece keeps its body whole). A Tekken 8 fighter's costume is ONE mesh; it is
 made an upper and a lower piece here (split_piece: island by island, by the half of the body that holds it; only
 bare skin running through the waist is parted), so Reina, Azucena, Miary Zo, Victor and Clive have the wardrobe as
 the Tekken 7 fighters do, their heads, hair, worn items, weapons and summoned things staying in the body model.
-A pack without a shop list (SHOP_FILE) is one CUSTOMIZE mode cannot be entered with: the port's grid passes it and
-its face there is grey (art.greyed).
+A fighter without garments has a shop list all the same (`shop_list`: the donor's rows whose items its database has).
+A pack without one (SHOP_FILE: a fighter on its stand-in) is one CUSTOMIZE mode cannot be entered with: the port's grid
+passes it and its face there is grey (art.greyed).
 
-Not done here (say so to the player rather than guess): hair and head items, items with the rarer own-pack members
-(`fits`), garments whose own bones are numbered like bones of the fighter's body (left out, not renumbered), a
-source other than the donor. Girth is the limbs' and the trunk's only (`Girth`): the muscles' shapes, the hands and
+Not done here (say so to the player rather than guess): hair and head items, a source other than the donor. Girth is the limbs' and the trunk's only (`Girth`): the muscles' shapes, the hands and
 the feet stay the source's.
 """
 import copy

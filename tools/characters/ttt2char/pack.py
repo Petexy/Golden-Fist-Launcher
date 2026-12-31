@@ -22,6 +22,9 @@ $XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters, as the port
                                jp en fr it de es ru ko zh)
     <code>.xml                 item database (BXML)
     <code>.nud .nut .bon       body model, textures, skeleton
+    parts/<kind>/<n>           the parts the item database names with its own packs' numbers (convert/wardrobe.py):
+                               model .nud, texture .nut, bone .bon, mop .mop (springs), anim .gyb2 (a held thing's
+                               animation); shop.bxml, the rows CUSTOMIZE offers, and wardrobe.txt, them as text
     <code>.mop                 spring entries of its extra bones (Kazumi's tiger)
     <code>.moveset .motion     moveset (motbin) and motion pack
     <code>.mvl                 the practice command list (MVLT)
