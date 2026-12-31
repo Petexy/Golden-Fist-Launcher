@@ -2236,7 +2236,12 @@ model stands there.
   drawn as he will stand there, in a picture whose whole scene is "unseen"
   (`gpu::kUnseenSelect`; see `title/unseen.cpp` above) and which is not shown.
   They are made on the light's own workers, and his art stays until they are
-  there (`gpu::select_ready`), 5 s at most. The VS screen does the same.
+  there (`gpu::select_ready`), 5 s at most. The VS screen does the same, with
+  one picture for all four. The title leaves draws out while it is behind (one
+  frame in eight on a busy computer's load screen), and with them that picture:
+  what asked then asks again in the next frame, until a draw has taken its
+  number (`title/unseen_ask.h`, unseen_ask_test). Before, the four waited for
+  it in vain, longer than the screen lasts, and it kept its flat pictures.
 - **How he shows himself** (`show_moves`): a fighter from Tekken 8 with his
   animation of that game's select screen (`T8_select_l`, `T8_select_r`, which
   the importer adds to his moves; none in packs made before 0.12.0). Else his

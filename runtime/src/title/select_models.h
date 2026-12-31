@@ -15,6 +15,7 @@ bool scene_on();
 // Not 0: this picture is one of a fighter as he will stand there, for his
 // shaders' sake; it is not shown (gpu::kUnseenSelect, title/unseen.cpp).
 uint32_t trying();
+void tried(uint32_t number); // it was drawn as such a one (else the next asks again)
 
 // After the title placed the four big arts for this picture (roster.cpp):
 // those of the fighters who stand there as models are taken away.

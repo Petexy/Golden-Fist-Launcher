@@ -35,6 +35,7 @@
 #include "title/select_light.h"
 #include "title/select_room.h"
 #include "title/select_voice.h"
+#include "title/unseen_ask.h"
 #include "title/versus_picture.h"
 
 #include "cafe/export.h"
@@ -159,7 +160,7 @@ uint32_t g_movie = 0; // the screen's movie: its task
 bool g_art_there[2] = {}, g_beside_art[2] = {}; // by side: the second's art is there; .. and stands beside a first whose partner is still being chosen
 int g_runs = 0;       // draws until the scene is off: the screen's frames keep it on
 std::atomic<bool> g_scene{false};
-std::atomic<uint32_t> g_trying{0}; // (this picture's number, where it is such a one)
+UnseenAsk g_ask; // (the picture that asks for shaders)
 
 // The player's choice (display.ini's select_models), or TTT2_SELECT_MODELS (0 or 1) in its place. The game's Options
 // change it while the game runs: off, the scene of the select screen before must not stay.
@@ -989,6 +990,7 @@ void reset() { // (another visit to the screen)
     g_scene = false;
     g_art_there[0] = g_art_there[1] = false;
     g_runs = 0;
+    g_ask.nobody();
     for (Slot& s : g_slots) s = {};
 }
 
@@ -999,8 +1001,7 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
     if (!models || !loader() || !system) return;
     const uint32_t random[2] = {ld(system + 16), ld(system + 20)};
     if (!versus) select_voice::frame(ctx, records, kNoRecord);
-    static uint32_t tries = 0;
-    g_trying = 0;
+    g_ask.nobody();
     // Hair, coat tails and skirts swing (sub_03905B54, after this frame) while
     // the fight's frame says that the fight goes on: a fight left by the pause
     // menu leaves a no, and they stood out stiff as they were modelled.
@@ -1047,11 +1048,8 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
         turn(player, s);
         run_properties(ctx, player);
         st(player + kShown, 1); // (from the start, at first quite transparent: only of one who is shown the hair and clothes move)
-        const bool tries_now = s.frames == kTries && gpu::light_wait().served();
-        if (tries_now) {
-            if (g_trying == 0) g_trying = ++tries;
-            s.tried = tries;
-        }
+        const bool tries_now = s.frames < kHidden && gpu::light_wait().served() && g_ask.wants(s.tried, s.frames == kTries);
+        if (tries_now) s.tried = g_ask.ask();
         stf(player + kColour + 12, s.frames < kHidden && !tries_now ? 0.0f : 1.0f);
         const float gain = 1 + 14 * std::pow(std::max(0.0f, 1 - static_cast<float>(std::max(0, s.frames - kHidden)) / kFlash), 2.0f);
         for (uint32_t i = 0; i < 3; ++i) stf(player + kColour + 4 * i, gain);
@@ -1124,7 +1122,8 @@ void run_cast(PPCContext& ctx, uint32_t screen) {
 } // namespace
 
 bool scene_on() { return g_scene; }
-uint32_t trying() { return g_trying; }
+uint32_t trying() { return g_ask.asked(); }
+void tried(uint32_t number) { g_ask.took(number); }
 
 // The arts are clips of the screen's movie, each the art in its frame
 // (depth 0), flashes over it (1, 2) and the fighter's name (from 3 on; before
@@ -1206,6 +1205,8 @@ uint32_t g_situation = 0; // .. and the situation, meanwhile
 constexpr uint32_t kHis[] = {kId, kRecord, kMoveset, kHisSprings}; // (who he is, and where his own things are)
 
 void versus_over() {
+    if (const Slot& s = g_slots[0]; s.placed && s.frames < kHidden && s.waited > 0)
+        std::fprintf(stderr, "ttt2: select models: the VS screen was over before the fighters' shaders were there (%d frames): it kept its pictures\n", s.waited);
     if (g_kept[0].player != 0 && ld(kSituation) == kCustomize) { // (else the title has set the fight up since)
         for (const Kept& k : g_kept) std::memcpy(guest_base() + k.player, k.bytes.data(), kPlayerSize);
         st(kSituation, g_situation);
