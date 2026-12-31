@@ -57,7 +57,8 @@ int main() {
     for (uint32_t n = 0; n <= pictures::kPanels; ++n) {
         for (uint32_t at = 0; at <= n; ++at) {
             const int32_t variant = pictures::panel_at(n, at);
-            check(variant >= 0 && pictures::place_of_panel(n, static_cast<uint32_t>(variant)) == static_cast<int32_t>(at),
+            check(variant >= 0, "a panel at every place");
+            check(pictures::place_of_panel(n, static_cast<uint32_t>(variant)) == static_cast<int32_t>(at),
                   "a panel's place and the panel at that place");
         }
     }

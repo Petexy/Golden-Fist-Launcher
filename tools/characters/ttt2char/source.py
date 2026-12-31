@@ -118,7 +118,8 @@ class Tekken7Source:
         """{'hed', 'upb', 'lob': the object path of Tekken 7's item picture of the fighter's own head, top or bottom
         (120 x 120, cut out)}, those it has. (An outfit in one piece has only a small one of all of it: none here.)"""
         out = {}
-        for piece, names in (('hed', ('HAR_1P',)), ('upb', ('BDU_1P', 'BDU_1P_CUS')), ('lob', ('BDL_1P', 'BDL_1P_CUS'))):
+        for piece, names in (('hed', ('HAR_1P',)), ('upb', ('BDU_1P', 'BDU_1P_CUS')),
+                             ('lob', ('BDL_1P', 'BDL_1P_CUS'))):
             code = d.TEKKEN7_CODE.upper()
             paths = ['%s/CUS_ITEM/%s/CUS_ITEM_%s_%s' % (self.UI, code, code, name) for name in names]
             out.update((piece, path) for path in paths[::-1] if self.paks.find(path) is not None)

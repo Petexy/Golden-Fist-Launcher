@@ -3687,10 +3687,13 @@ The item lists' pictures are one container of 128 x 128 textures per title's
 fighter (`0x10046124`, by select id), so "Default Head", "Default Top" and
 "Default Bottom" were drawn as the donor's. The pack's `art/items.nut` has
 the fighter's own three, from its own game's item pictures or cut from its
-costume picture, each with the number of the texture it takes the place of;
-the port lends the joined container's key while the list loads it
-(`sub_02420C94`). The names are the title's own words for every fighter's
-own pieces.
+costume picture, and every hat drawn on its own head, each with the number
+of the texture it takes the place of; the port lends the joined container's
+key while the list loads it (`sub_02420C94`). The hats' are drawn at import
+from the finished pack (`convert/item_views.py`: a small software renderer in
+numpy, the body and its default top, the hat's models with the shop row's
+first colours, what the hat hides left out; about a quarter of a second
+each). The names are the title's own words for every fighter's own pieces.
 
 The title's save call has no failure of its own, so a save the disk refuses
 is said on the screen by the port (`framedata::notice`: a box in the title's

@@ -67,7 +67,9 @@ inline std::optional<std::vector<uint8_t>> with_own_pictures(std::vector<uint8_t
         for (uint32_t i = 0, n = be16(d, 6); i < n; ++i) {
             if (p + 24 > d.size()) return std::vector<size_t>{};
             const size_t total = be32(d, p), data = be32(d, p + 8), header = be16(d, p + 12);
-            if (header < 24 || total < header || data > total - header || total > d.size() - p) return std::vector<size_t>{};
+            if (header < 24 || total < header || data > total - header || total > d.size() - p) {
+                return std::vector<size_t>{};
+            }
             at.push_back(p);
             p += total;
         }
@@ -84,7 +86,9 @@ inline std::optional<std::vector<uint8_t>> with_own_pictures(std::vector<uint8_t
         if (!number || *number >= theirs.size()) return std::nullopt;
         const size_t to = theirs[*number];
         // (data size; levels, format; width, height)
-        if (be32(container, to + 8) != size || std::memcmp(&container[to + 16], &own[from + 16], 8) != 0) return std::nullopt;
+        if (be32(container, to + 8) != size || std::memcmp(&container[to + 16], &own[from + 16], 8) != 0) {
+            return std::nullopt;
+        }
         std::memcpy(&container[to + be16(container, to + 12)], &own[from + header], size);
     }
     return container;

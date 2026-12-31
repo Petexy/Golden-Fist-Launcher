@@ -32,7 +32,7 @@ $XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters, as the port
     art/                       its pictures for the loading and VS screens and the costume chooser (the port shows
                                its art when the pack has this folder), and for CUSTOMIZE mode: the character panels a
                                player can choose from (panel_1.nut up to panel_8.nut, in the order they are listed)
-                               and the item pictures of its own outfit's pieces (items.nut)
+                               and the item pictures of its own outfit's pieces and of the hats on it (items.nut)
     colours.json               its player 2 colours (palette number: 1P and 2P colour), for shared/
     source/                    what shared/ takes from its game, saved by its import (shared.source_files): the
                                pictures (PNG, named after their objects: source_name), its name call
