@@ -1064,7 +1064,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
 - **The old light** (`latte/traced_light.cpp`) is found by the form of the
   title's shaders, not by a list of them: the vertex light (a colour attribute
   the vertex shader hands on as it is), light maps (a second picture times 2,
-  the one that stays at its edge), what texture slot 11 throws (its own switch
+  the one that stays at its edge; where a stage says `plain_maps` also one that
+  multiplies a surface's own picture times 2, as on the ground of Arctic
+  Dream's village), what texture slot 11 throws (its own switch
   for a place beside it), the live shadow (slot 13), the mirror pictures (cube
   maps), and on fighters the key light, both fills, the shadow's colour and
   the ambient light from the vertex shader (constant block 8). Painted shadows

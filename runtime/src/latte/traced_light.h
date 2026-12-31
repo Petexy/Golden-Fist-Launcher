@@ -73,7 +73,8 @@ struct LightDraw {
     bool lamps_under = false; // water with lamps in it (RoomLight::lamps_in_water), or what its waves throw on the bottom
     bool studio = false;     // a fighter's intro is on (gpu/studio.h), and this is no fighter's: a stage's draw keeps the title's light
     bool stands = false;     // no fighter and none of its people: what the title gives a key light of its own there is a part of the stage
-    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3 | uint64_t{snow} << 4 | uint64_t{tile} << 5 | uint64_t{bright} << 6 | uint64_t{lamps_under} << 7 | uint64_t{studio} << 8) * 0x9E3779B97F4A7C15ull; }
+    bool plain_maps = false; // the stage's light maps are known without the times 2 too (RoomLight::plain_maps)
+    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3 | uint64_t{snow} << 4 | uint64_t{tile} << 5 | uint64_t{bright} << 6 | uint64_t{lamps_under} << 7 | uint64_t{studio} << 8 | uint64_t{plain_maps} << 9) * 0x9E3779B97F4A7C15ull; }
     uint64_t base_key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{laid} << 58 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
 
@@ -81,8 +82,9 @@ struct LightDraw {
 LitBy lit_by(const std::string& pixel_glsl, const LightDraw& draw);
 
 // Whether slot 1's picture, times 2, multiplies slot 0's (a light map or a detail picture).
-// (Also three light maps in one picture, mixed by a normal map.)
-bool multiplied_pictures(const std::string& pixel_glsl);
+// (Also three light maps in one picture, mixed by a normal map. With `plain_maps` also slot 1's as it is, times slot 0's
+// that is doubled in its place: LightDraw's.)
+bool multiplied_pictures(const std::string& pixel_glsl, bool plain_maps = false);
 
 // False, with `glsl` as it was and the reason, where the shader is of no known form.
 bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why);

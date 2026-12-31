@@ -247,6 +247,9 @@ struct RoomLight {
     bool backs = false; // latte::kLightBacks
     // Deep snow of the port's own lies on its ground, where the player has it on (gpu/deep_snow.h).
     bool deep_snow = false;
+    // Some of its light maps multiply a picture that is doubled itself, and are not: those give way to the light too.
+    // (By a stage's word alone: in others, whose look was chosen with it, such parts keep the title's light.)
+    bool plain_maps = false;
     // The title raises what a surface mirrors to a power of its own and
     // multiplies it: made for small painted pictures. A real sky would turn
     // deep blue by that. With this it shows what is there.

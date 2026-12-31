@@ -846,7 +846,7 @@ FormMade put_in_form(TranslatedShader& info, Stage stage, bool rays, bool share,
         made.good = hand_on_light(info.glsl); // (it was looked through before: vertex_light())
     } else if (light->snow || lit_by(info.glsl) != LitBy::kNothing) {
         LightDraw how = *light;
-        if (!multiplied_pictures(info.glsl)) how.light_map = -1;
+        if (!multiplied_pictures(info.glsl, how.plain_maps)) how.light_map = -1;
         made.lit = lit_by(info.glsl, how);
         if (how.studio && made.lit == LitBy::kStage) made.lit = LitBy::kNothing; // (the fight's first picture, while the light is still the intro's)
         else if (!use_traced_light(info.glsl, how, made.why)) made.lit = LitBy::kNothing;

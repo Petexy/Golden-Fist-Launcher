@@ -1056,6 +1056,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.hair = scene.hair;
     out.thrown = scene.thrown;
     out.deep_snow = scene.deep_snow;
+    out.plain_maps = scene.plain_maps;
     out.backs = scene.backs;
     out.plain_mirrors = scene.plain_mirrors;
     out.bright_mirrors = scene.bright_mirrors;
