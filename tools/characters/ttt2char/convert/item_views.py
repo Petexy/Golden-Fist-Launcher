@@ -291,7 +291,8 @@ def hats(archives, files, donor, labels, size, log=None):
         return parts[key]
 
     def worn(row):
-        """(pieces, hidden names) of what a row puts on; None when a part of it is not there."""
+        """(its models' pieces, a list for each, and the names it hides) of what a row puts on; None when a part of it
+        is not there."""
         out, hidden = [], []
         shades = {**own, **row_colours(row, colours)}
         for item in row['instances'].split('|'):
@@ -313,13 +314,13 @@ def hats(archives, files, donor, labels, size, log=None):
                 found, place = part(attrs), placed(offset, skeleton) if offset else None
                 if found is None or here and place is None:
                     return None
-                out += pieces(found[0], found[1], shades, place)
+                out.append(pieces(found[0], found[1], shades, place))
         return out, hidden
 
     body = pieces(nud.read(files['.nud']), Textures(files['.nut']), own)
     for row in rows:
         if row.get('defitem') == 'True' and '_upb_' in row['label']:
-            body += (worn(row) or ([],))[0]
+            body += sum((worn(row) or ([],))[0], [])
     turn = camera()
     head = next(m[:3, 3] for name, m in zip(skeleton['names'], bonefile.world_matrices(skeleton))
                 if name.endswith(HEAD_JOINT))
@@ -332,13 +333,14 @@ def hats(archives, files, donor, labels, size, log=None):
             if log:
                 log('no picture of %s: a part of it is not there' % row['label'])
             continue
-        shown = np.concatenate([p[0] for _, p in hat[0]] + [head + [[0, ABOVE, 0], [0, -BELOW, 0]]]) @ turn.T
+        # (the first model is the hat; one after it is the fighter's hair under it, which may reach its back)
+        shown = np.concatenate([p[0] for _, p in hat[0][0]] + [head + [[0, ABOVE, 0], [0, -BELOW, 0]]]) @ turn.T
         low, high = shown.min(0), shown.max(0)
         low[1] = (turn @ head)[1] - BELOW
         span = max(LEAST, ROOM * (high[1] - low[1]), ROOM * (high[0] - low[0]))
         corner = np.array([(low[0] + high[0] - span) / 2, low[1]])
         canvas = Canvas(size * SAMPLES)
-        for name, (points, normals, uvs, triangles, image, cut) in body + hat[0]:
+        for name, (points, normals, uvs, triangles, image, cut) in body + sum(hat[0], []):
             if any(hidden in name for hidden in hat[1]):
                 continue
             at = points @ turn.T
