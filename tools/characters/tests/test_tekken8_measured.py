@@ -7,6 +7,7 @@ import os
 import sys
 import types
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -107,7 +108,9 @@ class Tune(unittest.TestCase):
 
     def test_no_donor_effects_is_the_definitions_choice(self):
         from ttt2char import importer
-        self.assertEqual(importer._donor_effects(types.SimpleNamespace(DONOR_EFFECTS=False), b''), [])
+        with mock.patch.object(importer.itemdb, 'effect_names', side_effect=lambda xml, generic: generic):
+            self.assertFalse(importer._donor_effects(types.SimpleNamespace(DONOR_EFFECTS=False), b''))
+            self.assertTrue(importer._donor_effects(types.SimpleNamespace(), b''))
 
 
 class Texels(unittest.TestCase):

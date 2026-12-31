@@ -376,9 +376,10 @@ def _subtitles(source, d, streams, log):
 
 
 def _donor_effects(d, donor_xml):
-    """The donor's effect files the pack gets (its generic moves fire them): none when the definition says
-    DONOR_EFFECTS = False. The database goes on naming them, as the game's own name files that do not exist."""
-    return itemdb.effect_names(donor_xml) if getattr(d, 'DONOR_EFFECTS', True) else []
+    """The donor's effect files the pack gets: the hit effects that can be worn, and the default set's (its generic
+    moves fire them) unless the definition says DONOR_EFFECTS = False. The database goes on naming those, as the game's
+    own name files that do not exist."""
+    return itemdb.effect_names(donor_xml, generic=getattr(d, 'DONOR_EFFECTS', True))
 
 
 def phases_of(d, make_outfits, progress):
