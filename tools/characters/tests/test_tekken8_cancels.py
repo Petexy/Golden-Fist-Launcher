@@ -272,6 +272,14 @@ class ItemMoves(unittest.TestCase):
         self.assertEqual(out, [(1, True), (2, True), (4, True), (3, True), (5, False)])
         self.assertEqual(self.c.stats['donor rows the fighter answers itself, left out (OWN_INPUT)'], 0)
 
+    def test_the_item_group_is_told_from_the_fighters(self):
+        """A definition's input goes in front of the attacks' first group, which is not the item moves' (Eliza's 4 as
+        she crouches: neutral_inputs)."""
+        self.c.ttt2_only_generic = {'Co_DA_Ground'}
+        rows = self.c.merge_donor_extras([row(M.GROUP, 0, 0), row(M.LIST_END, 0)], [row(M.GROUP, 0, 0),
+                                                                                    row(M.LIST_END, 0)])
+        self.assertEqual([self.c.of_items(r) for r in rows], [True, False, False])
+
     def test_plain_rows_and_one_group_for_all_lists(self):
         out, counts = self.merged([row(*self.UPPER, 5)], [row(*self.UPPER, 1, 0), row(*self.LOWER, 2, 3)])
         self.assertEqual((out, counts), ([(1, False), (2, False), (5, False)], []))

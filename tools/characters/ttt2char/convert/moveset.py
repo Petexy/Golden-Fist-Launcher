@@ -4890,6 +4890,11 @@ class Converter:
         self.stats['groups of the donor\'s item moves put into the fighter\'s lists'] += 1
         return dict(x, move_id=self.cache[key], start_frame=len(rows))
 
+    def of_items(self, x):
+        """Whether a row of a converted list is the group of the donor's item moves (item_group)."""
+        return x['direction'] == M.GROUP and any(c == ITEM_WORN for c, _ in tagsystem.reqs(
+            self.T, self.T['group_cancels'][x['move_id']]['req']))
+
     def takes_press(self, x):
         """Whether a row of a converted list is taken by a press (a button, or a special command), itself or one of its
         group's rows."""
