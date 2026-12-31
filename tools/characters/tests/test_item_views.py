@@ -1,4 +1,4 @@
-"""The hats' pictures on an added fighter's head (convert/item_views.py): made-up models, textures and lists."""
+"""The pictures of hats and garments on an added fighter (convert/item_views.py): made-up models, textures, lists."""
 import json
 import unittest
 
@@ -10,7 +10,9 @@ from ttt2char.convert import item_views, wardrobe
 from ttt2char.ttt2 import archive, bone, bxml, nud, nut
 
 GREY, RED, GREEN, BLUE = (128, 128, 128, 255), (220, 20, 20, 255), (20, 220, 20, 255), (20, 20, 220, 255)
-BON = skeleton([('HARA', -1, (0, 1000, 0)), ('ATAMA_jnt_assist', 0, (0, 1500, 0))])
+BON = skeleton([('HARA', -1, (0, 1000, 0)), ('ATAMA_jnt_assist', 0, (0, 1500, 0)), ('MUNE1_jnt', 0, (0, 1100, 0)),
+                ('KUBI_jnt', 2, (0, 1400, 0)), ('KATA_R_jnt', 2, (-200, 1350, 0)), ('KATA_L_jnt', 2, (200, 1350, 0)),
+                ('OPT803_blade', 0, (0, 1000, 100)), ('OPT120_tip', 6, (0, 1000, 200))])
 MODELS, TEXTURES = 0x1000, 0x2000
 
 
@@ -18,15 +20,12 @@ def texture(colour, number, size=8):
     return nut.make_texture(np.full((size, size, 4), colour, np.uint8), number, fmt=0, mips=1)
 
 
-def board(name, x0, x1, y0, y1, z=0.0, number=5, props=(), extra=()):
-    """A square facing the front, with texture `number` (and `extra`)."""
-    m = mesh(name, [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], [(0, 1, 2), (0, 2, 3)], 1, texture=number)
+def board(name, x0, x1, y0, y1, z=0.0, number=5, bone=1):
+    """A square facing the front, with texture `number`."""
+    m = mesh(name, [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], [(0, 1, 2), (0, 2, 3)], bone, texture=number)
     poly = m['polys'][0]
     if 'nrm' in poly['verts'].dtype.names:
         poly['verts']['nrm'][:, 2] = 1
-    material = poly['materials'][0]
-    material['textures'] += [dict(material['textures'][0], id=i) for i in extra]
-    material['props'] = list(props) or material['props']
     return m
 
 
@@ -147,10 +146,18 @@ class Hats(unittest.TestCase):
         self.files = {
             '.bon': bone.write(BON),
             '.nud': nud.write(model(board('new_fac', -80, 80, 1420, 1620, 50, number=1),
-                                    board('new_har', -80, 80, 1560, 1700, 60, number=2))),
+                                    board('new_har', -80, 80, 1560, 1700, 60, number=2),
+                                    board('new_blade', -300, 300, 1000, 1700, 300, number=1, bone=7),
+                                    board('kubiA_O_OBJ', -300, 300, 1000, 1700, 300, number=1))),
             '.nut': nut.write([texture(GREY, 1), texture(RED, 2)]),
             'parts/model/901.nud': nud.write(model(board('new_coat', -200, 200, 1200, 1420, 40, number=3))),
             'parts/texture/901.nut': nut.write([texture(BLUE, 3)]),
+            'parts/model/902.nud': nud.write(model(board('new_skirt', -200, 200, 0, 1200, 40, number=2))),
+            'parts/texture/902.nut': nut.write([texture(RED, 2)]),
+            'parts/model/8.nud': nud.write(model(
+                board('abc_shirt', -150, 150, 1080, 1440, 45, number=4),
+                board('abc_sleeve', 270, 700, 1300, 1400, 45, number=4),
+                board('abc_sleeve', -700, -270, 1300, 1400, 45, number=4))),
             'parts/model/7.nud': nud.write(model(board('new_cap', -80, 80, 1640, 1720, 60, number=4))),
             'parts/texture/7.nut': nut.write([texture(GREEN, 4)]),
             'colours.json': json.dumps({'51': [[1, 1, 1], [0, 0, 0], 0.0]}).encode(),
@@ -159,37 +166,76 @@ class Hats(unittest.TestCase):
                 instance(11, el('Group', [('mi', '7'), ('ti', '7')]), hides=['new_har']),
                 instance(12, el('Group', [('mci', '3'), ('tci', '3')], [there, held]),
                          el('Group', [('mci', '99'), ('tci', '3')], [el('Type', [('name', 'later')])])),
-                instance(13, el('Group', [('mi', '55'), ('ti', '7')]))]),
+                instance(13, el('Group', [('mi', '55'), ('ti', '7')])),
+                instance(2, el('Group', [('mi', '902'), ('ti', '902')])),
+                instance(14, el('Group', [('mi', '8'), ('ti', '7')]))]),
                 el('OffsetInfo', [], [el('Offset', [('Path', 'head'), ('Name', 'lamp')], [
                     el('OffsetA', [('Joint', 'ATAMA_jnt_assist')] + turn)])])]),
             wardrobe.SHOP_FILE: bxml.write([el('Fighter', [('id', '7')], [el('Equipment', [('Position', '0')], [
                 item('abc_abc_hed_cap', '0_11_-1'), item('abc_abc_hed_lamp', '0_12_-1'),
-                item('abc_abc_hed_gone', '0_13_-1'), item('abc_abc_upb_1p', '8_1_-1', defitem='True')])])])}
+                item('abc_abc_hed_gone', '0_13_-1'), item('abc_abc_upb_1p', '8_1_-1', defitem='True'),
+                item('abc_abc_lob_1p', '12_2_-1', defitem='True'), item('abc_abc_upb_shirt', '8_14_-1')])])])}
 
     def test_common_packs(self):
         self.assertEqual(item_views.common_packs(self.archives, bxml.parse(self.donor)), (MODELS, TEXTURES))
         self.assertEqual(item_views.common_packs(Archives({}), bxml.parse(self.donor)), (None, None))
 
-    def test_pictures(self):
+    def views(self, *labels, size=32, said=None):
+        return item_views.views(self.archives, self.files, self.donor, labels, size, {803}, said)
+
+    @staticmethod
+    def seen(picture, colour):
+        """The share of the picture whose colour is mostly `colour` (0 red, 1 green, 2 blue)."""
+        rest = [c for c in range(3) if c != colour]
+        return float(((picture[..., colour] > 2 * picture[..., rest].max(-1)) & (picture[..., 3] > 0.5)).mean())
+
+    def test_hats(self):
         said = []
-        out = item_views.hats(self.archives, self.files, self.donor,
-                              ['abc_abc_hed_cap', 'abc_abc_hed_lamp', 'abc_abc_hed_gone', 'abc_other'], 32, said.append)
+        out = self.views('abc_abc_hed_cap', 'abc_abc_hed_lamp', 'abc_abc_hed_gone', 'abc_other', said=said.append)
         self.assertEqual(sorted(out), ['abc_abc_hed_cap', 'abc_abc_hed_lamp'])
         self.assertEqual(len(said), 1)                                      # (.. and the third is told of)
-
-        def seen(picture, colour):
-            """The share of the picture whose colour is mostly `colour` (0 red, 1 green, 2 blue)."""
-            rest = [c for c in range(3) if c != colour]
-            return float(((picture[..., colour] > 2 * picture[..., rest].max(-1)) & (picture[..., 3] > 0.5)).mean())
         cap, lamp = out['abc_abc_hed_cap'], out['abc_abc_hed_lamp']
         self.assertEqual(cap.shape, (32, 32, 4))
-        self.assertGreater(seen(cap, 1), 0.05)                              # the cap
-        self.assertEqual(seen(cap, 0), 0)                                   # .. and no hair, which it hides
-        self.assertGreater(seen(cap, 2), 0.05)                              # the default top at the bottom
+        self.assertGreater(self.seen(cap, 1), 0.05)                         # the cap
+        self.assertEqual(self.seen(cap, 0), 0)                              # .. and no hair, which it hides
+        self.assertGreater(self.seen(cap, 2), 0.05)                         # the default top at the bottom
         self.assertGreater(cap[-3:, 14:18, 2].min(), 0.3)
-        self.assertGreater(seen(lamp, 0), 0.05)                             # the hair stays under the lamp
-        self.assertGreater(seen(lamp[:10], 2), 0.05)                        # .. which stands on the head
-        self.assertEqual(cap[0, 0, 3], 0)                                   # nothing beside the fighter
+        self.assertGreater(self.seen(lamp, 0), 0.05)                        # the hair stays under the lamp
+        self.assertGreater(self.seen(lamp[:10], 2), 0.05)                   # .. which stands on the head
+        self.assertEqual(cap[0, 0, 3], 0)       # nothing beside the fighter: the bare body's cuts and what its moves
+        #                                         take out, boards over all of it here, are not drawn
+
+    def test_garments(self):
+        shirt = self.views('abc_abc_upb_shirt')['abc_abc_upb_shirt']
+        self.assertGreater(self.seen(shirt, 1), 0.2)                        # the shirt
+        self.assertEqual(self.seen(shirt, 2), 0)                            # .. in the place of the default top
+        self.assertGreater(self.seen(shirt[-6:], 0), 0.2)                   # over the default skirt
+        self.assertEqual(shirt[4:9, :3, 3].max(), 0)                        # its sleeves hang down at the sides
+        self.assertEqual(shirt[4:9, -3:, 3].max(), 0)
+
+    def test_arms_down(self):
+        points = np.array([(0, 1390, 0), (400, 1350, 0), (-400, 1350, 0), (400, 500, 0)], np.float64)
+        normals = np.tile([0.0, 1.0, 0.0], (4, 1))
+        joints = dict(zip((n.split(':')[1] for n in BON['names']), bone.world_matrices(BON)[:, :3, 3]))
+        out, turned = item_views.arms_down(points, normals, joints.get)
+        a = np.radians(item_views.ARMS)
+        reach = (200 + 200 * np.cos(a), 1350 - 200 * np.sin(a))
+        np.testing.assert_allclose(out, [(0, 1390, 0), (*reach, 0), (-reach[0], reach[1], 0), (400, 500, 0)], atol=1e-9)
+        np.testing.assert_allclose(turned[1], (np.sin(a), np.cos(a), 0), atol=1e-9)
+        np.testing.assert_allclose(turned[[0, 3]], normals[[0, 3]])
+
+    def test_a_place_on_the_own_outfit(self):
+        # an item with a second Model for the own outfit: that one is drawn while the pieces its conditions name are on
+        db = bxml.parse(self.files['.xml'])
+        lamp = db[0]['children'][2]
+        own = el('Model', [('section', 'B')], [el('Group', [('mi', '7'), ('ti', '7')])])
+        lamp['children'][2:] = [own, el('ModelBConditions', [], [el('ModelBCondition', [('Name', 'abc_upb_1p')])])]
+        self.files['.xml'] = bxml.write(db)
+        self.assertEqual(self.seen(self.views('abc_abc_hed_lamp')['abc_abc_hed_lamp'], 1), 0)   # (named otherwise here)
+        db[0]['children'][0]['attrs'] = [('label', 'abc_upb_1p'), ('index', '1')]
+        self.files['.xml'] = bxml.write(db)
+        picture = self.views('abc_abc_hed_lamp')['abc_abc_hed_lamp']
+        self.assertGreater(self.seen(picture, 1), 0)
 
 
 if __name__ == '__main__':

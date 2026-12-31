@@ -1,10 +1,11 @@
-"""Pictures of the title's hats on an added fighter's own head, for CUSTOMIZE mode's item lists (art.item_files).
+"""Pictures of the title's hats and garments on an added fighter, for CUSTOMIZE mode's item lists (art.item_files).
 
-The title has one picture (128 x 128) for each item of each of its fighters, and those of the hats, which are models of
-the fighter's own, show that fighter's head: an added fighter's list showed Jun or Lars under every hat. A hat's model
-on the added fighter is in its pack by then (its part models, its place on the head), so the same picture can be drawn:
-the fighter's body and the default top it wears, the hat, and what the hat hides left out, seen from a little to one
-side and above as the title's pictures are.
+The title has one picture (128 x 128) for each item of each of its fighters. Most show the item alone, but those of the
+fighter's own models (its hats, its coats and trousers) show that fighter: an added fighter's list showed Jun or Lars
+under every hat. What such an item looks like on the added fighter is in its pack by then (its part models, its place on
+the head), so the same picture can be drawn: the fighter's body and default outfit, the item in the places it takes, and
+what it hides left out, seen as the title's pictures are: hats from a little to one side and above, garments from the
+front with the arms down.
 
 Drawn here in plain numpy (players have no compiler, and the import has no use of a GPU): the triangles are cut into
 sizes by their boxes on the picture, each size is looked at as one array of pixels (hit), and the nearest hit of a pixel
@@ -21,12 +22,22 @@ from ..ttt2.archive import member_key
 from . import itemdb, wardrobe
 
 SAMPLES = 3                     # the picture is drawn this many times as large each way and averaged
-YAW, PITCH = 38.0, 8.0          # degrees: the camera to the fighter's left, from above (as the title's hat pictures)
+PITCH = 8.0                     # degrees: the camera looks down by this much
+HEAD_YAW, BODY_YAW = 38.0, 18.0 # .. and stands this far to the fighter's left, for hats and for garments
+ARMS = 62.0                     # degrees: the arms, level in a model's own pose, are let down by this for garments
+SHOULDER = (-40.0, 60.0)        # mm past the shoulder's joint: a point turns with the arm not at all, and wholly
 LIGHT = (-0.35, 0.55, 0.76)     # the direction to the light, in the camera's axes (x right, y up, z to the camera)
 SHADE, LIT = 0.36, 0.76         # brightness of what the light does not reach, and what it adds where it falls straight
 GLOSS, SHARP = 0.10, 6          # .. and the light everything throws back there itself (black hats keep a shape)
 HAIR = 'ヘアカスタマイズ'            # the EquipType of the title's hairstyles
 HEAD_JOINT = 'ATAMA_jnt_assist' # the head's joint, between the ears
+NUMBERED = re.compile(r'OPT(\d+)')      # an extra bone's number, in its name
+WAIST_JOINT, NECK_JOINT = 'MUNE1_jnt', 'KUBI_jnt'
+# What a garment's picture shows, from .. to (a joint, None = the ground; mm over it), by its label's kind: the hips to
+# the nose for a top, the feet to under the chest for trousers and skirts, the feet to the chin for a whole outfit
+GARMENTS = {'upb': ((WAIST_JOINT, -110.0), (HEAD_JOINT, 10.0)), 'lob': ((None, -40.0), (WAIST_JOINT, 200.0)),
+            'opi': ((None, -40.0), (NECK_JOINT, 110.0))}
+KINDS_SHOWN = ('hed', 'meg', *GARMENTS)     # .. and the kinds whose pictures of the title show the fighter
 BELOW, ABOVE = 130.0, 90.0      # mm: the picture shows at least this much under and over it (the collar, the forehead)
 ROOM = 1.08                     # .. and is this much larger than what it shows
 LEAST = 300.0                   # mm: the least it shows (a head with a small hat is not drawn larger than the others)
@@ -181,13 +192,17 @@ class Textures:
         return self.made[number]
 
 
-def pieces(model, textures, colours, place=None):
-    """A model's polygons: [(mesh name, what Canvas.draw takes: points, normals, uvs, triangles, image, cut)], opaque
-    ones first. place: a 4 x 4 matrix the model stands in."""
-    out = []
+def pieces(model, textures, colours, place=None, stowed=()):
+    """A model's polygons: [(mesh name, closed, what Canvas.draw takes: points, normals, uvs, triangles, image, cut)],
+    opaque ones first; closed: its triangles' other side is never seen. place: a 4 x 4 matrix the model stands in;
+    stowed: the bones of things not out (their triangles are left out)."""
+    out, stowed = [], np.array(sorted(stowed), np.int64)
     for mesh in model['meshes']:
         for poly in mesh['polys']:
             verts, triangles = poly['verts'], strip_triangles(poly['indices'])
+            if len(stowed) and 'bones' in verts.dtype.names:
+                main = np.take_along_axis(verts['bones'], verts['w'].argmax(1)[:, None], 1)[:, 0]
+                triangles = triangles[~np.isin(main, stowed)[triangles].all(1)]
             material = poly['materials'][0]
             layers = [textures.image(t['id']) for t in material['textures']]
             if not len(triangles) or not layers or layers[0] is None or 'nrm' not in verts.dtype.names:
@@ -196,14 +211,12 @@ def pieces(model, textures, colours, place=None):
             if place is not None:
                 points = points @ place[:3, :3].T + place[:3, 3]
                 normals = normals @ np.linalg.inv(place[:3, :3])
-            if material['cull'] == BACK:                         # (its other side is never seen: left out here)
-                triangles = triangles[normals[triangles].sum(1) @ camera()[2] > 0]
             blended = bool(material['src'] or material['dst'])
             mask = layers[3] if len(layers) > 3 else None
-            out.append((blended, mesh['name'], (points, normals, verts['uv'][:, 0].astype(np.float64), triangles,
-                                                coloured(layers[0], mask, material['props'], colours),
-                                                CUT if blended or material['alpha_test'] else 0.0)))
-    return [(name, piece) for _, name, piece in sorted(out, key=lambda item: item[0])]
+            uvs, image = verts['uv'][:, 0].astype(np.float64), coloured(layers[0], mask, material['props'], colours)
+            out.append((blended, mesh['name'], material['cull'] == BACK, (
+                points, normals, uvs, triangles, image, CUT if blended or material['alpha_test'] else 0.0)))
+    return [tuple(piece) for _, *piece in sorted(out, key=lambda item: item[0])]
 
 
 def placed(offset, skeleton):
@@ -253,17 +266,37 @@ def common_packs(archives, donor):
     return models, wardrobe.find_pack(archives, textures, is_textures, sorted(textures)[:wardrobe.TEXTURE_CHECKS])
 
 
-def camera(yaw=YAW, pitch=PITCH):
+def arms_down(points, normals, joints):
+    """A model's points and normals with the arms, stretched to the sides in every model's own pose, let down by ARMS
+    degrees about the shoulders' joints, eased in over SHOULDER. joints: name -> position (joint_of). By where a point
+    is and not by its bones: a garment and the arm in it have different ones, and nothing but the arms is out there
+    over the waist."""
+    points, normals = points.copy(), normals.copy()
+    for side in 'RL':
+        joint = joints('KATA_%s_jnt' % side)
+        out = np.sign(joint[0])
+        part = np.clip(((points[:, 0] - joint[0]) * out - SHOULDER[0]) / (SHOULDER[1] - SHOULDER[0]), 0, 1)
+        part = (part * part * (3 - 2 * part) * (points[:, 1] > joints(WAIST_JOINT)[1]))[:, None]
+        a = -np.radians(ARMS) * out
+        turn = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        points = points * (1 - part) + ((points - joint) @ turn.T + joint) * part
+        normals = normals * (1 - part) + normals @ turn.T * part
+    return points, normals
+
+
+def camera(yaw, pitch=PITCH):
     """The turn into the camera's axes (x right, y up, z to the camera) from the fighter's (z to the front)."""
     y, p = np.radians(yaw), np.radians(pitch)
     return np.array([[1, 0, 0], [0, np.cos(p), -np.sin(p)], [0, np.sin(p), np.cos(p)]]) @ \
         np.array([[np.cos(y), 0, -np.sin(y)], [0, 1, 0], [np.sin(y), 0, np.cos(y)]])
 
 
-def hats(archives, files, donor, labels, size, log=None):
-    """The pictures of hats on the fighter: {label: (size, size, 4 floats)} for the rows `labels` of its shop list,
-    drawn from its pack's `files` ({name: bytes}, the body's without its code: '.nud'). donor: the database (bytes) of
-    the title's fighter that list is of. A row is left out when a model or texture of it is not there."""
+def views(archives, files, donor, labels, size, held=(), log=None):
+    """The pictures of hats and garments on the fighter: {label: (size, size, 4 floats)} for the rows `labels` of its
+    shop list, drawn from its pack's `files` ({name: bytes}, the body's without its code: '.nud'). donor: the database
+    (bytes) of the title's fighter that list is of; held: the numbers of the bones that hold what its moves take out
+    (weapons.of_skeleton), which is not in the pictures. A row is left out when a model or texture of it is not
+    there."""
     db, shop = bxml.parse(files['.xml']), bxml.parse(files[wardrobe.SHOP_FILE])
     common = dict(zip(('mci', 'tci'), common_packs(archives, bxml.parse(donor))))
     instances = {_attrs(i)['index']: i for i in db[0]['children'] if i['tag'] == 'Instance'}
@@ -272,7 +305,16 @@ def hats(archives, files, donor, labels, size, log=None):
     colours = shop_colours(archives)
     own = {int(n): (value[0], np.zeros(3)) for n, value in json.loads(files.get('colours.json', b'{}')).items()}
     skeleton = bonefile.read(files['.bon'])
+    world = bonefile.world_matrices(skeleton)
+    stowed = set()
+    for i, (name, parent) in enumerate(zip(skeleton['names'], skeleton['parent'])):
+        number = NUMBERED.search(name)
+        if parent in stowed or number and int(number[1]) in held:
+            stowed.add(i)
     parts = {}
+
+    def joint(name):
+        return next(m[:3, 3] for n, m in zip(skeleton['names'], world) if n.split(':')[-1] == name)
 
     def file_of(attrs, mine, shared, name):
         """The bytes of a Group's member: the pack's own (`mine`), or one all fighters share; None: not there."""
@@ -290,59 +332,83 @@ def hats(archives, files, donor, labels, size, log=None):
             parts[key] = None if model is None or textures is None else (nud.read(model), Textures(textures))
         return parts[key]
 
-    def worn(row):
-        """(its models' pieces, a list for each, and the names it hides) of what a row puts on; None when a part of it
-        is not there."""
+    def worn(number, shades, stowed=()):
+        """(its models' pieces, a list for each, and the names it hides) of an Instance; None when a part of it is not
+        there."""
         out, hidden = [], []
-        shades = {**own, **row_colours(row, colours)}
-        for item in row['instances'].split('|'):
-            instance = instances.get(item.split('_')[1])
-            if instance is None:
+        if number not in instances:
+            return None
+        children = instances[number]['children']
+        for child in children:
+            if child['tag'] == 'Hides':
+                hidden += [_attrs(h)['ObjectName'] for h in child['children']]
+        # (the second Model is the one worn with the Instances its conditions name: a place on the own outfit)
+        models = [c for c in children if c['tag'] == 'Model']
+        second = any(_attrs(n).get('Name') in own_labels for c in children if c['tag'] == 'ModelBConditions'
+                     for n in c['children'])
+        for group in models[1 if second and len(models) > 1 else 0]['children'] if models else ():
+            attrs = _attrs(group)
+            if group['tag'] != 'Group' or not ('mi' in attrs or 'mci' in attrs):
+                continue
+            here = [_attrs(o) for o in group['children'] if o['tag'] == 'Offset' and
+                    _attrs(o).get('Condition', 'Normal') == 'Normal']
+            if group['children'] and not here:
+                continue                                    # (only there in a move: the cake after the throw)
+            offset = offsets.get((here[0].get('Path'), here[0].get('Name'))) if here else None
+            found, place = part(attrs), placed(offset, skeleton) if offset else None
+            if found is None or here and place is None:
                 return None
-            hidden += [_attrs(h)['ObjectName'] for c in instance['children'] if c['tag'] == 'Hides'
-                       for h in c['children']]
-            model = next((c for c in instance['children'] if c['tag'] == 'Model'), None)
-            for group in (model['children'] if model else ()):
-                attrs = _attrs(group)
-                if group['tag'] != 'Group' or not ('mi' in attrs or 'mci' in attrs):
-                    continue
-                here = [_attrs(o) for o in group['children'] if o['tag'] == 'Offset' and
-                        _attrs(o).get('Condition', 'Normal') == 'Normal']
-                if group['children'] and not here:
-                    continue                                    # (only there in a move: the cake after the throw)
-                offset = offsets.get((here[0].get('Path'), here[0].get('Name'))) if here else None
-                found, place = part(attrs), placed(offset, skeleton) if offset else None
-                if found is None or here and place is None:
-                    return None
-                out.append(pieces(found[0], found[1], shades, place))
+            if place is None or abs(np.linalg.det(place)) > 1e-6:       # (size 0: put away until a move takes it out)
+                out.append(pieces(found[0], found[1], shades, place, stowed))
         return out, hidden
 
-    body = pieces(nud.read(files['.nud']), Textures(files['.nut']), own)
-    for row in rows:
-        if row.get('defitem') == 'True' and '_upb_' in row['label']:
-            body += sum((worn(row) or ([],))[0], [])
-    turn = camera()
-    head = next(m[:3, 3] for name, m in zip(skeleton['names'], bonefile.world_matrices(skeleton))
-                if name.endswith(HEAD_JOINT))
+    def places(row):
+        """The places on the body a row takes, each with its Instance."""
+        return dict(item.split('_')[:2] for item in row['instances'].split('|'))
+
+    # (the body's cuts of bare skin are shown with garments of the shared packs alone, which these are not: wardrobe)
+    body = [p for p in pieces(nud.read(files['.nud']), Textures(files['.nut']), own, stowed=stowed)
+            if not wardrobe.is_cut(p[0])]
+    default = {place: number for row in rows if row.get('defitem') == 'True' for place, number in places(row).items()}
+    own_labels = {_attrs(instances[number])['label'] for number in default.values() if number in instances}
+    outfit = {place: worn(number, own, stowed) or ([], []) for place, number in default.items()}
+    head = joint(HEAD_JOINT)
     out = {}
     for row in rows:
         if row['label'] not in labels:
             continue
-        hat = worn(row)
-        if hat is None or not hat[0]:
+        shades = {**own, **row_colours(row, colours)}
+        item = {place: worn(number, shades) for place, number in places(row).items()}
+        models = [m for w in item.values() if w for m in w[0]]
+        if None in item.values() or not models:
             if log:
                 log('no picture of %s: a part of it is not there' % row['label'])
             continue
-        # (the first model is the hat; one after it is the fighter's hair under it, which may reach its back)
-        shown = np.concatenate([p[0] for _, p in hat[0][0]] + [head + [[0, ABOVE, 0], [0, -BELOW, 0]]]) @ turn.T
-        low, high = shown.min(0), shown.max(0)
-        low[1] = (turn @ head)[1] - BELOW
-        span = max(LEAST, ROOM * (high[1] - low[1]), ROOM * (high[0] - low[0]))
-        corner = np.array([(low[0] + high[0] - span) / 2, low[1]])
+        garment = GARMENTS.get(row['label'].split('_')[2])
+        turn = camera(BODY_YAW if garment else HEAD_YAW)
+        if garment:
+            low, high = ((joint(name)[1] if name else 0.0) + more for name, more in garment)
+            span = high - low
+            corner = np.array([-span / 2, low])
+        else:
+            # (the first model is the hat; one after it is the fighter's hair under it, which may reach its back)
+            shown = np.concatenate([p[0] for _, _, p in models[0]] +
+                                   [head + [[0, ABOVE, 0], [0, -BELOW, 0]]]) @ turn.T
+            low, high = shown.min(0), shown.max(0)
+            low[1] = (turn @ head)[1] - BELOW
+            span = max(LEAST, ROOM * (high[1] - low[1]), ROOM * (high[0] - low[0]))
+            corner = np.array([(low[0] + high[0] - span) / 2, low[1]])
         canvas = Canvas(size * SAMPLES)
-        for name, (points, normals, uvs, triangles, image, cut) in body + sum(hat[0], []):
-            if any(hidden in name for hidden in hat[1]):
+        dressed = {**outfit, **item}
+        hidden = [name for _, names in dressed.values() for name in names]
+        for name, closed, (points, normals, uvs, triangles, image, cut) in \
+                body + [piece for w in dressed.values() for m in w[0] for piece in m]:
+            if any(h in name for h in hidden):
                 continue
+            if garment:
+                points, normals = arms_down(points, normals, joint)
+            if closed:
+                triangles = triangles[normals[triangles].sum(1) @ turn[2] > 0]
             at = points @ turn.T
             at[:, :2] = (at[:, :2] - corner) * (size * SAMPLES / span)
             at[:, 1] = size * SAMPLES - at[:, 1]

@@ -11,7 +11,7 @@ TTT2 shows a fighter's pictures in three ways, all by its UI position (its row i
   screens load the same pictures as single textures by keys from tables, for which the pack has its own
   (`art/portrait_*.nut`), and those a player can choose instead in CUSTOMIZE mode, the character panels
   (`art/panel_*.nut`: panel_files). That mode also shows a picture of each item: the pack has those that show the
-  fighter itself, its own pieces of clothing and the hats on its head (`art/items.nut`: item_files).
+  fighter itself, its own pieces of clothing and the hats and garments on it (`art/items.nut`: item_files).
 * (in fights) textures of a NUT by id: not done here yet.
 
 Each picture is made the same way: the pictures every fighter has at that place give the frame (pixels all of
@@ -112,7 +112,6 @@ ITEM_INFO = re.compile(r'<Info Index="(\d+)" Name="([^"]*)"')
 # the pieces' pictures without one of the source game's: the head from the bust, the halves from the costume
 # chooser's picture (the part of its height), as the title's show them
 OWN_PIECES = ('hed_1p', 'upb_1p', 'lob_1p')     # (their labels' ends)
-ON_THE_HEAD = ('hed_', 'meg_')      # .. and what those of hats and of glasses begin with
 FACE_ITEM = (0.50, 0.54, 0.25, 'bust')
 ITEM_HALVES = {'upb': (0.02, 0.52), 'lob': (0.45, 1.0)}
 # The fights' HUD: its texture container (data003) has per UI position a name (40 pixels tall) and two faces (140 x
@@ -1428,12 +1427,12 @@ def panel_files(source, archives, rpx, d, log=None):
     return files
 
 
-def item_files(source, archives, rpx, d, fighter, contents=None, log=None):
-    """The item pictures of the fighter's own head, top and bottom and of the hats on its head (ITEM_FILE), in place of
-    those of the title's fighter `fighter` (the select id its shop list is of), whose default pieces and hats stand for
-    its own in CUSTOMIZE mode: the pieces' from its own game's pictures of them, or cut from its bust and its costume
-    chooser's picture; the hats' drawn from its pack's `contents` (item_views.hats; None: not made). On the grey the
-    title's have. -> {file name: bytes}, {} when the title has no such pictures."""
+def item_files(source, archives, rpx, d, fighter, contents=None, held=(), log=None):
+    """The item pictures of the fighter's own head, top and bottom and of the hats and garments on it (ITEM_FILE), in
+    place of those that show the title's fighter `fighter` (the select id its shop list is of): the own pieces' from
+    its own game's pictures of them, or cut from its bust and its costume chooser's picture; the others' drawn from its
+    pack's `contents` (item_views.views, which takes `held` too; None: not made). On the grey the title's have.
+    -> {file name: bytes}, {} when the title has no such pictures."""
     source = picture_source(source)
     keys = [rpx.u32(table + 4 * fighter) for table in (ITEM_PICTURES, ITEM_LISTS)]
     if not all(archives.has(k) for k in keys):
@@ -1457,10 +1456,10 @@ def item_files(source, archives, rpx, d, fighter, contents=None, log=None):
         else:
             pictures[number] = costume_half(source, d, ITEM_HALVES[piece], w, h)
     pieces = sum(p is not None for p in pictures.values())
-    worn = [label for label in labels if label[8:12] in ON_THE_HEAD and labels[label] not in pictures]
+    worn = [label for label in labels if label[8:11] in item_views.KINDS_SHOWN and labels[label] not in pictures]
     if contents is not None and worn:
-        for label, picture in item_views.hats(archives, contents, archives.read_name(worn[0][:3] + '.xml'), worn,
-                                              theirs[labels[worn[0]]]['w'], log).items():
+        for label, picture in item_views.views(archives, contents, archives.read_name(worn[0][:3] + '.xml'), worn,
+                                              theirs[labels[worn[0]]]['w'], held, log).items():
             pictures[labels[label]] = picture
     out = []
     for number, picture in sorted(pictures.items()):
@@ -1471,16 +1470,16 @@ def item_files(source, archives, rpx, d, fighter, contents=None, log=None):
         out.append(dict(like_texture(theirs[number], _over(picture, np.broadcast_to(grey, ground.shape))),
                         gidx=number, ext=None))
     if log:
-        log('item pictures for CUSTOMIZE mode: %d of its own outfit, %d of hats' % (pieces, len(out) - pieces))
+        log('item pictures for CUSTOMIZE mode: %d of its own outfit, %d of items on it' % (pieces, len(out) - pieces))
     return {ITEM_FILE: nut.write(out)} if out else {}
 
 
-def customize_files(source, archives, rpx, d, fighter, contents=None, log=None):
+def customize_files(source, archives, rpx, d, fighter, contents=None, held=(), log=None):
     """What CUSTOMIZE mode shows of a fighter that can be entered with: its panels (panel_files) and the item pictures
     that show the fighter itself (item_files; fighter: the title's fighter its shop list is of; contents: its pack's
-    files so far). -> {file name: bytes}."""
+    files so far; held: the numbers of the bones its summoned weapons hang from). -> {file name: bytes}."""
     return dict(panel_files(source, archives, rpx, d, log),
-                **item_files(source, archives, rpx, d, fighter, contents, log))
+                **item_files(source, archives, rpx, d, fighter, contents, held, log))
 
 
 def costume_half(source, d, part, w, h):
