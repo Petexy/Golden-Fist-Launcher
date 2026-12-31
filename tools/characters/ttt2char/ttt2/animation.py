@@ -636,6 +636,17 @@ def encode_compressed(descriptors, values, endian='>', params=None, rotation_shi
     return bytes(out) + b''.join(blocks)
 
 
+def turns(vectors):
+    """The rotation matrices (frames, 3, 3) of rotation vectors (frames, 3), in radians."""
+    v = np.asarray(vectors, np.float64)
+    angle = np.linalg.norm(v, axis=1)
+    k = np.zeros((len(v), 3, 3))
+    k[:, 0, 1], k[:, 0, 2], k[:, 1, 2] = -v[:, 2], v[:, 1], -v[:, 0]
+    k -= np.swapaxes(k, 1, 2)
+    return (np.eye(3) + np.sinc(angle / np.pi)[:, None, None] * k +
+            (0.5 * np.sinc(angle / (2 * np.pi)) ** 2)[:, None, None] * (k @ k))
+
+
 def _axis_angle(m):
     """Vectorised axis_angle_from_matrix: (..., 3, 3) -> (..., 3), the angle in [0, pi], the identity (0, 0, 0)."""
     g = np.swapaxes(np.asarray(m, np.float64), -1, -2)          # the game's rotation: +angle about the axis

@@ -26,7 +26,8 @@ holds a voice and whose jaw moves, between them 34 fighters):
 * The jaw follows the voice's strength between 500 and 1600 Hz, where an open vowel is strong and a shut one and most
   consonants are weak: r = 0.64 with TTT2's own jaws in the mean (0.67 in the middle; the whole sound's level 0.57), as
   its square root, falling slower than it rises. It opens as far as theirs in the middle (WIDE), 2.7 times a second
-  (theirs 2.5), and is shut in the pauses.
+  (theirs 2.5), and is shut in the pauses. (How loud a line is does not say how far its mouth opens, in neither game:
+  r = 0.37 in TTT2, 0.05 in Tekken 7.)
 * The clips of Tekken 7's poses hold their steps, cloth and wind too. A voice stands in the middle of a stereo clip, so
   the sides are taken off; its vowels are periodic, so the level counts by how periodic the sound is there, measured
   against the line's own voiced part, and a sound that is neither periodic nor loud moves nothing.
@@ -34,11 +35,10 @@ holds a voice and whose jaw moves, between them 34 fighters):
   others have a second of those before the words. How periodic the fighter's shouts are, which hold nothing but the
   voice, says what its voice is like (0.8 for most, 0.6 for Gigas, who roars): a stretch that is far from that is none
   (OWN_VOICE). It halves the time a mouth moves where Tekken 7's stands still, and goes with TTT2's jaws as well.
-* The lips. The lower lip goes with the jaw (face.JAW_SHARES) and rolls with it, the upper lip rises a little and shows
-  the teeth, the corners come in: by the degree of the jaw's turn as in TTT2's own (UPPER_LIP, CORNERS). Beyond that a
-  mouth is spread for e and i and round for o and u: the largest part of what TTT2's lips do beside the jaw is just
-  that (SPREAD, its first principal component), and it follows how much of the sound lies between 1600 and 4000 Hz
-  (r = 0.26: a hint of the vowels, not their reading).
+* The lips go with the jaw as TTT2's own do, on this fighter's face (lips.py). Beyond that a mouth is spread for e and
+  i and round for o and u: the largest part of what TTT2's lips do beside the jaw is just that (SPREAD, its first
+  principal component; Tekken 7's own faces' is the same), and it follows how much of the sound lies between 1600 and
+  4000 Hz (r = 0.26: a hint of the vowels, not their reading).
 
 Written for this project from the games' data (no third-party code).
 """
@@ -47,11 +47,12 @@ import struct
 
 import numpy as np
 
-from . import face, skeleton
+from . import face, lips, skeleton
 from ..ttt2 import animation, dsp, motbin, motion
 from ..ttt2.nus3bank import Bank
 
 FPS = 60
+turns = animation.turns
 # --- the poses' rows ---------------------------------------------------------------------------------------------
 STREAM = 0x8300                 # a line of a streamed bank: 0x0D000000 | tone of rm_Dst, 0x0D001000 | tone of rm_Dwi
 SAY = (0x82F9, 0x82FA)          # a voice: 0x0E003000 | tone of se_Dwi, 0x02000000 | shout (0x82FA: without its face)
@@ -98,15 +99,11 @@ LEVELLED, AROUND = 0.5, 25      # how far a softer phrase is brought up to the l
 SOFTEST = 0.15                  # many frames counts, a phrase below this share of it no further)
 FALL, SMOOTH = 5, 7             # frames in which the opening falls to 1/e, and over which it is smoothed
 GATE = 0.12                     # openings below this share of WIDE are a shut mouth
-WIDE = 10.0                     # degrees the jaw opens at TOP (TTT2's own at their widest: 6.9, 9.6, 13.4 by quarters)
-LIP_REACH = 83.3                # mm from the jaw's joint to the lower lip in TTT2's fighters: UPPER_LIP, CORNERS and
-                                # SPREAD are of a face this large
-ROLL = 0.9                      # the lower lip turns by this share of the jaw's turn (TTT2's own 1.1)
-# mm a joint moves by each degree of the jaw (x: away from the middle, y: up, z: forward; TTT2's own, least squares, but
-# the upper lip rises a little more than theirs, 0.35 for 0.25: the added fighters' teeth show as theirs do with that)
-UPPER_LIP = {'M_LipU_Joint': (0.0, 0.35, 0.06), 'L_LipU_Joint': (0.08, 0.22, -0.15)}
-CORNERS = {'L_LipE_Joint': (-0.16, 0.0, 0.0)}
-# mm a joint moves as the lips spread by one (its standard deviation in a line; rounded: the other way)
+WIDE = 8.5                      # degrees the jaw opens at TOP. Nine tenths of the time a mouth moves it is open less
+                                # far than 6.5 degrees in the middle line of TTT2's and of Tekken 7's own faces, 7.2 with
+                                # this
+# mm a joint moves as the lips spread by one (its standard deviation in a line; rounded: the other way), x: away from the
+# middle, y: up, z: forward, in a face of lips.LIP_REACH
 SPREAD = {'M_LipU_Joint': (0.0, 0.3, -0.8), 'L_LipU_Joint': (0.9, 0.7, -1.0), 'M_LipD_Joint': (0.0, 0.0, -1.1),
           'L_LipD_Joint': (0.6, 0.1, -1.3), 'L_LipE_Joint': (1.3, 1.0, -2.0)}
 MOST_SPREAD = 1.5
@@ -128,17 +125,6 @@ class Track:
                 raise ValueError('%s is no face joint' % name)
             if t.shape != (self.frames, 3) or R.shape != (self.frames, 3, 3):
                 raise ValueError('%s: %d frames wanted, not %s and %s' % (name, self.frames, t.shape, R.shape))
-
-
-def turns(vectors):
-    """The rotation matrices (frames, 3, 3) of rotation vectors (frames, 3), in radians."""
-    v = np.asarray(vectors, np.float64)
-    angle = np.linalg.norm(v, axis=1)
-    k = np.zeros((len(v), 3, 3))
-    k[:, 0, 1], k[:, 0, 2], k[:, 1, 2] = -v[:, 2], v[:, 1], -v[:, 0]
-    k -= np.swapaxes(k, 1, 2)
-    return (np.eye(3) + np.sinc(angle / np.pi)[:, None, None] * k +
-            (0.5 * np.sinc(angle / (2 * np.pi)) ** 2)[:, None, None] * (k @ k))
 
 
 def _vectors(R):
@@ -371,39 +357,37 @@ def _mirrored(table):
     return out
 
 
-def mouth(opened, spread, library):
+def fitted(model, skel, moveset):
+    """The lips.Fit of a fighter's face (model: its finished one, nud.read's or NUD bytes; skel: bone.read's) at the rest
+    its moveset's expression library has."""
+    library = face.library(moveset)
+    return lips.AS_THEIRS if library is None else lips.measure(
+        model, skel, {name: library[NEUTRAL, 2 * k] for k, name in enumerate(skeleton.FACE)})
+
+
+def mouth(opened, spread, library, fit=lips.AS_THEIRS):
     """The Track of a mouth that opens and spreads as opening() says, on the face whose rest is library's frame
-    NEUTRAL (face animation values)."""
+    NEUTRAL (face animation values). fit: how its lips go with the jaw (lips.measure)."""
     last = np.flatnonzero((opened > 0) | (np.abs(spread) > 1e-3))
     frames = int(last[-1]) + 1 if len(last) else 0
     opened, spread = opened[:frames], spread[:frames]
     channel = {name: 2 * k for k, name in enumerate(skeleton.FACE)}
     rest = {name: np.asarray(library[NEUTRAL, channel[name]], np.float64) for name in MOUTH}
     degrees = WIDE * opened
-    axis = np.array([1.0, 0.0, 0.0])                    # (the head's left: the jaw goes down)
-    turned = {share: turns(np.radians(share * degrees)[:, None] * axis) for share in (1.0, ROLL)}
-    size = float(np.linalg.norm(rest['M_LipD_Joint'] - rest['Jaw_Joint'])) / LIP_REACH
-    joints = {}
-    by_jaw, by_spread = _mirrored({**UPPER_LIP, **CORNERS}), _mirrored(SPREAD)
-    for name in MOUTH:
-        if name != 'Jaw_Joint' and name not in face.JAW_SHARES and name not in by_jaw and name not in by_spread:
-            continue
-        t = np.repeat(rest[name][None], frames, 0)
-        if name in face.JAW_SHARES:
-            t += face.JAW_SHARES[name] * ((turned[1.0] - np.eye(3)) @ (rest[name] - rest['Jaw_Joint']))
-        t += size * (degrees[:, None] * by_jaw.get(name, np.zeros(3)) + spread[:, None] * by_spread.get(name,
-                                                                                                     np.zeros(3)))
-        R = np.repeat(animation.local_rotation(library[NEUTRAL, channel[name] + 1])[None], frames, 0)
-        if name == 'Jaw_Joint' or 'LipD' in name:
-            R = turned[1.0 if name == 'Jaw_Joint' else ROLL] @ R
-        joints[name] = (t, R)
+    scale, by_spread, joints = lips.size(rest), _mirrored(SPREAD), {}
+    jaw = np.zeros((frames, 3))
+    jaw[:, 0] = degrees                                 # (about the head's left: it goes down)
+    for name, (t, r) in dict(lips.moves(degrees, fit), Jaw_Joint=(np.zeros((frames, 3)), jaw)).items():
+        there = t + spread[:, None] * by_spread.get(name, np.zeros(3))
+        joints[name] = rest[name] + scale * there, \
+            turns(np.radians(r)) @ animation.local_rotation(library[NEUTRAL, channel[name] + 1])
     return Track(frames, joints)
 
 
-def made(sounds, library, voice_is=USUAL_VOICE):
+def made(sounds, library, voice_is=USUAL_VOICE, fit=lips.AS_THEIRS):
     """The Track of the mouth that says sounds [(the frame it starts on, int16 (channels, samples), rate)] (two lines at
     once: the wider open mouth of both), on the face of the expression library `library` (its values). voice_is:
-    usual_voice of the fighter."""
+    usual_voice of the fighter; fit: mouth()'s."""
     parts = []
     for at, audio, rate in sounds:
         o, s = opening(audio, rate, voice_is)
@@ -414,7 +398,7 @@ def made(sounds, library, voice_is=USUAL_VOICE):
     for o, s in parts:
         wider = o > opened[:len(o)]
         opened[:len(o)][wider], spread[:len(s)][wider] = o[wider], s[wider]
-    return mouth(opened, spread, library)
+    return mouth(opened, spread, library, fit)
 
 
 def decoded(data):
@@ -501,7 +485,7 @@ def poses(m, shouts=()):
     return out
 
 
-def _shouted_lines(m, moveset, shouts, tones, library, voice_is):
+def _shouted_lines(m, moveset, shouts, tones, library, voice_is, fit):
     """The moveset with a face for each shout that is a line (the module notes): one said without a face where none is
     played, whose rows then say it with it, and a whistled one -> (moveset, {its tone: k} (stats' voice_faces))."""
     still, out = _shouted(m, shouts, True), bytearray(moveset)
@@ -513,7 +497,7 @@ def _shouted_lines(m, moveset, shouts, tones, library, voice_is):
         opened, spread = opening(*sound, voice_is)
         whistled = len(opened) >= WHISTLED[0] * FPS and np.mean(opened > 0) < WHISTLED[1]
         if n in still or whistled:
-            track = mouth(opened * (not whistled), spread * (not whistled), library)
+            track = mouth(opened * (not whistled), spread * (not whistled), library, fit)
             mouths[shouts[n]] = encode(track, None, library, track.frames + SETTLE)
     if not mouths:
         return moveset, {}
@@ -556,7 +540,8 @@ def _shouted(m, shouts, still):
     return out
 
 
-def talking(moveset, pack, tones, said=None, faces=None, shouts=(), select=None, log=None, wordless=()):
+def talking(moveset, pack, tones, said=None, faces=None, shouts=(), select=None, log=None, wordless=(),
+            fit=lips.AS_THEIRS):
     """The finished moveset (motbin bytes) and motion pack with a face animation for each line the fighter says ->
     (moveset, pack, stats). To run after face.retarget; nothing but the poses' face rows, the pack's face animations and
     (for a select line) the moveset's changes.
@@ -566,6 +551,7 @@ def talking(moveset, pack, tones, said=None, faces=None, shouts=(), select=None,
     of its select animation, the left side's and the right side's (voice.append_select), None without one.
     wordless: names of clips that hold nobody's voice, only blows, steps or breath that sound like one (the mouth stays
     shut); a fighter of Tekken 7's (faces None) has its shouts that are lines looked for as well (_shouted).
+    fit: how the lips of a mouth made from the sound go with the jaw on its face (fitted).
     faces: where its lines' own faces come from (tekken8/faces.py), None: every track is made from the sound. It has
         line_track(clip name, audio int16 (channels, samples), rate) -> Track or None (none of its own that fits)
         select_tracks() -> {'l' | 'r': Track} ({}: none), the select animation's sides, frame 0 as its line starts
@@ -591,7 +577,7 @@ def talking(moveset, pack, tones, said=None, faces=None, shouts=(), select=None,
             own = faces.line_track(names[sounds[0][1:3]], *sounds[0][3])
             if own is not None:
                 return own, True
-        own = made([(f,) + sound for f, _, _, sound in sounds], library, voice_is)
+        own = made([(f,) + sound for f, _, _, sound in sounds], library, voice_is, fit)
         stats['silent'] += not own.frames
         return own, False
 
@@ -616,14 +602,14 @@ def talking(moveset, pack, tones, said=None, faces=None, shouts=(), select=None,
         items[face.PACK_ITEM] = motion.extend_mota(items[face.PACK_ITEM], new)
         pack, moveset = motion.build_pack(items), bytes(out)
     if faces is None:
-        moveset, lines = _shouted_lines(m, moveset, shouts, tones, library, voice_is)
+        moveset, lines = _shouted_lines(m, moveset, shouts, tones, library, voice_is, fit)
         stats['voice_faces'].update(lines)
     if select is not None:
         own = faces.select_tracks() if faces is not None else {}
         for side, tone in zip('lr', select):
             sound = tones.sound('se_Chr', tone)
             if side not in own and sound is not None:
-                own[side] = made([(0,) + sound], library, voice_is)
+                own[side] = made([(0,) + sound], library, voice_is, fit)
         added = [encode(own[side], None, library, own[side].frames + SETTLE) for side in 'lr' if side in own]
         if added:
             moveset, numbers = face.add_voice_faces(moveset, added)

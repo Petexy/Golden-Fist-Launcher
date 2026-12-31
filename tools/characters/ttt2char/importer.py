@@ -582,7 +582,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         own_faces = _own_faces(source, d, clips, bone.read(bon), movesets, lids, lambda s: log('         ' + s))
     moves, motions, voice_faces = _talking(
         d, moves, motions, banks, chr_tones, vlist, voice_extra, line_clips, lambda s: log('         ' + s), own_faces,
-        voice_extra[-2:] if said_on_select and saved8 is not None else None)
+        voice_extra[-2:] if said_on_select and saved8 is not None else None, (nud, bon))
 
     contents = {'.xml': xml, '.nud': nud, '.nut': nut, '.bon': bon, '.moveset': moves, '.motion': motions}
     contents.update((improved.FOLDER + d.CODE + end, data) for end, data in better.items())
@@ -656,16 +656,19 @@ def _own_faces(source, d, clips, skel, folder, lids, log):
         return None
 
 
-def _talking(d, moves, motions, banks, chr_tones, vlist, voice_extra, line_clips, log, faces=None, select=None):
+def _talking(d, moves, motions, banks, chr_tones, vlist, voice_extra, line_clips, log, faces=None, select=None,
+             face_files=None):
     """(moveset, motion pack, {tone: k} (pack.write's voice_faces)) with a face for each line the fighter says, its mouth
     moving with it (convert/talk.py). banks: its finished sound banks {file name: bytes}, se_Dwi's tones in se_Chr's from
     chr_tones on; vlist, voice_extra: the donor's voice list and the shouts' tones appended to it; line_clips: the clip
-    each line is (voice.build); faces: _own_faces'; select: the two tones of its select animation's line, None without."""
+    each line is (voice.build); faces: _own_faces'; select: the two tones of its select animation's line, None without;
+    face_files: its finished model and skeleton, whose lips are measured (talk.fitted)."""
     tones = talk.Tones({which: banks.get('%s_%s.nus3bank' % (which, d.CODE)) for which in ('se_Chr', 'rm_Dst', 'rm_Dwi')},
                        chr_tones)
     shouts = [tone for mask, tone in vlist if mask & voice.KIAI] + list(voice_extra)
+    fit = {} if face_files is None else {'fit': talk.fitted(face_files[0], bone.read(face_files[1]), moves)}
     moves, motions, stats = talk.talking(moves, motions, tones, said=line_clips, faces=faces, shouts=shouts, select=select,
-                                         log=log, wordless=getattr(d, 'WORDLESS', ()))
+                                         log=log, wordless=getattr(d, 'WORDLESS', ()), **fit)
     return moves, motions, stats['voice_faces']
 
 

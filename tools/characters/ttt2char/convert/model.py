@@ -2143,11 +2143,17 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 scalp = scalp_colour() if name in scalps else None
                 if scalp is not None:
                     rgb = occlusion.hide(rgb, scalps[name], scalp)
+                shown = [p for p in prims if p['material'] == name]
+                lip = mouths.inner_lips(shown, [weight_maps[p['part']] for p in shown], skel['names'])
+                if lip is not None:
+                    rgb = occlusion.hide(rgb, lip, srgb_to_linear(mouths.INNER_LIP))
             elif kind == 'eye' and painted(eff):
                 iris[name] = eyes.iris_width(eff, source.game)
                 rgb = eyes.stored(rgb, source.game, iris[name], iris_tint.get(name))
             elif kind == 'mouth':                # TTT2's own mouths' brightness (mouths.py)
-                rgb = mouths.stored(rgb, mouths.kind(name, mat_paths))
+                shown = [p for p in prims if p['material'] == name]
+                rgb = mouths.stored(rgb, mouths.kind(name, mat_paths), mouths.surface(
+                    shown, [weight_maps[p['part']] for p in shown], skel['names']) if shown else None)
             elif kind == 'shade':
                 from ..tekken8 import bake as bake8
                 al = eyes.shade(al, max([bake8.iris_glow(materials.effective(mat_paths[p['material']], colours))

@@ -3404,8 +3404,15 @@ nowhere is not used. In a line the eyes and their lids stay the donor's, whose
 pose turns the head; in the select animation they are Tekken 8's too. Tekken
 7's lines, and those of Tekken 8 without a face that fits, get a track made
 from the sound as the finished bank holds it: the jaw follows the voice's
-strength between 500 and 1600 Hz, the lips go with the jaw as in TTT2's own
-faces. The clips hold steps, cloth and blows too, and some nothing else: only
+strength between 500 and 1600 Hz, and the lips go with the jaw as in TTT2's own
+talking faces (`convert/lips.py`): the middle of the lower lip a little more
+than the jaw, its sides less and rolled inwards, which makes it a curve, the
+corners late and by a third. They went by the shares that correct a scream for
+another jaw (all of the lower lip 0.9, the corners 0.6) and the mouth was a
+wide square, on TTT2's own faces too. How far a face's corners go depends on
+where they rest, in both games: so the opening is looked at from the front on
+the finished model, and three corrections are found with which it has the shape
+TTT2's have. The clips hold steps, cloth and blows too, and some nothing else: only
 what is as periodic as the fighter's own shouts are counts as a voice, else the
 mouth stays shut. A few blows sound like a voice all the same: the clips in
 which nobody speaks are named in the fighter's definition (`WORDLESS`). Jun and
@@ -3964,7 +3971,17 @@ over it thinner); Tekken 8's shadow over the eye is TTT2's own such layer; its
 eyebrows, a hundred strips of strands, are painted on a sheet of the skin
 half a millimetre over it, as TTT2's are, and its lashes made as wide as
 TTT2's (a definition's `lash_strength`: how dark), those under the eye
-lighter; teeth and mouths take TTT2's brightness. TTT2's face animations,
+lighter; teeth and mouths take TTT2's brightness, and where one texture holds
+both (Tekken 8, Noctis) teeth, tongue, gums and cheeks each do, by what the
+mesh shows of them: a gum is the flesh within 7 mm of a tooth that looks the
+way the tooth looks, as pale as TTT2's beside it and fading from there, and
+what faces the teeth is cheek (`mouths._gums`; as dark as the cheeks, gums were
+black triangles between the teeth); the lips' inner side, a part of the face's
+skin, is drawn as dark as TTT2 paints it (`mouths.inner_lips`; in Tekken 8 it
+has the skin's own colour). Without this a lamp behind the head, whose light
+goes through the skin, made a large red or white wedge in the corner of an open
+mouth; a strong one still shows there, as it does in TTT2's own mouths.
+TTT2's face animations,
 which are the donor's, set the face joints' absolute places and turns: each
 is moved for the fighter's own joints (the eye's and the lids' stand at its
 eyeball's centre), the lower lip goes with its own jaw joint, and the lids
