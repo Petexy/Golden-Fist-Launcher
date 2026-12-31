@@ -102,6 +102,28 @@ class Tekken7Source:
         from .tekken7.uasset import load
         return Texture2D(load(self.paks, path)).decode()
 
+    UI = '/Game/UI_Common/Texture2D/ReplaceImages'
+
+    def panels(self, d):
+        """The object paths of the fighter's panels: the pictures by several artists a player of Tekken 7 chooses from
+        for the VS screen (`VS_CH_L_<CODE>_<set>`: 764 x 784), the usual one (`.._DEF`) first, then by name."""
+        from .tekken7.pak import Paks
+        start = Paks.object_to_file('%s/VS_CH_L/VS_CH_L_%s_' % (self.UI, d.TEKKEN7_CODE), '').lower()
+        names = sorted(k[len(start):-len('.uasset')] for k in self.paks.index if k.startswith(start) and
+                       k.endswith('.uasset'))
+        return ['%s/VS_CH_L/VS_CH_L_%s_%s' % (self.UI, d.TEKKEN7_CODE.upper(), name.upper())
+                for name in sorted(names, key=lambda name: ('_def' not in name, name))]
+
+    def piece_pictures(self, d):
+        """{'hed', 'upb', 'lob': the object path of Tekken 7's item picture of the fighter's own head, top or bottom
+        (120 x 120, cut out)}, those it has. (An outfit in one piece has only a small one of all of it: none here.)"""
+        out = {}
+        for piece, names in (('hed', ('HAR_1P',)), ('upb', ('BDU_1P', 'BDU_1P_CUS')), ('lob', ('BDL_1P', 'BDL_1P_CUS'))):
+            code = d.TEKKEN7_CODE.upper()
+            paths = ['%s/CUS_ITEM/%s/CUS_ITEM_%s_%s' % (self.UI, code, code, name) for name in names]
+            out.update((piece, path) for path in paths[::-1] if self.paks.find(path) is not None)
+        return out
+
     def clips(self, d):
         from .convert import voice
         return voice.Clips(self.paks, d.TEKKEN7_CODE, d.VOICE_PREFIX)
@@ -226,6 +248,24 @@ class Tekken8Source:
     def picture(self, path):
         from .tekken8 import texture
         return texture.Texture2D(self.store, path).decode()
+
+    UI = '/Game/UI/Rep_Texture'
+
+    def panels(self, d):
+        """The object paths of the fighter's panels: the pictures by several artists a player of Tekken 8 chooses from
+        for the VS screen (`T_UI_Makuai_Character_L_<code>`, the usual one, and `.._<code>_<set>`: 1800 x 2560), the
+        usual one first, then by name."""
+        name = 'T_UI_Makuai_Character_L_%s' % d.TEKKEN8_CODE
+        found = (os.path.splitext(p)[0].rsplit('/', 1)[-1] for p in
+                 self.store.find('%s/Makuai_Character_L/%s' % (self.UI, name)) if p.endswith('.uasset'))
+        return ['%s/Makuai_Character_L/%s' % (self.UI, f) for f in sorted(found, key=lambda f: (f != name, f))
+                if f == name or f.startswith(name + '_')]
+
+    def piece_pictures(self, d):
+        """{'hed': the object path of Tekken 8's item picture of the fighter's own hair, worn (232 x 232 or 364 x 364,
+        cut out)} if there is one (of its costume it only has one small picture of all of it)."""
+        path = '%s/CUS_CH_Item/%s/T_UI_CUS_CH_item_%s_har_1p' % ((self.UI,) + (d.TEKKEN8_CODE,) * 2)
+        return {'hed': path} if self.store.exists(path) else {}
 
     def clips(self, d):
         from .tekken8 import voice

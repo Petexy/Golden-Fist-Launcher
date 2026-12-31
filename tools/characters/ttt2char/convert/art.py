@@ -9,7 +9,9 @@ TTT2 shows a fighter's pictures in three ways, all by its UI position (its row i
 * the big portraits (356x612, frame and all): container 6ccdfc60 (data003) for the select screen, two per UI
   position (player 1 red, player 2 blue, mirrored), gets the added fighter's two after the 118; the loading and VS
   screens load the same pictures as single textures by keys from tables, for which the pack has its own
-  (`art/portrait_*.nut`, also the other frame kinds).
+  (`art/portrait_*.nut`), and those a player can choose instead in CUSTOMIZE mode, the character panels
+  (`art/panel_*.nut`: panel_files). That mode also shows a picture of each of the fighter's own pieces of clothing
+  (`art/items.nut`: item_files).
 * (in fights) textures of a NUT by id: not done here yet.
 
 Each picture is made the same way: the pictures every fighter has at that place give the frame (pixels all of
@@ -44,6 +46,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import numpy as np
 from PIL import Image, ImageFilter
 
+from ..tekken7.pak import EncryptedError
 from ..tekken7.texture import Texture2D
 from ..tekken7.uasset import load
 from ..pack import place
@@ -87,9 +90,28 @@ PORTRAITS = 0x6CCDFC60            # the big portraits' container (data003): coun
 PORTRAIT_SIZE = (356, 612)
 # The loading and VS screens' portraits: key tables of the title (roster.cpp kKeyTables): the pack's file for
 # each, and the fighter's pictures of that kind in Paul's row of the table (UI position 0) to make it like.
-PORTRAIT_FILES = [('art/portrait_1p.nut', 0x10529004, False), ('art/portrait_2p.nut', 0x10529008, True),
-                  ('art/portrait_mono.nut', 0x105291DC, False), ('art/portrait_green.nut', 0x105293B4, False),
-                  ('art/portrait_green2.nut', 0x1052958C, False)]
+PORTRAIT_FILES = [('art/portrait_1p.nut', 0x10529004, False), ('art/portrait_2p.nut', 0x10529008, True)]
+# The portraits a player can choose instead in CUSTOMIZE mode, the character panels (runtime
+# title/customize_pictures.h): pictures by other artists in a green frame, made like those of the title's table
+# PANEL_TABLE. The port shows art/panel_1.nut .. art/panel_<n>.nut in this order, up to PANELS.
+PANEL_FILE = 'art/panel_%d.nut'
+PANEL_TABLE = 0x105293B4
+PANELS = 8
+# Both source games name a panel by its artist or set. Of a fighter with more than PANELS the ones both games have
+# for nearly everybody come first (the title's own ink drawings and paintings are by the same people), then the rest.
+PANEL_FIRST = ('FUJ', 'JUN', 'YAM', 'JBS')
+PANEL_SHOWN = 0.35          # a panel's window: the pixels where at least this much of a picture shows (edge_fade)
+PANEL_SOLID = 0.35          # a row or column of an artist's picture is opaque from this alpha (its strongest pixels')
+PANEL_LOOK = 0.35           # this much of its opaque part, from the top, says where the fighter's head and chest are
+# CUSTOMIZE mode's item pictures: the title's containers and their lists (`<Info Index="n" Name="<label>"/>`) by
+# select id, and the pack's pictures of the fighter's own pieces, each numbered like the one it replaces.
+ITEM_PICTURES, ITEM_LISTS = 0x10046124, 0x10046018
+ITEM_FILE = 'art/items.nut'
+ITEM_INFO = re.compile(r'<Info Index="(\d+)" Name="([^"]*)"')
+# the pieces' pictures without one of the source game's: the head from the bust, the halves from the costume
+# chooser's picture (the part of its height), as the title's show them
+FACE_ITEM = (0.50, 0.54, 0.25, 'bust')
+ITEM_HALVES = {'upb': (0.02, 0.52), 'lob': (0.45, 1.0)}
 # The fights' HUD: its texture container (data003) has per UI position a name (40 pixels tall) and two faces (140 x
 # 140, player 1's and player 2's, mirrored), at numbers from a table of the title (roster.cpp kHudPaul: Paul's
 # 30, 105, 164; the faces are 59 apart). The fighter's three go after the container's own, in that order.
@@ -1325,6 +1347,146 @@ def portrait_files(sources, archives, rpx):
     return files
 
 
+def panel_view(picture, w, h, window=None, middle=None):
+    """An artist's picture (H, W, 4 floats, the fighter on nothing or on a picture of its own) as a w x h panel shows
+    it: its opaque part as tall as the panel's window (x0, y0, x1, y1: what its frame leaves; None: all of it), and of
+    its width the part about `middle` (pixels), left out: where the drawing is busiest, the middle (median) of its
+    edges' strength by column in its upper PANEL_LOOK, where the fighter's head and chest are. Moved so that the window
+    stays inside the picture."""
+    x0, y0, x1, y1 = window or (0, 0, w, h)
+    out = np.zeros((h, w, 4), np.float32)
+    alpha = np.sort(picture[..., 3], 1)[:, -max(1, picture.shape[1] // 8):].mean(1)      # (each row's strongest)
+    rows = np.nonzero(alpha > PANEL_SOLID)[0]
+    if not len(rows):
+        return out
+    top, bottom = rows[0], rows[-1] + 1
+    scale = (y1 - y0) / (bottom - top)
+    if middle is None:
+        look = picture[top:top + max(2, round(PANEL_LOOK * (bottom - top)))]
+        light = look[..., :3].mean(-1) * look[..., 3]
+        busy = np.abs(np.diff(light, axis=0)).sum(0).cumsum()
+        middle = float(np.searchsorted(busy, busy[-1] / 2)) if busy[-1] > 0 else picture.shape[1] / 2
+    solid = np.nonzero(np.sort(picture[top:bottom, :, 3], 0)[-max(1, (bottom - top) // 8):].mean(0) > PANEL_SOLID)[0]
+    left, right = (solid[0], solid[-1] + 1) if len(solid) else (0, picture.shape[1])
+    half = (x1 - x0) / scale / 2
+    middle = min(max(middle, left + half), right - half) if right - left > 2 * half else (left + right) / 2
+    scaled = _resized(_premultiplied_channels(picture), max(1, round(picture.shape[1] * scale)),
+                      max(1, round(picture.shape[0] * scale)))
+    x, y = round(middle * scale - (x0 + x1) / 2), round(top * scale - y0)    # the panel's corner in `scaled`
+    sx0, sy0, sx1, sy1 = max(x, 0), max(y, 0), min(x + w, scaled.shape[1]), min(y + h, scaled.shape[0])
+    if sx1 > sx0 and sy1 > sy0:
+        out[sy0 - y:sy1 - y, sx0 - x:sx1 - x] = scaled[sy0:sy1, sx0:sx1]
+    return out
+
+
+def readable(source, path, log=None):
+    """A picture there may be none of without harm (floats): None, and a line in the log, when it cannot be read."""
+    try:
+        return _float(source.picture(path))
+    except (EncryptedError, KeyError, ValueError, NotImplementedError, OSError) as error:
+        if log:
+            log('WARNING: the picture %s could not be read (%s): left out' % (path.rsplit('/', 1)[-1], error))
+        return None
+
+
+def panel_paths(paths):
+    """The fighter's panels to make, in the order they are listed: `paths` (its source's: the usual one first) with
+    PANEL_FIRST's before the others, at most PANELS."""
+    def rank(path):
+        name = path.rsplit('_', 1)[-1].upper()
+        return PANEL_FIRST.index(name) if name in PANEL_FIRST else len(PANEL_FIRST)
+    return (paths[:1] + sorted(paths[1:], key=rank))[:PANELS]
+
+
+def panel_files(source, archives, rpx, d, log=None):
+    """The fighter's character panels (PANEL_FILE): the pictures its own game lets a player choose from for the VS
+    screen, in the title's green frame; its bust alone when that game has no others. -> {file name: bytes}."""
+    source = picture_source(source)
+    keys = [rpx.u32(PANEL_TABLE + 8 * u) for u in range(UI_ROWS)]
+    textures = [nut.read(archives.read(k))['textures'][0] for k in keys if k and archives.has(k)]
+    if not textures:
+        return {}
+    like = textures[0]
+    w, h = like['w'], like['h']
+    pics = np.stack([_float(nut.decode(t)) for t in textures if (t['w'], t['h']) == (w, h)])
+    fade, base = edge_fade(pics), compose_base(pics)
+    rows, columns = (np.nonzero(fade.max(axis) > PANEL_SHOWN)[0] for axis in (1, 0))
+    window = (columns[0], rows[0], columns[-1] + 1, rows[-1] + 1)
+    usual, face = d.ART['bust']
+    files = {}
+    for path in panel_paths((source.panels(d) if hasattr(source, 'panels') else []) or [usual]):
+        picture = readable(source, path, log)
+        if picture is None:
+            continue
+        files[PANEL_FILE % (len(files) + 1)] = nut.write([like_texture(like, compose(
+            pics, panel_view(picture, w, h, window, face[0] if path == usual else None), fade, base=base))])
+    if log:
+        log('%d character panels for CUSTOMIZE mode' % len(files))
+    return files
+
+
+def item_files(source, archives, rpx, d, fighter, log=None):
+    """The item pictures of the fighter's own head, top and bottom (ITEM_FILE), in place of those of the title's
+    fighter `fighter` (the select id its shop list is of), whose default pieces stand for its own in CUSTOMIZE mode:
+    its own game's pictures of them, or cut from its bust and its costume chooser's picture, on the grey those have.
+    -> {file name: bytes}, {} when the title has no such pictures."""
+    source = picture_source(source)
+    keys = [rpx.u32(table + 4 * fighter) for table in (ITEM_PICTURES, ITEM_LISTS)]
+    if not all(archives.has(k) for k in keys):
+        return {}
+    theirs = nut.read(archives.read(keys[0]))['textures']
+    numbers = {}
+    for number, label in ITEM_INFO.findall(archives.read(keys[1]).decode('utf-8-sig')):
+        code, _, rest = label.partition('_')
+        if rest in tuple('%s_%s_1p' % (code, piece) for piece in ('hed', 'upb', 'lob')) and int(number) < len(theirs):
+            numbers[rest[len(code) + 1:len(code) + 4]] = int(number)
+    own = source.piece_pictures(d) if hasattr(source, 'piece_pictures') else {}
+    out = []
+    for piece, number in sorted(numbers.items(), key=lambda item: item[1]):
+        like = theirs[number]
+        w, h = like['w'], like['h']
+        picture = readable(source, own[piece], log) if piece in own else None
+        if picture is not None:
+            picture = _resize(picture, w, h)
+        elif piece == 'hed':
+            picture = Sources(source, d).framed(FACE_ITEM, w, h)
+        else:
+            picture = costume_half(source, d, ITEM_HALVES[piece], w, h)
+        if picture is None:
+            continue
+        ground = _float(nut.decode(like))
+        corners = np.stack([ground[y, x] for y in (0, -1) for x in (0, -1)])
+        out.append(dict(like_texture(like, _over(picture, np.broadcast_to(np.median(corners, 0), ground.shape))),
+                        gidx=number, ext=None))
+    if log:
+        log('%d item pictures of its own outfit for CUSTOMIZE mode' % len(out))
+    return {ITEM_FILE: nut.write(out)} if out else {}
+
+
+def customize_files(source, archives, rpx, d, fighter, log=None):
+    """What CUSTOMIZE mode shows of a fighter that can be entered with: its panels (panel_files) and its own pieces'
+    item pictures (item_files; fighter: the title's fighter its shop list is of). -> {file name: bytes}."""
+    return dict(panel_files(source, archives, rpx, d, log), **item_files(source, archives, rpx, d, fighter, log))
+
+
+def costume_half(source, d, part, w, h):
+    """The part (top, bottom: of its height) of the fighter in its costume picture as a w x h item picture: that part
+    as tall as the picture, the fighter's middle in the middle. None without a costume picture."""
+    fighter = costume_cut(source, d)
+    if fighter is None:
+        return None
+    y0, y1 = round(part[0] * fighter.shape[0]), round(part[1] * fighter.shape[0])
+    piece = fighter[y0:y1]
+    weight = piece[..., 3].sum(0)
+    middle = float((np.arange(len(weight)) + 0.5) @ weight / max(weight.sum(), 1e-6))
+    width = (y1 - y0) * w / h
+    x0, wide = round(middle - width / 2), round(width)
+    room = np.zeros((y1 - y0, wide, 4), np.float32)
+    a, b = max(0, x0), min(piece.shape[1], x0 + wide)
+    room[:, a - x0:b - x0] = piece[:, a:b]
+    return _resize(room, w, h)
+
+
 CUT_TRANSPARENT = 0.01      # a costume picture with more than this share of pixels under half alpha has its
                             # background transparent (Tekken 8's); Tekken 7's are opaque (alpha 242 at the least)
 CUT_ALPHA = 8               # ... and its fighter is where alpha is at least this (of 255)
@@ -1382,10 +1544,10 @@ def costume_room(pics):
     return out
 
 
-def costume_previews(source, archives, rpx, d, slot):
-    """The chooser's container for the fighter: one picture, its costume (NTP3 bytes), or None. source: its
-    picture source (or Tekken 7's paks). The definition's ART 'costume' is the picture's path, or (path, (x0, y0, x1,
-    y1)): the part of it (pixels) the fighter is cut from (a wide artwork: Azazel has no picture standing)."""
+def costume_cut(source, d):
+    """The fighter alone (cut_out) from its costume picture, or None. The definition's ART 'costume' is the picture's
+    path, or (path, (x0, y0, x1, y1)): the part of it (pixels) the fighter is cut from (a wide artwork: Azazel has no
+    picture standing)."""
     path = d.ART.get('costume') if hasattr(d, 'ART') else None
     path, box = path if isinstance(path, tuple) else (path, None)
     if not path:
@@ -1394,7 +1556,13 @@ def costume_previews(source, archives, rpx, d, slot):
     if box is not None:
         x0, y0, x1, y1 = box
         picture = picture[y0:y1, x0:x1]
-    fighter = cut_out(picture)
+    return cut_out(picture)
+
+
+def costume_previews(source, archives, rpx, d, slot):
+    """The chooser's container for the fighter: one picture, its costume (NTP3 bytes), or None. source: its
+    picture source (or Tekken 7's paks)."""
+    fighter = costume_cut(source, d)
     if fighter is None:
         return None
     textures = []

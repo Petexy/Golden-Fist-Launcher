@@ -3668,6 +3668,30 @@ read in bounds, names, prices, owned and unlocked items are that fighter's
 panel lists the five slots of the added fighter's own file only (its
 costumes are whole bodies, not records), and the mode's save writes that
 file, with the slot's picture.
+**Its panels and its own pieces' pictures there.** The PANEL category lists
+the portraits a player can choose for the loading and VS screens, the usual
+one first: up to eight more per fighter ("variants" 1 to 8, their texture
+keys in five tables by UI position from `0x10529004` on, the chosen number
+in the record at +3264). The title keeps which of them a player has won as
+bits by select id (63 fighters), so an added fighter had no such category.
+Both source games have the same thing, portraits by several artists for
+their own VS screens, and the importer puts those (Tekken 7's
+`VS_CH_L_<code>_*`, Tekken 8's `Makuai_Character_L_<code>_*`) into the
+title's green frame (`convert/art.py` `panel_files`: `art/panel_1.nut` up to
+`panel_8.nut`; a fighter with one picture only has that one in green). The
+port answers the list's questions for them (`title/customize_pictures.h`;
+`sub_0267EC7C`, `sub_0267ECD0`, `sub_0267EDD0` and their neighbours): all of
+them are there from the start, as nothing in the title gives an added
+fighter's. A pack without the files has the usual one only.
+The item lists' pictures are one container of 128 x 128 textures per title's
+fighter (`0x10046124`, by select id), so "Default Head", "Default Top" and
+"Default Bottom" were drawn as the donor's. The pack's `art/items.nut` has
+the fighter's own three, from its own game's item pictures or cut from its
+costume picture, each with the number of the texture it takes the place of;
+the port lends the joined container's key while the list loads it
+(`sub_02420C94`). The names are the title's own words for every fighter's
+own pieces.
+
 The title's save call has no failure of its own, so a save the disk refuses
 is said on the screen by the port (`framedata::notice`: a box in the title's
 fonts over the picture, the overlay Practice's panels use, in the language

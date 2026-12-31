@@ -645,6 +645,13 @@ target_compile_features(customize_grid_test PRIVATE cxx_std_20)
 target_compile_options(customize_grid_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME customize_grid_test COMMAND customize_grid_test)
 
+# CUSTOMIZE mode's pictures of an added fighter's own things (title/customize_pictures.h); made-up containers.
+add_executable(customize_pictures_test customize_pictures_test.cpp)
+target_include_directories(customize_pictures_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(customize_pictures_test PRIVATE cxx_std_20)
+target_compile_options(customize_pictures_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME customize_pictures_test COMMAND customize_pictures_test)
+
 add_executable(win_pose_test win_pose_test.cpp)
 target_include_directories(win_pose_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
 target_compile_features(win_pose_test PRIVATE cxx_std_20)

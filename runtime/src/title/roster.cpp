@@ -10,6 +10,7 @@
 #include "title/noctis_hitbox.h"
 #include "title/summon_fade.h"
 #include "title/customize_grid.h"
+#include "title/customize_pictures.h"
 #include "title/customize_store.h"
 #include "title/graphics_menu.h"
 #include "title/improved_models.h"
@@ -185,6 +186,8 @@ constexpr const char* kMotionName = ".motion", *kMovesetName = ".moveset", *kMov
 // bi, pi): a part is the pack's key extended by its index; an added fighter's
 // packs are `<code>/parts/<kind>`. In a pack: `parts/<kind>/<index>.<extension>`.
 constexpr const char* kShopFile = "shop.bxml"; // a pack's shop list (convert/wardrobe.py SHOP_FILE)
+constexpr const char* kItemPicturesFile = "art/items.nut"; // its own pieces' item pictures (convert/art.py)
+constexpr uint32_t kItemPictures = 0x10046124; // the item pictures' containers, by select id (sub_02420C94)
 constexpr const char* kPartKinds[] = {"model", "texture", "bone", "mop"};
 
 // A fighter's sound banks (NUS3BANKs, stored raw in the sound archives):
@@ -316,6 +319,9 @@ struct Added {
     std::vector<uint8_t> shop;      // its shop list (the pack's shop.bxml): what CUSTOMIZE mode offers it; empty:
                                     // the mode stays closed for it
     uint32_t shop_fighter = 0;      // the title's fighter the list is of (its rows, item ids and names)
+    uint32_t item_pictures = 0;     // that fighter's item pictures with its own pieces' in them (their entry's
+                                    // key; 0: the pack has none)
+    uint32_t panels = 0;            // its character panels (title/customize_pictures.h)
 };
 std::vector<Added> g_added;
 std::map<uint32_t, int> g_outfit_ids;
@@ -973,6 +979,43 @@ void polish_command_list(vfs::ArchiveEntry& entry, uint32_t key, const Flags& fl
                  polish->titles, polish->counts.left, polish->counts.broken);
 }
 
+// The item pictures CUSTOMIZE mode shows of a pack's fighter: those of the title's fighter its shop list is of,
+// with the pack's pictures of its own outfit's pieces in place of that fighter's (title/customize_pictures.h). An
+// entry named like the pack's file; joined when it is read, its size is the title's.
+void add_item_pictures(const Pack& pack, const std::map<uint32_t, Located>& located,
+                       std::map<uint32_t, vfs::ArchiveEntry>& entries) {
+    const fs::path file = pack.directory / kItemPicturesFile;
+    const uint32_t key = key_of(pack.code + "/" + kItemPicturesFile);
+    entries.erase(key); // (the pack's file by itself is no list of pictures)
+    const auto shop = read_file(pack.directory / kShopFile);
+    const auto of = shop ? customize_grid::shop_fighter(*shop) : std::nullopt;
+    if (!pack_file_size(file) || !of || *of >= 59) return;
+    const uint32_t title_key = load(kItemPictures + 4 * *of);
+    const auto described = describe_entry(located, title_key);
+    if (!described) return;
+    auto make = [from = located.at(title_key).archive, title_key, key, file,
+                 flags = described->flags]() -> std::optional<std::vector<uint8_t>> {
+        auto container = read_title_contents(from, title_key);
+        const auto own = container ? read_file(file) : std::nullopt;
+        if (!own) return std::nullopt;
+        auto joined = customize_pictures::with_own_pictures(*container, *own);
+        if (!joined) {
+            std::fprintf(stderr, "ttt2: warning: %s does not fit the title's item pictures: those are shown\n",
+                         file.string().c_str());
+            joined = std::move(container);
+        }
+        uint8_t raw_flags[8];
+        std::copy(flags.begin(), flags.end(), raw_flags);
+        return archive::store(*joined, key, raw_flags);
+    };
+    if (located.at(title_key).archive == kUpdateArchive) { // (the archive the copy goes to: made once, kept)
+        if (auto stored = make()) entries[key].stored = std::move(*stored);
+        return;
+    }
+    entries[key].size = archive::stored_size(described->size);
+    entries[key].make = std::move(make);
+}
+
 // The pack's files as archive entries, the donor's where the pack has none.
 // Each is stored with the NRCZ flags of the donor's matching entry. Its
 // pictures (`art/`), effects (`alo/`: the title loads a fighter's effect files
@@ -1105,6 +1148,9 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
             }
         }
     }
+    add_item_pictures(pack, located, entries);
+    g_added[slot].item_pictures = entries.count(key_of(pack.code + "/" + kItemPicturesFile)) != 0
+                                      ? key_of(pack.code + "/" + kItemPicturesFile) : 0;
     const size_t count = entries.size();
     if (!vfs::set_archive_entries(kUpdateArchive, std::move(entries))) return false;
     for (const std::string& failed : serve_raw(raw, pack.directory)) {
@@ -1493,10 +1539,9 @@ struct KeyTable {
 constexpr KeyTable kKeyTables[] = {
     {0x10529004, "art/portrait_1p.nut"},    // loading and VS screens, red frame
     {0x10529008, "art/portrait_2p.nut"},    // blue frame
-    {0x105291DC, "art/portrait_mono.nut"},  // black and white (sub_06F033B0's other kinds)
-    {0x105293B4, "art/portrait_green.nut"}, // green frame
-    {0x1052958C, "art/portrait_green2.nut"},
 };
+// (the portraits a player can choose instead, the character panels: title/customize_pictures.h)
+std::string panel_file(uint32_t number) { return "art/panel_" + std::to_string(number) + ".nut"; } // from 1
 // The labels of the select screen's strip (`face_<code>`) by select id: 63
 // records of 20 bytes, the last four empty.
 constexpr uint32_t kProfiles = 0x107B078C, kProfileSize = 20;
@@ -1587,6 +1632,11 @@ void make_swaps(size_t k) {
     for (const KeyTable& t : kKeyTables) {
         if (fs::is_regular_file(added.pack / t.file, ec)) art.swaps.push_back({t.address, be(key_of(added.code + "/" + t.file)), {}});
     }
+    // A panel it does not have: no key, as a title's fighter's (the loading screen shows the usual portrait then).
+    for (uint32_t i = 0; i < customize_pictures::kPanels; ++i) {
+        const uint32_t key = i < added.panels ? key_of(added.code + "/" + panel_file(i + 1)) : 0;
+        art.swaps.push_back({customize_pictures::kPanelPlaces[i].key, be(key), {}});
+    }
 }
 
 // Paul's rows hold the entries of slot k's fighter (k >= 0) or Paul's (-1).
@@ -1617,6 +1667,10 @@ void prepare_art(const Pack& pack, size_t slot, const fs::path& shared) {
     if (!fs::is_directory(pack.directory / "art", ec)) return;
     Art& art = g_art[slot];
     art.on = true;
+    uint32_t& panels = g_added[slot].panels;
+    for (panels = 0; panels < customize_pictures::kPanels; ++panels) {
+        if (!fs::is_regular_file(pack.directory / panel_file(panels + 1), ec)) break;
+    }
     // its row of the strip's labels: Paul's, with its own label (lent to Paul's row, see sub_0294C400)
     art.profile.resize(kProfileSize);
     std::memcpy(art.profile.data(), guest_pointer(kProfiles), kProfileSize);
@@ -3221,8 +3275,6 @@ PPC_FUNC(sub_06ED6740) {
     }
 DONOR_ARGUMENT(sub_0241D69C)
 DONOR_ARGUMENT(sub_0241D840)
-DONOR_ARGUMENT(sub_0267E7A4)
-DONOR_ARGUMENT(sub_0267ED3C)
 #undef DONOR_ARGUMENT
 
 // Functions that read a player's select id (+84) and index such a table: the
@@ -4662,6 +4714,76 @@ PPC_FUNC(sub_026466F0) {
                          g_added[g_custom_subject].code.c_str(), shop.size());
     }
     sub_026466F0_orig(ctx, base);
+}
+
+// The item pictures of the list object r3 (+0: the id sub_02A86B80 gave it, the shop list's fighter's): the
+// container is asked for by a table by that id, which the function copies each time it runs.
+PPC_FUNC(sub_02420C94_orig);
+PPC_FUNC(sub_02420C94) {
+    const Added* subject = g_custom_subject >= 0 ? &g_added[g_custom_subject] : nullptr;
+    if (!subject || subject->item_pictures == 0 || load(ctx.r[3]) != subject->shop_fighter) {
+        sub_02420C94_orig(ctx, base);
+        return;
+    }
+    const uint32_t at = kItemPictures + 4 * subject->shop_fighter, theirs = load(at);
+    store(at, subject->item_pictures);
+    sub_02420C94_orig(ctx, base);
+    store(at, theirs);
+}
+
+// Character panels (title/customize_pictures.h). The title keeps which panels its fighters have got as bits by
+// select id (the unlock manager r3, +5120: 63 fighters x 16) and answers nothing for an id past them, so an added
+// fighter's CUSTOMIZE had no such category. An added fighter has all of its own from the start: the title gives
+// panels for its own fighters only.
+// The added fighter a panel question about fighter `id` is of, or -1: by its own id (the scripts'), or by the id
+// the mode has its lists under (sub_0230FDCC, the equipped panel's place).
+int panels_of(uint32_t id) {
+    if (const int k = slot_of_id(id); k >= 0) return k;
+    return g_custom_subject >= 0 && id == g_added[g_custom_subject].shop_fighter ? g_custom_subject : -1;
+}
+PPC_FUNC(sub_0267EC7C_orig); // how many panels fighter r4 has, the usual picture included
+PPC_FUNC(sub_0267EC7C) {
+    const int k = panels_of(ctx.r[4]);
+    if (k >= 0) ctx.r[3] = 1 + g_added[k].panels;
+    else sub_0267EC7C_orig(ctx, base);
+}
+PPC_FUNC(sub_0267ECD0_orig); // the variant at place r5 of fighter r4's list
+PPC_FUNC(sub_0267ECD0) {
+    const int k = panels_of(ctx.r[4]);
+    if (k >= 0) ctx.r[3] = static_cast<uint32_t>(customize_pictures::panel_at(g_added[k].panels, ctx.r[5]));
+    else sub_0267ECD0_orig(ctx, base);
+}
+PPC_FUNC(sub_0267EDD0_orig); // the place of variant r5 in it
+PPC_FUNC(sub_0267EDD0) {
+    const int k = panels_of(ctx.r[4]);
+    if (k >= 0) ctx.r[3] = static_cast<uint32_t>(customize_pictures::place_of_panel(g_added[k].panels, ctx.r[5]));
+    else sub_0267EDD0_orig(ctx, base);
+}
+PPC_FUNC(sub_0267ED3C_orig); // the number the list names the panel at place r5 by
+PPC_FUNC(sub_0267ED3C) {
+    if (panels_of(ctx.r[4]) >= 0) ctx.r[3] = ctx.r[5];
+    else sub_0267ED3C_orig(ctx, base);
+}
+PPC_FUNC(sub_0267E6FC_orig); // whether the panel at place r5 is new (its mark in the list)
+PPC_FUNC(sub_0267E6FC) {
+    if (panels_of(ctx.r[4]) >= 0) ctx.r[3] = 0;
+    else sub_0267E6FC_orig(ctx, base);
+}
+PPC_FUNC(sub_0267E7A4_orig); // that mark is taken off
+PPC_FUNC(sub_0267E7A4) {
+    if (panels_of(ctx.r[4]) < 0) sub_0267E7A4_orig(ctx, base);
+}
+// The list's pictures (the manager r3 loads all of fighter r4's by the key tables: sub_033D5524 gives an added
+// fighter Paul's rows).
+PPC_FUNC(sub_02391D40_orig);
+PPC_FUNC(sub_02391D40) {
+    const int shown = g_shown, k = panels_of(ctx.r[4]);
+    if (k >= 0) {
+        ctx.r[4] = 0;
+        show_added(k);
+    }
+    sub_02391D40_orig(ctx, base);
+    show_added(shown);
 }
 
 // REGISTER TAG and TOUCH SELECT (CUSTOMIZE mode's two other screens with a character grid) are the title's own
