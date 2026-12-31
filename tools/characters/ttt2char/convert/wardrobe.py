@@ -97,6 +97,9 @@ HUMAN_REACH = 200.0                 # mm a joint may lie from the source's for t
 BODY_SLOTS = (8, 12)                 # the record's slots of the upper-body and the lower-body garment
 WORN_EXTRA = 216                    # extra (OPT) bones a body's skeleton and the parts worn on it may list in all
                                     # (piece_skeleton: 216 loads, 255 and more crash the fight while it loads)
+# The most of them one garment of a donor's wardrobe lists, for the upper and for the lower body (its default costume's
+# aside, which is not offered): Lars's armour and his judo trousers; Jun's shirt with a tie and her hakama
+GARMENT_EXTRA = {'lar': (14, 13), 'jun': (11, 22)}
 NECK_REACH = 45.0                   # mm from the head's rim over which the neck is drawn toward it
 NECK_TUCK = (2.0, 1.5)              # mm the neck's top ring goes up and inward of the rim
 NECK_RING = 1.0                     # mm from the source head's rim within which a vertex is the neck's top ring
@@ -1171,6 +1174,32 @@ def worn_extra(slots, listed, own_extra):
     (own_extra {EquipPos: extra bones}) of the halves its `slots` leave (BODY_SLOTS: an upper-body row is worn with
     the own lower piece)."""
     return listed + sum(own_extra[pos] for slot, (_, pos) in zip(BODY_SLOTS, OWN_PIECES) if slot not in slots)
+
+
+def chain_order(blocks, before, others, source_code, parts):
+    """In which order the chains of a body's extra bones are numbered so that its two garments list the fewest of them
+    (a garment lists every one up to the last it holds: piece_skeleton): as they come, or all of the upper or of the
+    lower garment first. blocks: [(the model's parts that hold it, its bones)] of each chain; before, others: the extra
+    bones numbered before all of them and after; source_code: whose wardrobe (source_of; None: none); parts: the
+    model's. -> ([block number] in order, the extra bones a fight has to load with its own garments and with the
+    heaviest one of the donor's in place of either; () for a body that is not parted)."""
+    tags = [tag[1:] for tag, _ in OWN_PIECES]
+    if source_code is None or not all(any(p.startswith(tag) for p in parts) for tag in tags):
+        return list(range(len(blocks))), ()
+    garments = [[any(p.startswith(tag) for p in held) for held, _ in blocks] for tag in tags]
+    heaviest = GARMENT_EXTRA.get(source_code, (max(x[0] for x in GARMENT_EXTRA.values()),
+                                               max(x[1] for x in GARMENT_EXTRA.values())))
+
+    def listed(order):
+        n, last = before, [0, 0]
+        for i in order:
+            n += blocks[i][1]
+            last = [n if mine[i] else x for x, mine in zip(last, garments)]
+        body, (upper, lower) = n + others, last
+        return body + upper + lower, body + heaviest[0] + lower, body + upper + heaviest[1]
+    orders = [list(range(len(blocks)))] + [sorted(range(len(blocks)), key=lambda i: not mine[i]) for mine in garments]
+    best = min(orders, key=lambda order: listed(order)[0])
+    return best, listed(best)
 
 
 def piece_bones(bon, meshes, links=None):

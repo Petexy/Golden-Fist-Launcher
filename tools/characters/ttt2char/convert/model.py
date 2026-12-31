@@ -51,8 +51,8 @@ from ..tekken7.uasset import export_properties, load
 from ..ttt2 import bone, nud, nut
 from ..ttt2.archive import key_of
 from . import backs, chains as hanging, cloth, cloth_like, colours as colours2p, creases, eyes, fabric, hair7, lashes
-from . import lids, mouths, occlusion, plates, sizes, skeleton, skin, skinmaps, strips, summonfade, tiger, tintblocks
-from . import weapons as weapons_mod
+from . import lids, mouths, occlusion, pendants, plates, sizes, skeleton, skin, skinmaps, strips, summonfade, tiger
+from . import tintblocks, weapons as weapons_mod
 from .covered import hair_under
 from .srgb import hue_turn, linear_to_srgb, srgb_to_linear
 
@@ -1606,6 +1606,24 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     skel = skeleton.build(k['bones'], donor)
     weight_maps = {tag: skeleton.weight_map(k['bones'], skel['names'], lambda i, tag=tag: tag)[0]
                    for tag, _ in worn}
+    dangling = []
+    if source.game == 'tekken7':                 # what else hangs on the costume: pendants, cords, belt ends
+        falling = pendants.joints(paks, k, worn)
+        taken = [b for _, bones, _ in chains for b in bones] + [
+            b for part, root in getattr(d, 'HIDE', None) or () for b in hanging.find(k, part, root)] + [
+            b for c in cloth_chains for b in [c['parent']] + list(c['bones'])]
+        dangling = pendants.find(k, falling, taken)      # (what a cloth hangs from stays: Master Raven's ribbons' ends)
+    if dangling:
+        from . import wardrobe
+        after = sum(len(bones) for _, bones, _ in chains) + weapon_bones(weapons) + (
+            len(t7mesh.SkeletalMesh(load(paks, d.TIGER['mesh'])).skeleton['names']) if getattr(d, 'TIGER', None) else 0)
+        room = cloth.SKELETON - len(skel['names']) - after - sum(
+            len(c['bones']) for c in cloth_chains)
+        dangling, order, left = pendants.placed(k, falling, dangling, cloth_chains, len(skel['opt']), after, room,
+                                                wardrobe.source_of(d))
+        if left:
+            log('  hanging pieces left as they are modelled, for want of bones: %s' % ', '.join(
+                k['bones']['names'][c[0]].split('@')[0] for c in left))
     cloth_springs = None
     if chains:                                   # (what they keep out of: the body without them, in its clothes)
         s0 = k['prims'][0]
@@ -1635,7 +1653,16 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
             for root, heights in laid:
                 log('  %s: laid on the floor in the stance, its joints %s mm high (%d vertices moved)' % (
                     root, ' '.join('%.0f' % h for h in heights), moved))
+    if dangling:                                 # (posed once the cloth is; an Improved model's as the plain one's)
+        dangling_springs, turns, off_them = pendants.pose(k, skel, falling, dangling, weight_maps,
+                                                          cache['hung'] if improved else None)
+        if cache is not None:
+            cache['hung'] = turns
+        skel, made, hung_bones = pendants.append(k, skel, falling, dangling, weight_maps, cloth_chains,
+                                                 parents if cloth_chains else [], order, cloth.OPT_FIRST)
+    elif cloth_chains:
         skel, made = hanging.append_bones(skel, k, [c['bones'] for c in cloth_chains], parents, cloth.OPT_FIRST)
+    if cloth_chains:
         if improved:
             why = cloth_like.give(k, cloths, cloth_chains, cache['surfaces'], log)
             if why:
@@ -1655,6 +1682,12 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
             ', '.join('%s %s' % (skel['names'][b][4:], '/'.join('%.0f' % x for x in size))
                       for b, _, size in cloth_springs['capsules']),
             len(cloth_springs['pairs']), len(cloth_springs['links'])))
+    if dangling:                                 # ... and of what else hangs on the costume
+        cloth_springs = pendants.joined(cloth_springs, pendants.springs(skel, hung_bones, dangling_springs, off_them))
+        names = [k['bones']['names'][c[0]].split('@')[0] for c in dangling]
+        log('  hanging pieces: %s (%d bones, OPT %d..; laid down: %s)' % (
+            ', '.join(names), sum(map(len, dangling)), min(pendants.number(skel, bones[0]) for bones in hung_bones),
+            ', '.join(names[i] for i in sorted({i for i, _, _ in turns})) or 'none'))
     if chains:                                   # ... and the hair's and tails', after the cloth's (a garment of the
                                                  # body lists the extra bones before its own: wardrobe.piece_bones)
         parents = [int(weight_maps[part][k['bones']['parents'][bones[0]]]) for part, bones, _ in chains]
