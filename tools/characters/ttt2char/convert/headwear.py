@@ -1,8 +1,28 @@
-"""Tekken Tag Tournament 2's hats, masks, ears and hairstyles on an added fighter (wardrobe.py's part for the head).
+"""Tekken Tag Tournament 2's hats, masks, ears, hairstyles and hair accessories on an added fighter: wardrobe.py's part
+for the head (slots 0 to 4 of the game's customization).
 
-(being written: see the notes)
-"""
+The title makes these for its own fighters' heads: a hat is one Instance of two Groups, the hat and the fighter's own
+hair cut to go under it; ears and a siren are common models put on the hair by an Offset; a hairstyle is a common model
+on the head's bones with springs of its own, which takes the place of the fighter's hair. An added fighter takes its
+donor's (the women Jun's, the men Lars's), and the two heads differ in shape, hair and hairline. So here:
+
+  HeadMap    carries a point of the donor's head to the same place on the fighter's (measured: most skulls within 1 to
+             2 mm); a head that is not a person's in shape (MAP_ERROR) gets no items at all.
+  hats       are carried so, and the fighter's OWN hair goes under them: pressed towards the skull inside the hat (Hat,
+             under_hat), as it is below the rim, where it still swings. What of its own hangs on the head and would come
+             through the hat is left out (things_left).
+  on the hair (ears, sirens, tiaras): the hair stays, the item sits as high over it as it sat over the donor's (seated).
+  hairstyles lie as far from this skin as from the donor's and nowhere under it (hug, over_skin), start in the fighter's
+             own hair colour (shop_colour), and hide its hair by its mesh's name (hides: the title hides every mesh
+             whose name holds a Hide's ObjectName, the body's too).
+  the scalp  of a Tekken 7 or 8 head is painted in its hair's colour down to the brows: under the title's hairlines a
+             skin is drawn over it (bare_scalp).
+
+With nothing worn on the head nothing changes: the body's files stay as they were, all of this is new items and parts.
+Everything is read from the player's own game by these rules; nothing of it is in the source."""
 import copy
+import hashlib
+import re
 
 import numpy as np
 
@@ -71,7 +91,8 @@ def rays(tris, centre, directions=SPHERE, far=True, beyond=None):
         cos = np.where(size > reach * 1.02, np.sqrt(np.clip(1 - (reach / np.maximum(size, 1e-9)) ** 2, 0, 1)), -1.0)
         for k in range(0, len(t), 2000):
             part = slice(k, k + 2000)
-            near = (mid[part] / np.maximum(size[part], 1e-9)[:, None]).astype(np.float32) @ directions.T.astype(np.float32)
+            near = (mid[part] / np.maximum(size[part], 1e-9)[:, None]).astype(np.float32) @ \
+                directions.T.astype(np.float32)
             i, j = np.nonzero(near >= (cos[part] - 1e-3)[:, None])
             a, b, c = t[part][i, 0], t[part][i, 1], t[part][i, 2]
             d = directions[j]
@@ -102,7 +123,8 @@ def sample(values, directions, count=4):
         there = np.isfinite(got)
         w = w * there
         total = w.sum(1)
-        out[k:k + 2000] = np.where(there.sum(1) * 2 >= count, (np.where(there, got, 0) * w).sum(1) / np.maximum(total, 1e-12),
+        mean = (np.where(there, got, 0) * w).sum(1) / np.maximum(total, 1e-12)
+        out[k:k + 2000] = np.where(there.sum(1) * 2 >= count, mean,
                                    np.nan)
     return out
 
@@ -225,8 +247,8 @@ class HeadMap:
     def __call__(self, points):
         return self.landing(self._plain(points))
 
-    def hug(self, points):
-        """As called, and what lay within CLOSE of the first skull as far from the second."""
+    def hug(self, points, lift=0.0):
+        """As called, and what lay within CLOSE of the first skull as far from the second, plus `lift` (mm)."""
         way, r = polar(points, self.source.centre)
         over = r - sample(self.source.skull, way)
         out = self(points)
@@ -234,8 +256,38 @@ class HeadMap:
         there = sample(self.target.skull, way)
         f = np.clip(1.5 - np.abs(over) / self.CLOSE * 1.5, 0, 1)
         f = np.where(np.isfinite(over) & np.isfinite(there), f, 0)
-        to = there + np.where(over > -0.5, np.maximum(over, self.LEAST), over)
+        to = there + np.where(over > -0.5, np.maximum(over, self.LEAST) + lift, over)
         return self.target.centre + way * np.where(f > 0, r + (to - r) * f, r)[:, None]
+
+
+LIFT = 0.5                          # mm the title's hair is put further out over a scalp with skin drawn on it
+                                    # (SCALP_OUT)
+OVER = 0.25                         # mm its faces stay over the skin
+REACH = 0.2                         # radians round a place where they do not within which its points go out: a face's
+                                    # corners (16 mm; with 11 the corners of the flattest caps' faces stayed)
+PUSHED = 2.5                        # mm they go out at most (an upright face at a lock's root is never over it)
+
+
+def over_skin(tris, skin, centre):
+    """How far the points of a hairstyle (its triangles (n, 3, 3), fitted) have to go out from the head's middle for its
+    faces to stay OVER the skin (`skin`: per direction of the SPHERE, nan where there is none): -> f(points) -> points.
+    The title's flattest caps have faces of 20 mm: their corners were over a rounder skull, their middles under it."""
+    near = SPHERE @ SPHERE.T > np.cos(REACH)
+    out = np.zeros(len(SPHERE))
+
+    def moved(points):
+        way, r = polar(points, centre)
+        there = sample(skin, way)
+        close = np.isfinite(there) & (r < there + 8) & (r > there - 4)
+        return centre + way * (r + np.where(close, sample(out, way), 0))[:, None]
+    for _ in range(4):
+        now = rays(moved(tris.reshape(-1, 3)).reshape(-1, 3, 3), centre)
+        lack = np.where(np.isfinite(now) & np.isfinite(skin) & (now > skin - 3) & (SPHERE[:, 1] > -0.2),
+                        np.maximum(skin + OVER - now, 0), 0)
+        if lack.max() < 0.02:
+            break
+        out = np.minimum(out + np.array([lack[n].max() for n in near]), PUSHED)
+    return moved
 
 
 # ------------------------------------------------------------------------------------------------ hair under a hat
@@ -287,7 +339,8 @@ def pressed(r, skull, room):
     room = np.maximum(room - skull, 0.6)
     x = np.maximum(r - skull, 0) / room
     y = np.where(x > FREE, FREE + (1 - FREE) * (1 - np.exp(-(x - FREE) / (1 - FREE))), x)
-    return np.where((r > skull) & np.isfinite(room), skull + np.where(np.isfinite(room), y * np.where(np.isfinite(room), room, 0), 0), r)
+    held = np.isfinite(room)
+    return np.where((r > skull) & held, skull + y * np.where(held, room, 0), r)
 
 
 def under_hat(meshes, hat, head, bone):
@@ -361,11 +414,13 @@ PAINTED = (0.14, 0.34)              # how far a texel's colour is from skin towa
 FACE_CORE = (48, 56, 6, 12)          # mm beside the middle and over the eyes: the face inside the first of each pair is
                                     # never touched, outside the second it may be (between: more and more)
 SHADE = 8.0                         # mm round the paint its shade reaches (the outer half less and less)
-SOURCE_NEAR = 22.0                  # (of 255) the skin the paint is filled from: this near to the plain skin (no make-up)
+SOURCE_NEAR = 22.0                  # (of 255) the skin the paint is filled from: this near to the plain skin (no
+                                    # make-up)
 BROW_CARDS = 0x23000000             # materials (the top byte) of the brows' and lashes' cards
 SKIN_NEAR = 45.0                    # (of 255) a texel this near to the plain skin's colour is skin to fill others from
-BALD = 25.0                         # .. and a crown this near to the cheeks' colour has no hair painted on it (measured on 21
-                                    # heads: painted 33 and more, but for one fair one of 17; bare ones, a tattooed one too, 3 to 19)
+BALD = 25.0                         # .. and a crown this near to the cheeks' colour has no hair painted on it
+                                    # (measured on 21
+                                    # heads: painted 33 and more, one fair one 17; bare or tattooed ones 3 to 19)
 SCALP_OUT = 0.45                    # mm the skin drawn over a painted scalp lies outside it
 
 
@@ -424,9 +479,9 @@ def _filled(image, weight):
 
 def bare_scalp(face, textures, head, eyes, gidx):
     """The skin drawn over the hair painted on a head (Tekken 7 and 8 paint the scalp and a fringe in the hair's
-    colour, down to the brows on some): -> (mesh, texture) of the painted triangles, SCALP_OUT outside the head, with
-    the paint taken out of the picture, or None for a head without any. A hairstyle of the title's has its hairline
-    where its own fighters' heads are bare.
+    colour, down to the brows on some): -> (mesh, texture, the paint's colour) of the painted triangles, SCALP_OUT
+    outside the head, with the paint taken out of the picture, or None for a head without any. A hairstyle of the
+    title's has its hairline where its own fighters' heads are bare.
     textures: {id: texture}; eyes: the eyes' height; gidx: the new texture's id."""
     skin = max(face['polys'], key=lambda p: len(p['verts']))
     texture = textures.get(skin['materials'][0]['textures'][0]['id']) if skin['materials'][0]['textures'] else None
@@ -493,16 +548,18 @@ def bare_scalp(face, textures, head, eyes, gidx):
     rgba = np.concatenate([np.clip(bare + 0.5, 0, 255), np.full((h, w, 1), 255.0)], -1).astype(np.uint8)
     # (the brows lie closer to the skin than this: they come along, outside it)
     brows = [copy.deepcopy(p) for p in face['polys'] if p['materials'] and
-             p['materials'][0]['flags'] & 0xFF000000 == BROW_CARDS and p['verts']['pos'][:, 1].max() > eyes + FACE_CORE[2]]
+             p['materials'][0]['flags'] & 0xFF000000 == BROW_CARDS and
+             p['verts']['pos'][:, 1].max() > eyes + FACE_CORE[2]]
     for p in brows:
         out = p['verts']['pos'].astype(np.float64) - (head.centre[0], p['verts']['pos'][:, 1].mean(), head.centre[2])
         p['verts']['pos'] = p['verts']['pos'] + out / np.linalg.norm(out, axis=1, keepdims=True) * SCALP_OUT * 1.6
-    return dict(face, polys=[poly] + brows), nutfile.make_texture(rgba, gidx, 0, mips=len(texture['mips']))
+    return dict(face, polys=[poly] + brows), nutfile.make_texture(rgba, gidx, 0, mips=len(texture['mips'])), paint
 
 
-# ------------------------------------------------------------------------------------------------ the fighter's own things
+# ----------------------------------------------------------------------------------------- the fighter's own things
 NOT_WORN = ('_fac', '_fah', '_bdu', '_bdl', '_bdf', '_wpn')      # .. and a weapon carried on the head
-ON_HEAD = 0.8                       # the share of a mesh's weights on the head (and what hangs from it) that makes it the head's
+ON_HEAD = 0.8                       # the share of a mesh's weights on the head (and what hangs from it) that makes it
+                                    # the head's
 TOGETHER = 6.0                      # mm between two pieces of one thing (an earring's links, a pair of glasses)
 LOW = 25.0                          # mm over the middle of the skull to which what hangs on the head may reach
 AT_SKIN = 7.0                       # mm from the face within which a thing hangs on the head, not on the hair
@@ -651,6 +708,84 @@ def seated(points, first, first_surface, second, second_surface):
     return move
 
 
+# ------------------------------------------------------------------------------------------------ the hair's colour
+MORE_COLOUR = 1.5                   # the shop's hair colours have this much more colour than the hair they are for (8
+                                    # fighters)
+
+
+def _lab(rgb):
+    """CIE L*a*b* of (.., 3) sRGB values 0..255."""
+    c = np.clip(np.asarray(rgb, np.float64) / 255, 0, 1)
+    c = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
+    to_xyz = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
+    xyz = c @ to_xyz.T / (0.9505, 1, 1.089)
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def own_hair_colour(hair, textures, scalp):
+    """The colour of the fighter's hair, 0..255: the paint on its scalp where there is some (hair meshes hold ribbons
+    and cords too: red ones on a black-haired head), else the middle of what its hair is drawn with; None without."""
+    if scalp is not None:
+        return scalp
+    seen = []
+    for p in (p for m in hair for p in m['polys'] if p['materials'] and p['materials'][0]['textures']):
+        t = textures.get(p['materials'][0]['textures'][0]['id'])
+        if t is not None and t['fmt'] in nutfile.FMT_BLOCK:
+            image = nutfile.decode(t)
+            h, w = image.shape[:2]
+            uv = p['verts']['uv'][:, 0].astype(np.float64)
+            at = image[np.floor(uv[:, 1] * h).astype(int) % h, np.floor(uv[:, 0] * w).astype(int) % w]
+            seen.append(at[at[:, 3] > 128, :3])
+    seen = np.concatenate(seen) if seen else np.zeros((0, 3))
+    return np.median(seen, 0) if len(seen) else None
+
+
+SHOP_COLOURS, SHOP_GRID = 0x1E64A61B, 0x05ADD6D5       # the shop's list of colours (x, y, s) and the picture they are
+                                                       # read from
+
+
+def shop_colours(archives):
+    """The shop's colours, (n, 3) 0..255, by their numbers (from 1): the grid's cell (x, y), its colour s tenths of the
+    way from grey."""
+    if not archives.has(SHOP_COLOURS) or not archives.has(SHOP_GRID):
+        return np.zeros((0, 3))
+    grid = np.frombuffer(archives.read(SHOP_GRID), '>f4').reshape(32, 64, 3, 3)[:, :, 0].astype(np.float64)
+    out = []
+    for line in re.findall(rb'<Color [^>]*>', archives.read(SHOP_COLOURS)):
+        x, y, s = (int(v) for v in re.findall(rb'"(-?\d+)"', line)[:3])
+        c = grid[y - 1, x - 1]
+        out.append(c.max() + (c - c.max()) * (s + 1) / 10)
+    return np.clip(np.array(out), 0, 1) * 255
+
+
+def recoloured(shop, db, number):
+    """The shop list (bytes) with the hairstyles in the fighter's hair colour from the start: the colour most of the
+    donor's hair rows start with (colour group 1, entry 0) becomes `number`."""
+    kinds = {_attrs(i).get('index'): _data(i).get('EquipType') for i in bxml.parse(db)[0]['children']}
+    root = bxml.parse(shop)
+    rows = [item for f in root for e in f['children'] for item in e['children']
+            if any(kinds.get(part.split('_')[1]) == HAIR_KIND for part in _attrs(item).get('instances', '').split('|')
+                   if part.count('_') >= 1)]
+    first = [part.split('_')[3] for item in rows for part in _attrs(item).get('colorgara', '').split('|')
+             if part.startswith('1_0_') and part.count('_') >= 3]
+    if not first:
+        return shop
+    donors = max(set(first), key=first.count)
+    for item in rows:
+        item['attrs'] = [(k, '|'.join('_'.join(f[:3] + [str(number)] + f[4:]) if f[:2] == ['1', '0'] and len(f) > 3 and
+                                      f[3] == donors else '_'.join(f) for f in (p.split('_') for p in v.split('|'))))
+                         if k == 'colorgara' else (k, v) for k, v in item['attrs']]
+    return bxml.write(root)
+
+
+def shop_colour(colour, shop):
+    """The number (from 1) of the shop's colour (`shop`: (n, 3), 0..255) nearest to hair of this colour."""
+    top = np.max(colour)
+    want = np.clip(top + (np.asarray(colour, np.float64) - top) * MORE_COLOUR, 0, 255)
+    return int(np.linalg.norm(_lab(shop) - _lab(want), axis=1).argmin()) + 1
+
+
 # ------------------------------------------------------------------------------------------------ the items
 HAIR_KIND = 'ヘアカスタマイズ'            # EquipType of the title's hairstyles and what is worn with them
 HEAD_PLACE = '頭'                     # EquipPos of hats and hairstyle bases
@@ -683,16 +818,18 @@ def joints(bon):
     return {_short(n): m[:3, 3] for n, m in zip(bon['names'], bonefile.world_matrices(bon))}
 
 
-def common_packs(archives, info):
-    """The common model and bone packs' keys (None for one not found): those whose members are the meshes the donor's
-    Instances name, and the skeletons they name (wardrobe.source_packs)."""
+def common_pack(archives, info):
+    """The common model pack's key, None when it is not found: the one whose members are the meshes the donor's
+    hairstyles name (hairstyles: a file of other common items need not hold a mesh of its own name)."""
     from . import wardrobe
     models = wardrobe._group_members(info, 'mci')
+    hair = wardrobe._group_members(dict(info, children=[i for i in info['children']
+                                                       if _data(i).get('EquipType') == HAIR_KIND]), 'mci')
 
     def is_model(index, data):
         name = models[index][1].rsplit('/', 1)[-1].replace('.nud', '')
         return data[:4] == b'NDP3' and any(_short(m['name']) == name for m in nudfile.read(data)['meshes'])
-    return wardrobe.find_pack(archives, models, is_model, sorted(models)[:wardrobe.TEXTURE_CHECKS])
+    return wardrobe.find_pack(archives, models, is_model, sorted(hair)[:wardrobe.TEXTURE_CHECKS]) if hair else None
 
 
 def fitted_skeleton(part, target, move):
@@ -761,7 +898,8 @@ class _Parts:
     def add(self, kind, data, number=None):
         if number is None:
             number, self.next = self.next, self.next + 1
-        folder, end = {'mi': ('model', 'nud'), 'ti': ('texture', 'nut'), 'bi': ('bone', 'bon'), 'pi': ('mop', 'mop')}[kind]
+        folder, end = {'mi': ('model', 'nud'), 'ti': ('texture', 'nut'), 'bi': ('bone', 'bon'),
+                       'pi': ('mop', 'mop')}[kind]
         self.files['parts/%s/%d.%s' % (folder, number, end)] = data
         return kind, str(number)
 
@@ -770,13 +908,15 @@ def renamed(meshes, code):
     return [dict(m, name=_short(m['name']).replace(code + '_', code + OWN_COPY, 1)) for m in meshes]
 
 
-def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=None, log=print):
+def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=None, log=print, earlier=None):
     """The donor's hats, masks, hairstyles and hair accessories for one body of a fighter.
 
     files: the body's {'.nud', '.nut', '.bon', '.xml'} and '.mop' (its pack's, the wardrobe made); own_first: the first
     member number for the parts made of the fighter's own hair; scalp_id: the bare scalp's texture's id (default: the
     body's range + SCALP_ID). -> {file name: bytes}: '.xml' and `parts/...`, and 'hair_colour': the number of the shop
-    colour nearest to its own hair; {} when it cannot be done (said through log)."""
+    colour nearest to its own hair; {} when it cannot be done (said through log).
+    earlier: a dictionary kept between the bodies of one fighter: a body with the same head as one before it (its
+    preset outfits mostly) takes that one's items and parts, which are in the pack already."""
     from . import wardrobe
     source_db = bxml.parse(archives.read_name(source_code + '.xml'))
     source_bon = bonefile.read(archives.read_name(source_code + '.bon'))
@@ -793,9 +933,14 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
     if move.error() > MAP_ERROR:
         log('headwear: none: the head is not a person\'s in shape (%.1f mm off after the fit)' % move.error())
         return {}
+    hair, things = own_head(body, code, bon)
+    key = _same_head([face] + hair + things, bon)
+    if earlier is not None and key in earlier:
+        instances, offsets, colour = earlier[key]
+        return dict({'.xml': _with_items(files['.xml'], instances, offsets)}, **colour)
     model_pack, texture_pack, bone_pack, own_bone_pack, spring_pack = \
         wardrobe.source_packs(archives, source_db[0], source_bon)
-    common_model = common_packs(archives, source_db[0])
+    common_model = common_pack(archives, source_db[0])
     if None in (model_pack, texture_pack, bone_pack, own_bone_pack, spring_pack, common_model):
         log('headwear: none: the donor\'s parts were not found in the game')
         return {}
@@ -803,7 +948,6 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
     if scalp_id is None:
         scalp_id = (min(t['gidx'] for t in nut['textures']) & ~0xFFF) + SCALP_ID
     textures = {t['gidx']: t for t in nut['textures']}
-    hair, things = own_head(body, code, bon)
     head_bone = [_short(n) for n in bon['names']].index(HEAD_BONES[1])
     parts = _Parts(own_first)
 
@@ -855,7 +999,7 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
     with_hair = [own_group(left_with_hair, 'hair')] if gone and left_with_hair else []
     scalp = bare_scalp(face, textures, second, there[EYE_JOINT][1], scalp_id)
     if scalp is not None:
-        mesh, texture = scalp
+        mesh, texture, _ = scalp
         skin_textures = [t for t in nut['textures'] if t['gidx'] in wardrobe.texture_ids(dict(meshes=[mesh]))]
         skeleton = wardrobe.piece_skeleton(bon, [mesh], None)
         with_hair.append(dict(tag='Group', attrs=[
@@ -870,32 +1014,51 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
     source_offsets = {(_attrs(o).get('Name'), _attrs(o).get('Path')): o for o in source_db[1]['children']}
     done = set()
 
+    made = {}
+
     def fit_group(g, how, take=None):
-        """The Group with its model (and skeleton) fitted to this head by `how`; take: which polygons of it."""
+        """The Group with its model (and skeleton) fitted to this head by `how(model)`, which gives the function that
+        moves points; take: which polygons of it. A part many items share is fitted once."""
         a = _attrs(g)
         number = int(a['mi']) if 'mi' in a else COMMON_FIRST + int(a['mci'])
-        model = read_model(a)
-        if take is not None:
-            for mesh in model['meshes']:
-                mesh['polys'] = [p for p in mesh['polys'] if take(p)]
-            model['meshes'] = [m for m in model['meshes'] if m['polys']]
-        fitted(model, how)
-        model['bone_first'] = model['bone_last'] = None
-        if ('mi', number) not in done:
-            done.add(('mi', number))
+        if number not in made:
+            model = read_model(a)
+            if take is not None:
+                for mesh in model['meshes']:
+                    mesh['polys'] = [p for p in mesh['polys'] if take(p)]
+                model['meshes'] = [m for m in model['meshes'] if m['polys']]
+            move_points = how(model)
+            fitted(model, move_points)
+            model['bone_first'] = model['bone_last'] = None
             parts.add('mi', nudfile.write(model), number)
+            made[number] = model, move_points
+        model, move_points = made[number]
         bones = read_bones(a)
         attrs = [('mi', str(number))] + [(k, v) for k, v in g['attrs'] if k in ('ti', 'tci')]
         if 'ti' in a:
             parts.add('ti', archives.read(member_key(texture_pack, int(a['ti']))), int(a['ti']))
         if bones is not None:
             at = int(a['bi']) if 'bi' in a else COMMON_FIRST + int(a['bci'])
-            parts.add('bi', bonefile.write(fitted_skeleton(bones, bon, how)), at)
+            if ('bi', at) not in done:
+                done.add(('bi', at))
+                parts.add('bi', bonefile.write(fitted_skeleton(bones, bon, move_points)), at)
             attrs.append(('bi', str(at)))
         if 'pi' in a:
             parts.add('pi', archives.read(member_key(spring_pack, int(a['pi']))), int(a['pi']))
         attrs += [(k, v) for k, v in g['attrs'] if k in ('pi', 'pci', 'Filename')]
         return dict(g, attrs=attrs), model
+    bare = rays(triangles(scalp[0]['polys'][:1]), second.centre) if scalp else np.full(len(SPHERE), np.nan)
+    skin = np.where(np.isfinite(bare) | np.isfinite(second.skull), np.fmax(bare, second.skull), np.nan)
+
+    def as_hair(model):
+        """The fit of a hairstyle's part: as far from this skin as from the donor's, and nowhere under it."""
+        def close(points):
+            return move.hug(points, LIFT if scalp else 0.0)
+        tris = triangles([p for m in model['meshes'] for p in m['polys']])
+        if not len(tris):
+            return close
+        out = over_skin(close(tris.reshape(-1, 3)).reshape(-1, 3, 3), skin, second.centre)
+        return lambda points: out(close(points))
     for inst in source_db[0]['children']:
         data = _data(inst)
         if data.get('EquipPos') not in PLACES or data.get('EquipType') == itemdb.DEFAULT_COSTUME:
@@ -908,7 +1071,7 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
         section = next(c for c in inst['children'] if c['tag'] == 'Model' and _attrs(c).get('section') == 'A')
         if data['EquipType'] == HAIR_KIND:
             if data['EquipPos'] != PLACES[-1]:          # (an accessory hangs from the hairstyle's own bone)
-                section['children'] = [fit_group(g, move.hug)[0] if g['tag'] == 'Group' else g
+                section['children'] = [fit_group(g, as_hair)[0] if g['tag'] == 'Group' else g
                                        for g in section['children']]
             if data['EquipPos'] == HEAD_PLACE:
                 section['children'] += copy.deepcopy(with_hair)
@@ -932,10 +1095,11 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
                 if not was_hair:
                     was_hair.append(-int(_attrs(g)['mi']))
                 g = dict(g, attrs=[kv for kv in g['attrs'] if kv[0] not in ('pi', 'pci')])
-            fit, model = fit_group(g, move, lambda p: not is_item_of(p, hair_textures))
+            fit, model = fit_group(g, lambda _: move, lambda p: not is_item_of(p, hair_textures))
             fits.append(fit)
             models.append(model)
-        room = Hat(triangles([p for m in models for mesh in m['meshes'] for p in mesh['polys']]), second) if models else None
+        room = Hat(triangles([p for m in models for mesh in m['meshes'] for p in mesh['polys']]), second) \
+            if models else None
         if room is not None and (whole or room.share >= COVERS):
             keeps = beside_hat(room, second)
             left, went = things_left(things, keeps)
@@ -951,7 +1115,8 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
         else:
             key = tuple(sorted(was_hair))
             if key not in surfaces:
-                worn = [mesh for n in key for mesh in nudfile.read(archives.read(member_key(model_pack, abs(n))))['meshes']]
+                worn = [mesh for n in key
+                        for mesh in nudfile.read(archives.read(member_key(model_pack, abs(n))))['meshes']]
                 for mesh in worn:
                     mesh['polys'] = [p for p in mesh['polys'] if not is_item_of(p, hair_textures)]
                 surfaces[key] = surface(first, worn)
@@ -960,26 +1125,60 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
                 landing = Landing(move(first.centre + SPHERE * first_surface[:, None]), second_surface, second.centre,
                                   0.2, 0.5, lambda way: way[:, 1] > -0.3)
                 fits = [fit_group(dict(g, attrs=[kv for kv in g['attrs'] if kv[0] not in ('pi', 'pci')]),
-                                  lambda p: landing(move(p)), lambda p: not is_item_of(p, hair_textures))[0] for g in mine]
+                                  lambda _: lambda p: landing(move(p)), lambda p: not is_item_of(p, hair_textures))[0]
+                        for g in mine]
             for g in kept:
                 for o in g['children'] if g['tag'] == 'Group' else ():
                     name = (_attrs(o).get('Name'), _attrs(o).get('Path')) if o['tag'] == 'Offset' else None
                     if name in source_offsets and name not in offsets:
-                        offsets[name] = placed_on_hair(source_offsets[name], read_model(_attrs(g)), source_bon, bon, first,
-                                                       first_surface, second, second_surface)
+                        offsets[name] = placed_on_hair(source_offsets[name], read_model(_attrs(g)), source_bon, bon,
+                                                       first, first_surface, second, second_surface)
             section['children'] = fits + kept
         instances.append(inst)
-    db = bxml.parse(files['.xml'])[:2]
-    have = {_attrs(i).get('index') for i in db[0]['children']}
-    db[0]['children'] += [i for i in instances if _attrs(i).get('index') not in have]
-    db[1]['children'] = [o for o in db[1]['children'] if (_attrs(o).get('Name'), _attrs(o).get('Path')) not in offsets] + \
-        list(offsets.values())
     out = dict(parts.files)
-    out['.xml'] = bxml.write(db)
+    out['.xml'] = _with_items(files['.xml'], instances, offsets)
+    colours, own = shop_colours(archives), own_hair_colour(hair, textures, scalp[2] if scalp else None)
+    if len(colours) and own is not None:
+        out['hair_colour'] = shop_colour(own, colours)
+    if earlier is not None:
+        earlier[key] = instances, offsets, {k: v for k, v in out.items() if k == 'hair_colour'}
     log('headwear: %d items for the head (skull met within %.1f mm; %s; %d parts, %.1f MB)' % (
         len(instances), move.error(), 'its painted scalp made bare under the hairstyles' if scalp else 'a bare scalp',
-        len(parts.files), sum(map(len, parts.files.values())) / 2 ** 20))
+        len(parts.files), sum(map(len, parts.files.values())) / 2 ** 20) +
+        ('; hair in shop colour %d' % out['hair_colour'] if 'hair_colour' in out else ''))
     return out
+
+
+def _same_head(meshes, bon):
+    """What two bodies of a fighter share when the same items fit both: the head's meshes (names, points, weights by
+    their bones' names, textures) and where those bones are. (Not the skeleton: a skirt's bones renumber it.)"""
+    digest, world = hashlib.sha256(), bonefile.world_matrices(bon)
+    names = np.array([_short(n).encode() for n in bon['names']])
+    used = set()
+    for mesh in meshes:
+        digest.update(mesh['name'].encode())
+        for p in mesh['polys']:
+            v = p['verts']
+            digest.update(v['pos'].tobytes() + v['uv'].tobytes() + np.asarray(p['indices']).tobytes())
+            digest.update(repr([m['textures'] for m in p['materials']]).encode())
+            if 'bones' in v.dtype.names:
+                bones = np.where(v['w'] > 0, v['bones'], 0).astype(np.int64)
+                digest.update(v['w'].tobytes() + names[bones].tobytes())
+                used |= set(np.unique(bones).tolist())
+    for i in sorted(used | {i for i, n in enumerate(names) if n.decode() in (HEAD_JOINT, BROW_JOINT, EYE_JOINT)},
+                    key=lambda i: names[i]):
+        digest.update(names[i] + np.round(world[i], 3).tobytes())
+    return digest.hexdigest()
+
+
+def _with_items(xml, instances, offsets):
+    """The item database (bytes) with these Instances and Offsets {(name, path): element} added."""
+    db = bxml.parse(xml)[:2]
+    have = {_attrs(i).get('index') for i in db[0]['children']}
+    db[0]['children'] += [i for i in instances if _attrs(i).get('index') not in have]
+    db[1]['children'] = [o for o in db[1]['children']
+                         if (_attrs(o).get('Name'), _attrs(o).get('Path')) not in offsets] + list(offsets.values())
+    return bxml.write(db)
 
 
 def is_item_of(poly, textures):
@@ -1026,5 +1225,6 @@ def placed_on_hair(offset, model, first_bon, second_bon, first, first_surface, s
         world = ((points * size) @ turn.T + at) @ one[:3, :3].T + one[:3, 3]
         go = seated(world, first, first_surface, second, second_surface)
         now = two[:3, :3].T @ (one[:3, :3] @ at + one[:3, 3] + go - two[:3, 3])
-        side['attrs'] = [(k, '%.7g' % now['xyz'.index(k[1])] if k in ('tx', 'ty', 'tz') else v) for k, v in side['attrs']]
+        side['attrs'] = [(k, '%.7g' % now['xyz'.index(k[1])] if k in ('tx', 'ty', 'tz') else v)
+                         for k, v in side['attrs']]
     return offset

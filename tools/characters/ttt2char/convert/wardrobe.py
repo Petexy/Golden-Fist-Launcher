@@ -69,7 +69,7 @@ import numpy as np
 from ..ttt2 import bone as bonefile, bxml, mop as mopfile, nud as nudfile, nut as nutfile
 from ..ttt2.archive import key_of, member_key, pack_of
 from ..pack import IMPROVED as IMPROVED_FOLDER
-from . import itemdb
+from . import headwear, itemdb
 
 IMPROVED = IMPROVED_FOLDER + '/'    # (a pack's improved models lie in it under the plain files' names: improved.py)
 SALE_KEY = 0xC0810D5D               # the shop list (BXML: a Fighter element per fighter, Equipment/Item rows)
@@ -1683,6 +1683,17 @@ def for_pack(archives, d, contents, outfit_codes=(), log=print):
     for end in ('.nud', '.nut'):
         if IMPROVED + end in out:
             out[IMPROVED + d.CODE + end] = out.pop(IMPROVED + end)
+    # the title's hats, masks and hairstyles, on this head (headwear.py): bodies of one head share them
+    earlier, hair_colour = {}, None
+    for k, code in enumerate(('',) + tuple(outfit_codes)):
+        files = {s: out.get(code + s, contents.get(code + s)) for s in ('.nud', '.nut', '.bon', '.xml', '.mop')}
+        head = headwear.build(archives, d.CODE, source_code, {s: b for s, b in files.items() if b is not None},
+                              own_first=headwear.PRESSED_FIRST + headwear.PRESSED_STEP * k, log=log if not k else
+                              lambda s: None, earlier=earlier, scalp_id=base + headwear.SCALP_ID)
+        colour = head.pop('hair_colour', None)
+        hair_colour = colour if hair_colour is None else hair_colour
+        for name, data in head.items():
+            out[code + name if name.startswith('.') else name] = data
     # what CUSTOMIZE mode offers: the rows the body it shows can wear (the port shows the first preset outfit's
     # body when there are presets, as a saved slot is worn on it in a fight)
     first = (outfit_codes[0] + '.xml') if outfit_codes else '.xml'
@@ -1690,7 +1701,7 @@ def for_pack(archives, d, contents, outfit_codes=(), log=print):
     if shop is None:
         log('wardrobe: no shop list (CUSTOMIZE mode stays closed for this fighter)')
     else:
-        out[SHOP_FILE] = shop
+        out[SHOP_FILE] = headwear.recoloured(shop, out[first], hair_colour) if hair_colour else shop
     return out
 
 
