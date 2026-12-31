@@ -3643,6 +3643,29 @@ common packs (`itemdb.ITEMS`: a pair of glasses now), under the donor's
 indices. All of this is in `pack.REVISION` 9: every pack made before is
 offered for an update.
 
+**On its head.** The same donor's hats, masks, animal ears, hairstyles, front
+hair, sideburns and hair accessories go on the fighter's own head
+(`convert/headwear.py`, called by the wardrobe for each of its bodies; bodies
+whose heads are the same share the parts). The donor's head is mapped onto the
+fighter's by its shape (most skulls meet within 1 to 2 mm; one that is not a
+person's in shape, `MAP_ERROR`, gets none). A hat keeps the fighter's own hair:
+a copy of it is an item's second part, pressed towards the skull under the hat
+and as it is below the rim, where its springs still swing it. Ears, sirens and
+tiaras sit as high over this hair as over the donor's. A hairstyle takes the
+hair's place: it lies as far from this skin as from the donor's and is pushed
+out where a ray from outside would meet the skin first (the donors show none
+there; without it dots of skin lined Kazumi's hairline), and it starts in the
+shop colour nearest to the fighter's own hair. Tekken 7 and 8 paint a scalp in
+its hair's colour down to the brows, where the title's hairlines are bare: a
+skin with the paint taken out is drawn over it, the brows with it.
+
+An item hides the fighter's hair by the title's own means: a `Hide`'s
+`ObjectName` that is none of its rule names is looked for in the mesh names of
+every model the fighter wears, its body's too. The copies are named so that
+they do not hold the hidden name. With nothing worn on the head the pack's
+other files are what they were, byte for byte. A copy of the hair lists the
+hair's spring bones once more beside the body's.
+
 **Its CUSTOMIZE mode.** The mode's character select is not the fights'
 select screen: its grid is an Xtal script in the interfaces' file (entry
 `B43EB78F`, class `CharacterSelectCursor`: a table of 3 x 22 fighters, a
