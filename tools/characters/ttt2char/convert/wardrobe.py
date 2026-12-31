@@ -81,6 +81,7 @@ SALE_KEY = 0xC0810D5D               # the shop list (BXML: a Fighter element per
 SHOP_FILE = 'shop.bxml'             # a pack's own shop list: what CUSTOMIZE mode offers the fighter (shop_list)
 FACE_MESH = 'cha:kao_O_OBJ'         # the game's face mesh (not copied: the fighter keeps its own head)
 CUT_PREFIXES = ('kubi', 'ude_', 'asi_', 'hara')     # the bare-body families of a base model
+NECK_CUTS = 'kubi'                  # ... the neck's among them
 SKIN_FLAGS = 0x20A00099             # the body-skin material
 FACE_SKIN_FLAGS = (0x20A00099, 0x20A201D9)      # ... and a face's skin as the importer and the game write it
 FIRST_TEXTURE = 0x700               # the copied skin textures' ids in the fighter's range (model.py's come first,
@@ -116,6 +117,11 @@ WORN_EXTRA = 216                    # extra (OPT) bones a body's skeleton and th
 # aside, which is not offered): Lars's armour and his judo trousers; Jun's shirt with a tie and her hakama
 GARMENT_EXTRA = {'lar': (14, 13), 'jun': (11, 22)}
 NECK_REACH = 45.0                   # mm from the head's rim over which the neck is drawn toward it
+NECK_UNDER = 4.0                    # mm the source's neck runs under the fighter's own where that one goes further down
+                                    # (Under)
+NECK_PATHS = (96, 2.0, 160.0)       # directions round the neck its surface is followed in; mm between the places kept
+                                    # along each, and how far down (Under)
+NECK_EVEN = 4                       # ... and the directions to either side the way down is evened out over
 NECK_TUCK = (2.0, 1.5)              # mm the neck's top ring goes up and inward of the rim
 NECK_RING = 1.0                     # mm from the source head's rim within which a vertex is the neck's top ring
 GAIN_SPAN = (0.1, 2.5)              # the skin gain is kept within this
@@ -448,8 +454,11 @@ def fit(model, shifts, neck=None, girth=None, wig=None):
             if girth is not None:
                 new += girth(v)
             if neck is not None:
-                new += neck.pull(old)
-                neck.bind(old, v)
+                if neck.under is not None and mesh['name'].startswith(CUT_PREFIXES):
+                    new += neck.under_pull(old, new, v)
+                else:
+                    new += neck.pull(old)
+                    neck.bind(old, v)
             if wig is not None:
                 new += wig(v, new)
             v['pos'] = new
@@ -912,6 +921,143 @@ class _Ring:
         return np.arctan2(points[:, 0] - self.centre[0], points[:, 2] - self.centre[2])
 
 
+class Under:
+    """The source's bare neck where the fighter's own goes further down.
+
+    A Tekken 8 face goes down the front of the neck: its rim lies 45 to 50 mm under where the source's neck ends (every
+    Tekken 7 face's lies above it). The neck's top ring drawn down to that rim went under the skin of the collarbones,
+    which runs out nearly level there, and the folded strip showed over it (22 to 54 triangles of each cut, on all five
+    Tekken 8 fighters and on none of the others); drawn down along its surface it left gaps between its few points and
+    the rim. So it is not drawn down: it stays, NECK_UNDER inside the fighter's own neck and bound as that is, and only
+    from the rim on it comes out, there as far from its place as the rim is (fading over NECK_REACH).
+
+    cuts: the source's bare neck meshes; ring: its top ring (a _Ring, source pose); shifts: joint_shifts;
+    goal: angles -> the fighter's rim; face: the fighter's face mesh."""
+
+    def __init__(self, cuts, ring, shifts, goal, face):
+        turns, step, most = NECK_PATHS
+        self.ring, self.step = ring, step
+        self.angle = np.arange(turns) * 2 * np.pi / turns - np.pi
+        # (one surface: the cuts are the same skin cut off at different necklines, the largest holds the others')
+        mesh = max(cuts, key=lambda m: float(np.ptp(_mesh_points(m)[0], axis=0).sum()))
+        old, tris, _ = _mesh_points(mesh)
+        new = old + np.concatenate([_moved(poly['verts'], shifts) for poly in mesh['polys']])
+        _, first, same = np.unique(np.round(old, 2), axis=0, return_index=True, return_inverse=True)
+        old, new, tris = old[first], new[first], same.reshape(-1)[tris]
+        paths = [self._path(old, new, tris, a, int(most / step) + 1) for a in self.angle]
+        self.length = np.array([n for _, _, n in paths])                # how far down the surface goes, mm
+        self.old, self.new = (np.stack([p[k] for p in paths]) for k in (0, 1))
+        # how far down the surface each direction's goal is: the place nearest to it (0: at the ring, or above it)
+        want = goal(self.angle)
+        self.down = np.linalg.norm(self.new - want[:, None], axis=2).argmin(1) * step
+        self.down = np.where(want[:, 1] < self.new[:, 0, 1], np.minimum(self.down, self.length), 0.0)
+        self.down = np.mean([np.roll(self.down, k) for k in range(-NECK_EVEN, NECK_EVEN + 1)], axis=0)
+        self.rest = want - self._at(self.new, self.angle, self.down)    # from there to the rim
+        self.face, tris, owner = _mesh_points(face)
+        self.verts = [face['polys'][k]['verts'][i] for k, i in owner]
+        self.tris = self.face[tris]
+        self.middle = want.mean(0)
+
+    def _path(self, old, new, tris, angle, count):
+        """The surface cut by the half plane at `angle` about the ring's centre, from the ring down, at `count` places
+        `step` apart -> (source pose, moved, the length there is); the last place again past the end."""
+        across = np.array([np.cos(angle), -np.sin(angle)])              # (x, z) square to the half plane
+        out = np.array([np.sin(angle), np.cos(angle)])
+        flat = (old - self.ring.centre)[:, [0, 2]]
+        side, ahead = flat @ across, flat @ out
+        links = {}
+        for t in tris:
+            cut = []
+            for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+                if (side[a] < 0) != (side[b] < 0):
+                    f = side[a] / (side[a] - side[b])
+                    if ahead[a] + f * (ahead[b] - ahead[a]) > 0:
+                        cut.append((min(a, b), max(a, b)))
+            if len(cut) == 2:
+                links.setdefault(cut[0], []).append(cut[1])
+                links.setdefault(cut[1], []).append(cut[0])
+
+        def place(edge, points):
+            a, b = edge
+            return points[a] + side[a] / (side[a] - side[b]) * (points[b] - points[a])
+        top = self.ring.at(np.array([angle]))[0]
+        at = min(links, key=lambda e: np.linalg.norm(place(e, old) - top)) if links else None
+        chain, seen = [], set()
+        while at is not None:
+            chain.append(at)
+            seen.add(at)
+            at = next((e for e in links[at] if e not in seen), None)
+        if not chain:
+            return np.repeat(top[None], count, 0), np.repeat(top[None], count, 0), 0.0
+        a, b = (np.array([place(e, p) for e in chain]) for p in (old, new))
+        run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(a, axis=0), axis=1))])
+        where = np.arange(count) * self.step
+        return (*(np.stack([np.interp(where, run, p[:, k]) for k in range(3)], 1) for p in (a, b)),
+                float(min(run[-1], where[-1])))
+
+    def _at(self, table, angle, down):
+        """`table` (a value per direction and place) between its directions and places."""
+        turns, count = table.shape[:2]
+        a = (np.asarray(angle) + np.pi) / (2 * np.pi) * turns
+        k = np.clip(np.asarray(down) / self.step, 0, count - 1.001)
+        i, j = np.floor(a).astype(int), np.floor(k).astype(int)
+        u, w = (a - i)[..., None], (k - j)[..., None]
+        i, n = i % turns, (i + 1) % turns
+        return ((1 - u) * ((1 - w) * table[i, j] + w * table[i, j + 1])
+                + u * ((1 - w) * table[n, j] + w * table[n, j + 1]))
+
+    def pull(self, points, landed):
+        """How far source-pose points of the bare neck move from where their joints put them (`landed`), and which of
+        them the fighter's own neck covers: {point: the vertex of the face it lies under}."""
+        turns = len(self.angle)
+        angle = self.ring.angle_of(points)
+        a = (angle + np.pi) / (2 * np.pi) * turns
+        i = np.round(a).astype(int) % turns
+        off = np.linalg.norm(self.old[i] - points[:, None], axis=2)
+        j = off.argmin(1)
+        run = j * self.step
+        run = np.where(run >= self.length[i], self.length[i] + off[np.arange(len(j)), j], run)
+        run = np.where(np.linalg.norm(points - self.ring.at(angle), axis=1) < NECK_RING, 0.0, run)
+
+        def between(values):
+            k = np.floor(a).astype(int)
+            u = (a - k).reshape((-1,) + (1,) * (values.ndim - 1))
+            return (1 - u) * values[k % turns] + u * values[(k + 1) % turns]
+        down = between(self.down)
+        f = np.clip(1.0 - np.maximum(run - down, 0.0) / NECK_REACH, 0.0, 1.0)
+        out = between(self.rest) * (f * f * (3 - 2 * f))[:, None]
+        covered = {}
+        for n in np.flatnonzero(run < down - self.step):
+            at = landed[n] + out[n]
+            on, normal = _nearest(self.tris, at)
+            # (outward is away from the neck's axis: a model's triangles are wound either way)
+            away = np.dot(normal[[0, 2]], (on - self.middle)[[0, 2]])
+            out[n] = on - normal * (NECK_UNDER if away >= 0 else -NECK_UNDER) - landed[n]
+            covered[int(n)] = int(np.linalg.norm(self.face - on, axis=1).argmin())
+        return out, covered
+
+
+def _nearest(tris, at):
+    """(the nearest point of the triangles to `at`, the triangle's normal there, by its winding)."""
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    ab, ac, ap = b - a, c - a, at - a
+    n = np.cross(ab, ac)
+    area = np.maximum((n * n).sum(1), 1e-9)
+    v = (np.cross(ap, ac) * n).sum(1) / area
+    w = (np.cross(ab, ap) * n).sum(1) / area
+    best = np.where(((v >= 0) & (w >= 0) & (v + w <= 1))[:, None], a + v[:, None] * ab + w[:, None] * ac, np.inf)
+    dist = np.linalg.norm(best - at, axis=1)
+    for p, q in ((a, b), (b, c), (c, a)):
+        d = q - p
+        t = np.clip(((at - p) * d).sum(1) / np.maximum((d * d).sum(1), 1e-9), 0.0, 1.0)
+        on = p + t[:, None] * d
+        nearer = np.linalg.norm(on - at, axis=1)
+        best = np.where((nearer < dist)[:, None], on, best)
+        dist = np.minimum(dist, nearer)
+    k = int(dist.argmin())
+    return best[k], n[k] / np.sqrt(area[k])
+
+
 class Neck:
     """The seam between the fighter's own head and the source's neck.
 
@@ -925,7 +1071,7 @@ class Neck:
     (a Tekken 7 head: by 0.6 to 0.75), and with the head bowed or turned the seam opened by that difference (a
     bright sliver under the jaw of a fighter who stands with his head down)."""
 
-    def __init__(self, source_face, target_face, shifts):
+    def __init__(self, source_face, target_face, shifts, cuts=()):
         pts, idx = neck_loop(source_face)
         _, _, owner = _mesh_points(source_face)
         landed = pts.copy()
@@ -964,6 +1110,25 @@ class Neck:
         e = (goal - landed)[order]
         self.error.points = np.concatenate([e[-1:], e, e[:1]])
         self.worst = float(np.linalg.norm(goal - landed, axis=1).max())
+        self.under = None
+        if len(cuts) and e[:, 1].min() < 0:
+            rim = _Ring.__new__(_Ring)
+            g = goal[order]
+            rim.angle, rim.points = self.error.angle, np.concatenate([g[-1:], g, g[:1]])
+            self.under = Under(cuts, self.source, shifts, rim.at, target_face)
+
+    def under_pull(self, points, landed, verts):
+        """pull() and bind() for the bare neck of a fighter whose own goes further down (Under): what his own covers
+        is bound as that is, so it stays covered with the head bowed or turned; the ring elsewhere as ever."""
+        out = np.zeros_like(points)
+        near = np.flatnonzero(np.abs(points - self.source.centre).max(1) < NECK_REACH * 4)
+        if len(near):
+            self.bind(points, verts)
+            out[near], covered = self.under.pull(points[near], landed[near])
+            for n, k in covered.items():
+                for what in ('bones', 'w'):
+                    verts[what][near[n]] = self.under.verts[k][what]
+        return out
 
     def pull(self, points):
         """How far source-pose points move toward the fighter's rim (zero beyond NECK_REACH of the source rim)."""
@@ -2088,7 +2253,7 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
                                           member_key(bone_pack, int(a['bci']))))
         return renumbered_skeleton(bon, numbers) if set(bon['opt']) & taken else bon
 
-    neck = Neck(source_face, face, shifts)
+    neck = Neck(source_face, face, shifts, [m for m in source['meshes'] if m['name'].startswith(NECK_CUTS)])
     if girth is None:
         girth = girth_of(skin_patches([m for m in source['meshes'] if is_cut(m['name'])], source_bon),
                          own_skin(body, code, target_bon))

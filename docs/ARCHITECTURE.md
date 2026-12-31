@@ -3612,6 +3612,10 @@ Jun), whose registers an added fighter's own colours also use, so while
 a record is applied to an added fighter a colour equal to that fighter's
 default for a register the added fighter has a colour of its own for is
 taken as the default (its own palette row; roster.cpp, `sub_065D2B0C`).
+A Tekken 8 face goes 45 to 60 mm further down the front of the neck than the
+donor's neck reaches up, so there the bare neck is not drawn to the face's rim:
+it stays and runs on 4 mm under the fighter's own neck, bound as that is
+(`Under`; drawn down to the rim it folded, a strip of skin at the collarbones).
 Round a shoulder the trunk's girth gives way to the arm's (`Girth.shoulders`):
 the trunk is made broader away from its own axis, which at the arm is along the
 arm, up to 80 mm on Akuma, and that stood up as a ridge round the upper arm of

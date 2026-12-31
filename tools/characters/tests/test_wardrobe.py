@@ -1,6 +1,7 @@
 """The game's garments fitted to an added fighter (convert/wardrobe.py): made-up skeletons, meshes and lists."""
 import struct
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -143,6 +144,14 @@ class Packs(unittest.TestCase):
         del made.where[archive.member_key(pack, 2)]
         self.assertIsNone(wardrobe.motion_pack(made, 'abc', db, bones))
 
+def _lowest_loop(face):
+    """(points, indices) of the face's lower open rim, as wardrobe.neck_loop gives the neck's."""
+    pos = face['polys'][0]['verts']['pos'].astype(float)
+    index = np.flatnonzero(pos[:, 1] < pos[:, 1].min() + 1)
+    index = index[np.argsort(np.arctan2(pos[index, 0], pos[index, 2]))]
+    return pos[index], [int(i) for i in index]
+
+
 class Fitting(unittest.TestCase):
     def test_joints_move_by_name_and_a_parts_own_bone_follows_its_parent(self):
         part = skeleton([('HARA', -1, (0, 1000, 0)), ('KUBI_jnt', 0, (0, 1400, 0)), ('ATAMA_jnt', 1, (0, 1500, 0)),
@@ -171,6 +180,43 @@ class Fitting(unittest.TestCase):
         np.testing.assert_allclose(top[:, 1], 1516 + up, atol=0.05)
         np.testing.assert_allclose(np.hypot(top[:, 0], top[:, 2] - 6.0), 44 - inward, atol=1.0)
         np.testing.assert_allclose(bottom, ring(50, 1380), atol=1e-3)      # beyond the reach: only its joint's move
+
+    def test_the_bare_neck_runs_on_under_a_neck_that_goes_further_down(self):
+        shifts = np.zeros((5, 3))
+        rows = [(50, 1490), (50, 1470), (50, 1450), (54, 1435), (66, 1428), (82, 1424), (100, 1420), (120, 1416),
+                (140, 1412), (160, 1408)]
+        source_face, low_face = cap('cha:kao_O_OBJ', 50, 1490, 2), tube('abc_fac', 50, 1540, 1440, 2, 2)
+        points = [p for r, y in rows for p in ring(r, y)]
+        n = len(points) // len(rows)
+        tris = [t for k in range(len(rows) - 1) for i in range(n)
+                for t in ((k * n + i, (k + 1) * n + i, k * n + (i + 1) % n),
+                          (k * n + (i + 1) % n, (k + 1) * n + i, (k + 1) * n + (i + 1) % n))]
+        cut = mesh('kubiA_O_OBJ', points, tris, 1)
+        low_rim = _lowest_loop(low_face)
+        with mock.patch.object(wardrobe, 'neck_loop', side_effect=[wardrobe.neck_loop(source_face), low_rim]):
+            neck = wardrobe.Neck(source_face, low_face, shifts, [cut])
+        self.assertIsNotNone(neck.under)
+
+        def fitted(name):
+            verts = wardrobe.fit(dict(meshes=[mesh(name, points, tris, 1)]), shifts,
+                                 neck)['meshes'][0]['polys'][0]['verts']
+            pos = verts['pos'].reshape(len(rows), n, 3)
+            return np.hypot(pos[..., 0], pos[..., 2]).mean(1), pos[..., 1].mean(1), verts['bones'].reshape(
+                len(rows), n, -1)[:, 0, 0]
+        r, y, bones = fitted('kubiA_O_OBJ')
+        self.assertTrue((np.diff(y) < 0).all(), y)                      # no row past the one under it
+        self.assertTrue((r[:2] < 50 - wardrobe.NECK_UNDER / 2).all(), r)            # inside the fighter's own neck ...
+        self.assertEqual(bones[:2].tolist(), [2, 2])                    # ... and moving with it
+        self.assertEqual(bones[4:].tolist(), [1] * 6)
+        np.testing.assert_allclose((r[-1], y[-1]), rows[-1], atol=1e-3)     # far from the rim: as it was
+        # (a collar is not the neck's skin: what is worn there is drawn as ever)
+        np.testing.assert_allclose(fitted('wcf_opi_dress')[1][4:], [h for _, h in rows[4:]], atol=1e-3)
+
+    def test_the_bare_neck_under_a_rim_above_it_is_drawn_as_ever(self):
+        shifts = np.zeros((5, 3))
+        cut = tube('kubiA_O_OBJ', 50, 1490, 1400, 2, 1)
+        faces = cap('cha:kao_O_OBJ', 50, 1490, 2), cap('abc_fac', 44, 1516, 2)
+        self.assertIsNone(wardrobe.Neck(*faces, shifts, [cut]).under)
 
     def test_the_necks_top_ring_is_bound_as_the_fighters_rim_is(self):
         shifts = wardrobe.joint_shifts(SOURCE, TARGET)
