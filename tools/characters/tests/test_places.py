@@ -1,0 +1,217 @@
+"""Where the worn items sit on an added fighter (convert/places.py): made-up bodies of boxes."""
+import unittest
+
+import numpy as np
+
+from test_itemdb import SHARED, el, find, group, instance
+from ttt2char.convert import itemdb, places
+from ttt2char.ttt2 import bxml
+
+# the joints of the made-up bodies: name, parent, where (mm: x to its left, y up, z forward)
+JOINTS = (('KOSHI_jnt', -1, (0, 1000, 0)), ('MUNE2_jnt', 0, (0, 1300, 0)), ('KUBI_jnt', 1, (0, 1500, 0)),
+          ('ATAMA_jnt', 2, (0, 1600, 0)), ('L_Eye_Joint', 3, (30, 1650, 80)), ('R_Eye_Joint', 3, (-30, 1650, 80)),
+          ('MOMO_L_jnt', 0, (90, 950, 0)), ('KATA_L_jnt', 1, (180, 1450, 0)), ('TE_L_jnt', 7, (700, 1450, 0)),
+          ('NAKA3_L', 8, (850, 1450, 0)))
+NAMES = [name for name, _, _ in JOINTS]
+FACES = np.array([(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6),
+                  (0, 6, 4), (1, 5, 7), (1, 7, 3)])
+
+
+def skeleton(**moved):
+    """The joints in world axes; moved: {name: where} other places."""
+    where = [np.array(moved.get(name, at), float) for name, _, at in JOINTS]
+    parents = [p for _, p, _ in JOINTS]
+    return dict(names=NAMES, parent=parents, t=np.array([w - (where[p] if p >= 0 else 0)
+                                                        for w, p in zip(where, parents)]),
+                r=np.zeros((len(NAMES), 3)), s=np.ones((len(NAMES), 3)))
+
+
+def box(name, low, high, joint=None):
+    """A box as a mesh; joint: the bone it hangs from (None: an item's model, bound to nothing)."""
+    corners = np.array([(x, y, z) for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
+    kind = [('pos', 'f4', 3)] + ([('bones', 'u1', 4), ('w', 'f4', 4)] if joint else [])
+    verts = np.zeros(8, kind)
+    verts['pos'] = corners
+    if joint:
+        verts['bones'], verts['w'] = NAMES.index(joint), (1, 0, 0, 0)
+    strip = [i for f in FACES for i in (*f, 0xFFFF)]
+    return dict(name=name, polys=[dict(verts=verts, indices=np.array(strip))])
+
+
+def head(half=70.0, nose=100.0, up=0.0):
+    return box('abc_fac', (-half, 1560 + up, -90), (half, 1760 + up, nose), 'ATAMA_jnt')
+
+
+def body(back=-120.0, coat=None, bon=None, more=(), face=None, eyes=None):
+    """A body whose back lies at z = back, in an upper and a lower piece; coat: the back of its upper piece."""
+    coat = back if coat is None else coat
+    upper = dict(meshes=[box('abc_bdu_o', (-200, 1050, coat), (200, 1480, 120), 'MUNE2_jnt')])
+    lower = dict(meshes=[box('abc_bdl_o', (-180, 500, back), (180, 1050, 120), 'KOSHI_jnt')])
+    base = dict(meshes=[face or head()] + list(more))
+    return places.Body(bon or skeleton(), base, {'upper': [upper], 'lower': [lower]}, eyes)
+
+
+PACK = dict(meshes=[box('pack', (-60, -80, -30), (60, 80, 30))])                    # a thing worn on the back
+LENSES = dict(meshes=[box('front', (-65, -20, -3), (65, 20, 0)), box('left', (72, 10, -130), (74, 14, 0)),
+                      box('right', (-74, 10, -130), (-72, 14, 0))])                 # glasses: a front, two temples
+MODELS = {1: PACK, 2: LENSES}
+BACK, HEAD, HAND = ('back', 'upper/back'), ('eyes', 'head/glasses'), ('grip', 'upper/hand')
+
+
+def offset(key, joint, t, scale=1.0):
+    names = ('tx', 'ty', 'tz', 'rx', 'ry', 'rz', 'rw', 'sx', 'sy', 'sz')
+    values = [('Joint', joint)] + [(n, '%g' % v) for n, v in zip(names, (*t, 0, 0, 0, 1, scale, scale, scale))]
+    return el('Offset', [('Name', key[0]), ('Path', key[1])], [el('OffsetA', values), el('OffsetB', values)])
+
+
+def database(extra=()):
+    return bxml.write([
+        el('InstanceInfo', [], [
+            instance('abc_upb_1p', 1, itemdb.DEFAULT_COSTUME, place='upper'),
+            instance('cmn_pack', 200, SHARED, [group([('mci', '1')], BACK)]),
+            instance('cmn_glasses', 201, SHARED, [group([('mci', '2')], HEAD)], place=itemdb.GLASSES),
+            instance('cmn_sword', 202, SHARED, [group([('mci', '1')], HAND)])] + list(extra)),
+        el('OffsetInfo', [], [offset(BACK, 'MUNE2', (0, 0, -160)), offset(HEAD, 'ATAMA_jnt', (0, 50, 106)),
+                              offset(HAND, 'TE_L', (90, -10, 0))])])
+
+
+def fitting(donor=None):
+    return places.Fitting(donor or body(), lambda name, number: MODELS[number])
+
+
+def place_of(db, key, part=0):
+    """(translation, scale) of an Offset."""
+    o = next(o for o in bxml.parse(db)[1]['children'] if places._key(o) == key)
+    p = places.Part(o['children'][part])
+    return p.t, p.s
+
+
+def named(db, label, section):
+    """The Offsets an Instance's Model section names."""
+    return [places._key(o) for c in find(db, label)['children'] if c['tag'] == 'Model'
+            and dict(c['attrs'])['section'] == section for g in c['children'] for o in g['children']]
+
+
+class Clothes(unittest.TestCase):
+    OWN = ('back／200', 'upper/back')
+
+    def test_the_gap_over_the_own_outfit_is_the_donors(self):
+        """The donor's back is at -120, the pack's inner side at -130; a coat 60 mm further out moves it 60 mm."""
+        db = places.fitted(database(), body(coat=-180), fitting(), {'upper': 'abc_upb_1p', 'lower': 'abc_lob_1p'})
+        t, s = place_of(db, self.OWN)
+        np.testing.assert_allclose(t, (0, 0, -220), atol=1)
+        np.testing.assert_allclose(s, 1)
+
+    def test_the_same_body_changes_nothing(self):
+        db = places.fitted(database(), body(), fitting(), {'upper': 'abc_upb_1p'})
+        np.testing.assert_allclose(place_of(db, self.OWN)[0], (0, 0, -160), atol=0.1)
+        for key, t in ((BACK, (0, 0, -160)), (HEAD, (0, 50, 106)), (HAND, (90, -10, 0))):
+            np.testing.assert_allclose(place_of(db, key)[0], t, atol=0.1)
+
+    def test_over_a_garment_the_donors_place_stays(self):
+        """Section A, taken over the wardrobe's garments, names the donor's Offset; section B, under the condition of
+        the own piece the item lies on, the measured one."""
+        db = places.fitted(database(), body(coat=-180), fitting(), {'upper': 'abc_upb_1p', 'lower': 'abc_lob_1p'})
+        self.assertEqual(named(db, 'cmn_pack', 'A'), [BACK])
+        self.assertEqual(named(db, 'cmn_pack', 'B'), [self.OWN])
+        np.testing.assert_allclose(place_of(db, BACK)[0], (0, 0, -160))
+        conditions = next(c for c in find(db, 'cmn_pack')['children'] if c['tag'] == 'ModelBConditions')
+        self.assertEqual([dict(c['attrs'])['Name'] for c in conditions['children']], ['abc_upb_1p'])
+
+    def test_a_body_in_one_piece_has_the_measured_place_always(self):
+        own = places.Body(skeleton(), dict(meshes=[
+            head(), box('abc_bdf_o', (-200, 500, -180), (200, 1480, 120), 'MUNE2_jnt')]))
+        db = places.fitted(database(), own, fitting(), {})
+        self.assertEqual(named(db, 'cmn_pack', 'A'), [self.OWN])
+        self.assertFalse([c for c in find(db, 'cmn_pack')['children'] if c['tag'] == 'ModelBConditions'])
+        np.testing.assert_allclose(place_of(db, self.OWN)[0], (0, 0, -220), atol=1)
+        self.assertNotIn(BACK, [places._key(o) for o in bxml.parse(db)[1]['children']])       # (named no more)
+
+    def test_two_models_on_one_offset_move_once(self):
+        """A sword and its scabbard."""
+        two = instance('cmn_two', 203, SHARED, [group([('mci', '1')], BACK), group([('mci', '1')], BACK)])
+        db = places.fitted(database([two]), body(coat=-180), fitting(), {'upper': 'abc_upb_1p'})
+        np.testing.assert_allclose(place_of(db, ('back／203', 'upper/back'))[0], (0, 0, -220), atol=1)
+
+    def test_a_things_side_is_where_it_lies_against_the_donor(self):
+        placed = fitting().points('mci', 1) + (0, 1300, -160)
+        direction, gap = places.Fitting.lying(body(), places.BACK, placed)
+        np.testing.assert_allclose(direction, (0, 0, -1))
+        self.assertAlmostEqual(gap, 10, delta=0.1)
+        direction, _ = places.Fitting.lying(body(), places.BACK, placed + (240, 0, 160))       # (at its left side)
+        np.testing.assert_allclose(direction, (1, 0, 0))
+
+    def test_what_is_hidden_stays_hidden(self):
+        hidden = instance('cmn_hidden', 204, SHARED, [group([('mci', '1')], ('no', 'upper/back'))])
+        d = bxml.parse(database([hidden]))
+        d[1]['children'].append(offset(('no', 'upper/back'), 'MUNE2', (0, 0, 0), 0))
+        db = places.fitted(bxml.write(d), body(coat=-180), fitting(), {'upper': 'abc_upb_1p'})
+        self.assertFalse(place_of(db, ('no', 'upper/back'))[1].any())
+        self.assertEqual(named(db, 'cmn_hidden', 'A'), [('no', 'upper/back')])
+
+    def test_garments_are_no_things(self):
+        coat = instance('abc_coat', 205, 'garment', [group([('mi', '7')])])
+        self.assertFalse(places.placed(coat))
+        umbrella = instance('abc_umbrella', 206, 'garment', [group([('mi', '1')], BACK)])
+        self.assertTrue(places.placed(umbrella))
+        db = places.fitted(database([coat, umbrella]), body(coat=-180), fitting(), {'upper': 'abc_upb_1p'})
+        self.assertEqual(find(db, 'abc_coat'), coat | dict(children=find(db, 'abc_coat')['children']))
+        np.testing.assert_allclose(place_of(db, ('back／206', 'upper/back'))[0], (0, 0, -220), atol=1)
+
+
+class Heads(unittest.TestCase):
+    def fit(self, own):
+        db = places.fitted(database(), own, fitting(), {'upper': 'abc_upb_1p'})
+        return db, *place_of(db, HEAD)
+
+    def test_glasses_stay_at_the_height_of_the_eyes_and_before_the_nose(self):
+        bon = skeleton(L_Eye_Joint=(30, 1675, 80), R_Eye_Joint=(-30, 1675, 80))
+        _, t, s = self.fit(body(bon=bon, face=head(nose=112.0, up=25)))
+        np.testing.assert_allclose(t, (0, 75, 118), atol=0.6)
+        np.testing.assert_allclose(s, 1, atol=0.02)
+
+    def test_a_wider_head_has_wider_glasses(self):
+        _, _, s = self.fit(body(face=head(half=77.0)))
+        np.testing.assert_allclose(s, 80 / 73, atol=0.02)          # (3 mm beside the head, as on the donor)
+        _, _, s = self.fit(body(face=head(half=140.0)))            # (horns are not a head's width)
+        np.testing.assert_allclose(s, places.FACE_SPAN, atol=1e-3)
+
+    def test_the_own_glasses_give_way(self):
+        own = box('abc_item0', (-60, 1635, 90), (60, 1665, 105), 'ATAMA_jnt')
+        db, t, _ = self.fit(body(more=[own]))
+        hides = [dict(h['attrs'])['ObjectName'] for c in find(db, 'cmn_glasses')['children'] if c['tag'] == 'Hides'
+                 for h in c['children']]
+        self.assertEqual(hides, ['abc_item0'])
+        np.testing.assert_allclose(t, (0, 50, 106), atol=0.6)      # (on the face, not on them)
+
+    def test_nothing_else_is_taken_for_glasses(self):
+        for name, joint, up in (('abc_item1', 'ATAMA_jnt', 60), ('abc_har_o', 'ATAMA_jnt', 0),
+                                ('abc_all', 'MUNE2_jnt', 0)):
+            own = box(name, (-60, 1635 + up, 90), (60, 1665 + up, 105), joint)
+            self.assertEqual(body(more=[own]).eyewear, [], name)
+
+    def test_eyes_drawn_elsewhere(self):
+        """A definition's EYES: where the glasses go when the eye joints are not at the eyes."""
+        _, t, _ = self.fit(body(face=head(up=40), eyes=(30, 1690, 80)))
+        np.testing.assert_allclose(t, (0, 90, 106), atol=0.6)
+
+
+class Hands(unittest.TestCase):
+    def test_a_longer_hand_holds_a_thing_further_out(self):
+        db = places.fitted(database(), body(bon=skeleton(NAKA3_L=(916, 1450, 0))), fitting(),
+                           {'upper': 'abc_upb_1p'})
+        t, s = place_of(db, HAND)
+        np.testing.assert_allclose(t, np.array((90, -10, 0)) * (216 / 150) ** 0.5, atol=0.05)
+        np.testing.assert_allclose(s, 1)
+
+    def test_a_giants_things_are_larger(self):
+        giant = skeleton(MOMO_L_jnt=(90, 400, 0))                  # (its trunk twice as tall)
+        size = places.size_of(body(bon=giant), body())
+        self.assertAlmostEqual(size, (places.Body.length(body(bon=giant), 'KUBI_jnt', 'MOMO_L_jnt')
+                                      / places.Body.length(body(), 'KUBI_jnt', 'MOMO_L_jnt')) ** (1 / 3))
+        self.assertGreater(size, 1.2)
+        self.assertEqual(places.size_of(body(bon=skeleton(MOMO_L_jnt=(90, 910, 0))), body()), 1)     # (a tall man's)
+
+
+if __name__ == '__main__':
+    unittest.main()

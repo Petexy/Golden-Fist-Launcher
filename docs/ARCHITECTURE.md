@@ -3637,11 +3637,41 @@ entered in CUSTOMIZE: the cursor passes its cell and the importer draws its
 face grey in that grid (in `shared/`, which every import makes again). The
 pack also gets `wardrobe.txt`, one line per shop row with the row's record
 text (its items by equip slot and its default colours), for the developer's
-tools below; the game does not read it. Every pack's item database,
-a giant's too, keeps the donor's worn items that need only the title's
-common packs (`itemdb.ITEMS`: a pair of glasses now), under the donor's
-indices. All of this is in `pack.REVISION` 9: every pack made before is
-offered for an update.
+tools below; the game does not read it. All of this is in `pack.REVISION` 9:
+every pack made before is offered for an update.
+
+**Its worn items.** Every pack's item database, a giant's too, keeps the
+donor's items that need only the title's common packs, under the donor's
+labels and indices: all glasses, upper and lower accessories, hit effects,
+rage and auras (`itemdb.kept`, a rule over the donor's database by the place
+an item is worn in and the packs its Groups name; `itemdb.WORN` are the
+places). A hit effect takes the whole place of the default character effects,
+which is where a fighter's own effect ids live (its fireballs, its trails),
+so each of the kept ones is given the fighter's ids and files, all but the
+hit effect itself (id 0; `itemdb.with_own_effects`). Rage and aura are places
+of their own and replace nothing of the fighter's.
+
+An item's model is put on a joint by an Offset, made by hand for each of the
+title's 59 fighters. As the donor's, they put things up to 190 mm off an
+added fighter's clothes or 140 mm inside them, and glasses below a man's
+eyes. `convert/places.py` moves them, by what the title's own Offsets were
+measured to keep between its fighters: a thing on the back, chest, hips or
+forearm keeps its gap to what is worn there, along the direction in which it
+lies against the donor (the gap's 10th percentile over a 6 mm grid, which the
+title keeps within 15 to 25 mm); glasses keep the height of the eyes, the gap
+before nose and brows and the gap beside the head, which gives their size; a
+halo keeps its height over the hair; the grip in a hand moves with the hand's
+length; and only a giant's or a dwarf's things change size. The fighter's own
+glasses are not drawn under shop glasses (`Hides`: the title leaves out the
+meshes whose name holds a text while the item is worn). Two places hold for
+one item: over a garment of the wardrobe, which is cut for the donor and
+fitted by the joints, the donor's own Offset is right (its second part,
+OffsetB, is the title's for a garment marked bulky); over the fighter's own
+outfit the measured one. The title chooses between them itself: an Instance's
+second Model section is the one loaded while an Instance its ModelBConditions
+name is worn, here the own outfit's piece under the item. A body in one piece
+(a giant, a preset outfit) has the measured places only. A definition's
+`EYES` says where eyes are drawn that are not at the eye joints (Gon's).
 
 **Its CUSTOMIZE mode.** The mode's character select is not the fights'
 select screen: its grid is an Xtal script in the interfaces' file (entry

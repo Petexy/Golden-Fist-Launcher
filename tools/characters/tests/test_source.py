@@ -230,6 +230,8 @@ class RunStandIn(unittest.TestCase):
                    mock.patch.object(importer, '_talking', side_effect=lambda d, moves, motions, *rest: (
                        moves, motions, {})),
                    mock.patch.object(importer.weapons, 'of_skeleton', return_value=()),
+                   mock.patch.object(importer.places, 'for_pack', side_effect=lambda archives, d, made, codes, log: {
+                       '.xml': made['.xml'] + b' placed'}),
                    mock.patch.object(importer, '_shared', side_effect=lambda s, *rest: made.append(s))]
         with tempfile.TemporaryDirectory() as out, contextlib.ExitStack() as stack:
             for p in patches:
@@ -249,7 +251,7 @@ class RunStandIn(unittest.TestCase):
             with open(os.path.join(target, 'rei.motion'), 'rb') as f:
                 self.assertEqual(f.read(), motion)
             with open(os.path.join(target, 'rei.xml'), 'rb') as f:
-                self.assertEqual(f.read(), b'<hei/> body')
+                self.assertEqual(f.read(), b'<hei/> body placed')
             ini = pack.read_ini(os.path.join(target, 'character.ini'))
         opened.assert_called_once_with('/games/TEKKEN 8')
         self.assertIs(build.call_args[0][0], 'clips')
@@ -333,6 +335,7 @@ class RunOwnVoice(unittest.TestCase):
                    mock.patch.object(importer, '_talking', side_effect=lambda d, moves, motions, *rest: (
                        order.append('mouth'), (moves, motions, {}))[1]),
                    mock.patch.object(importer.weapons, 'of_skeleton', return_value=()),
+                   mock.patch.object(importer.places, 'for_pack', return_value={}),
                    mock.patch.object(importer.wardrobe, 'for_pack', return_value={}),
                    mock.patch.object(importer, '_shared')]
         with tempfile.TemporaryDirectory() as out, contextlib.ExitStack() as stack:
