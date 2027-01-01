@@ -17,6 +17,11 @@ keep from fighter to fighter was measured over its human-sized ones, and is what
     eyes', and the front keeps its gap from brows and nose; so the scale follows the head's width, and the place the
     eyes and the nose (`_glasses`).
   * Other things on the head: their place from the eyes; the halo's from the top of the hair.
+  * Both on the bone the head is skinned to: Gon's head hangs on another than everybody else's (`Body.head_joint`).
+  * A fighter whose chest leans further forward than its head as it stands has the back of its head where things on the
+    back are in the bind pose. The title's Alex stands with 31 degrees between them and none of his things comes near
+    his head; Gon (30, no neck, a head as large as his body; the others 16 at most) had flags, bats and wings go
+    through his: they lean back by those degrees (`Fitting.in_head`).
   * In the hands the grip's distance from the wrist grows as the square root of the hand's length, and the thing's size
     not at all, until a body is a giant's or a dwarf's: then as the third root of its trunk's height (`size_of`:
     1.00 for trunks of 0.93..1.13 of Lars's, 1.15 for Jack's 1.45, 1.21 for Ogre's 1.78).
@@ -36,7 +41,7 @@ import copy
 
 import numpy as np
 
-from ..ttt2 import bone as bonefile, bxml, nud as nudfile
+from ..ttt2 import animation, bone as bonefile, bxml, motbin, motion, nud as nudfile
 from ..ttt2.archive import member_key
 from . import itemdb
 
@@ -49,6 +54,7 @@ SEEN = 0.25                         # ... and not in a direction that shows less
 INSIDE = 4                          # a mm inside the clothes counts as this many outside, looking for a thing's side
 BACK, HIPS, ARM, HAND, HEAD = 'back', 'hips', 'arm', 'hand', 'head'
 PARTS = (('MUNE', BACK), ('KOSHI', HIPS), ('UDE_', ARM), ('TE_', HAND), ('ATAMA', HEAD))   # an Offset's joint -> where
+NOTHING = 0.01                      # an Offset with a scale under this one hides its thing
 SLANT = 0.5 ** 0.5
 # The directions an item may lie in: from the chest back, left, right and front; round the hips the ones between, too
 # (things hang at every angle there, and skirts flare); round an arm, which the bind pose holds out sideways
@@ -57,6 +63,7 @@ AROUND = {BACK: ((0, 0, -1), (1, 0, 0), (-1, 0, 0), (0, 0, 1)),
                  (SLANT, 0, SLANT), (-SLANT, 0, SLANT)),
           ARM: ((0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0))}
 CLOTHES = {BACK: 'trunk', HIPS: 'trunk', ARM: 'arm'}    # ... and which of the body it is held against
+NECK_BONE, HEAD_BONE, HEAD_ASSIST, FACE_ROOT = 'KUBI_jnt', 'ATAMA_jnt', 'ATAMA_jnt_assist', 'ATAMA_Joint'
 HEAD_ROOTS = ('KUBI_jnt', 'KUBI_jnt_assist')
 ARM_ROOTS = ('SAKOTSU_R_jnt', 'SAKOTSU_L_jnt', 'KATA_R_jnt', 'KATA_L_jnt')
 OWN_CLOTHES = ('_bdu', '_bdl', '_bdf', '_dep')      # the meshes of an imported outfit (model.py's names)
@@ -76,6 +83,13 @@ FACE_SPAN = 1.15                    # they get this much wider or narrower than 
                                     # head are not its width; the title's own: 0.88 to 1.22)
 PERSON = (3.0, 2.5)                 # the gaps of glasses before the face and beside the head of Lars, for a donor whose
                                     # head is no person's: Alex's sit half way down his snout, before no face
+HEAD_BACK = 20.0                    # degrees a head is turned back against the chest as its fighter stands, from which
+                                    # what is worn on the back is kept out of it
+HEAD_ROOM = 150.0                   # ... and the mm it needs behind it there (it moves: a pole with 90 was in it)
+LEANS = 1.0, 1.5                    # ... by leaning back this many times the head's turn, the first that clears it,
+LOWER = 30.0                        # ... else (a small thing between the shoulders) by sitting this many mm lower
+STANDING, PACKED = 1, 0x4000        # the moveset's alias of the standing move; an animation number of the motion pack
+NECK, HEAD_TURN = 7, 8              # a body animation's channels of the neck and the head (animation.py)
 LENS_AT, LENS_FAR = 12.0, 70.0      # glasses of the fighter's own have a lens within so many mm round an eye's middle,
                                     # and so many before it
 
@@ -173,11 +187,12 @@ class Body:
     """A body in its bind pose as the items see it: joints, clothes, arms and head as points on their surfaces.
 
     bon: its skeleton; base: its body model; pieces: {EquipPos: [models worn there]} of its default costume (empty: the
-    body model is dressed); eyes: where its left eye is drawn when that is not at its joint (a definition's EYES)."""
+    body model is dressed); eyes: where its left eye is drawn when that is not at its joint (a definition's EYES);
+    head_back: how many degrees its head is turned back against its chest as it stands (`head_back`)."""
 
-    def __init__(self, bon, base, pieces=None, eyes=None):
+    def __init__(self, bon, base, pieces=None, eyes=None, head_back=0.0):
         self.bon, self.names = bon, _names(bon)
-        self.drawn_eyes = eyes
+        self.drawn_eyes, self.head_back = eyes, head_back
         self.world = bonefile.world_matrices(bon)
         head, arms = _under(bon, HEAD_ROOTS), _under(bon, ARM_ROOTS)
         clothes = {pos: [m for model in models for m in model['meshes']] for pos, models in (pieces or {}).items()}
@@ -254,6 +269,31 @@ class Body:
         m[:3, 3] = t
         return self.world[joint] @ m
 
+    def head_joint(self, joint):
+        """The bone an Offset on the head's assist joint has to name: the one the face's joints hang on. That is the
+        assist joint, or the head's bone itself for a head skinned to that (Gon's: face3.reroot; the game does not
+        turn the assist joint with it, and his glasses hung in the air before his forehead)."""
+        assist, face = _joint(self.names, HEAD_ASSIST), _joint(self.names, FACE_ROOT)
+        if joint is None or joint != assist or face is None:
+            return joint
+        other = self.bon['parent'][face]
+        same = other >= 0 and np.allclose(self.world[other][:3, :3], self.world[joint][:3, :3], atol=0.01)
+        return other if same and _joint(self.names, self.names[other]) == other else joint
+
+    def reach_down(self, where):
+        """How far below its place a thing is looked for (mm; more than 0): down the back, not at all elsewhere."""
+        length = self.length('KUBI_jnt', 'MOMO_L_jnt') if where == BACK else None
+        return length or LOWER
+
+    def renamed(self, text, joint):
+        """The Joint text for an Offset that said `text` and is now on this joint; None: the same as it was."""
+        return None if joint == _joint(self.names, text) else self.names[joint]
+
+    def bowed_head(self):
+        """The head as it stands turned back against the chest (head_back), in the chest's bind place: points."""
+        neck = self.world[_joint(self.names, HEAD_BONE)][:3, 3]
+        return (self.crown - neck) @ _tilt(self.head_back).T + neck
+
     def eyes(self):
         """The middle between the eyes, and half their distance; None for a head without eye joints."""
         if self.drawn_eyes is not None:
@@ -270,11 +310,24 @@ class Body:
         return None if None in (i, j) else float(np.linalg.norm(self.world[i][:3, 3] - self.world[j][:3, 3]))
 
 
+def _tilt(degrees):
+    """The rotation about the body's left-right axis that leans what stands upright back by so many degrees."""
+    c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+    return np.array([[1.0, 0, 0], [0, c, s], [0, -s, c]])
+
+
 def quaternion(q):
     x, y, z, w = np.asarray(q, np.float64) / max(np.linalg.norm(q), 1e-9)
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def leant(world, q, degrees):
+    """The rotation q of an item on a joint (its world matrix) leant back with the body's up (`_tilt`)."""
+    half = -np.radians(degrees) / 2
+    x, w = world[0, :3] / np.linalg.norm(world[0, :3]) * np.sin(half), np.cos(half)     # (the left-right axis there)
+    return np.append(w * q[:3] + q[3] * x + np.cross(x, q[:3]), w * q[3] - x @ q[:3])
 
 
 def _ratio(own, donor, power, over=1.0):
@@ -301,15 +354,17 @@ class Part:
 
     @property
     def hidden(self):
-        """Whether it is the title's way to hide a thing: a scale of nothing."""
-        return not self.s.any()
+        """Whether it is the title's way to hide a thing (the other one of two hands' models, a blade that is out only
+        in the move): a scale of a thousandth."""
+        return bool(np.abs(self.s).max() < NOTHING)
 
     @property
     def where(self):
         return next((part for text, part in PARTS if text in self.joint), None)
 
-    def write(self, t, s):
-        values = [None] + ['%g' % round(float(v), 2) for v in t] + [None] * 4 + ['%g' % round(float(v), 4) for v in s]
+    def write(self, t, s, q=None, joint=None):
+        turn = [None] * 4 if q is None else ['%.7g' % v for v in q]
+        values = [joint] + ['%g' % round(float(v), 2) for v in t] + turn + ['%g' % round(float(v), 4) for v in s]
         self.element['attrs'] = [(k, v if n is None else n) for (k, v), n in zip(self.element['attrs'], values)]
 
 
@@ -363,13 +418,15 @@ class Fitting:
                         out.append((self.points(*model), _key(o), part))
         return out
 
-    def _put(self, body, worn, t=None, size=1.0):
-        """An item's points on a body; t: {Offset key: translation}, size: times the Offset's scale."""
+    def _put(self, body, worn, t=None, size=1.0, lean=0.0):
+        """An item's points on a body; t: {Offset key: translation}, size: times the Offset's scale, lean: degrees it
+        is leant back."""
         out = [np.zeros((0, 3))]
         for points, key, part in worn:
             joint = _joint(body.names, part.joint)
             if joint is not None:
-                m = body.place(joint, part.t if t is None else t[key], part.q, part.s * size)
+                turn = leant(body.world[joint], part.q, lean) if lean else part.q
+                m = body.place(joint, part.t if t is None else t[key], turn, part.s * size)
                 out.append(points @ m[:3, :3].T + m[:3, 3])
         return np.concatenate(out)
 
@@ -385,9 +442,17 @@ class Fitting:
         gap, direction = min(touch, key=lambda t: t[0] if t[0] >= 0 else -INSIDE * t[0])
         return np.array(direction, np.float64), gap
 
+    @staticmethod
+    def in_head(body, placed, room=0.0):
+        """Whether an item on the back stands in the head as the fighter stands (its head turned back against its chest
+        by more than others': HEAD_BACK), or less than `room` mm behind it."""
+        if body.head_back < HEAD_BACK:
+            return False
+        return (Relief(body.bowed_head(), (0, 0, -1)).gap(placed) < room).sum() >= CELLS
+
     def surface(self, own, inst, offsets):
-        """The place of an item on the trunk or the arm of a body: ({Offset key: (translation, scale)}, the EquipPos
-        of the clothes it lies on), or None when there is nothing to measure."""
+        """The place of an item on the trunk or the arm of a body: ({Offset key: (translation, scale, rotation or None
+        for the donor's)}, the EquipPos of the clothes it lies on), or None when there is nothing to measure."""
         worn = self._worn(inst, offsets)
         wheres = {part.where for _, _, part in worn}
         if len(wheres) != 1 or not wheres <= set(AROUND) or any(key[0].startswith(DUMMY) for _, key, _ in worn):
@@ -402,14 +467,31 @@ class Fitting:
         direction, touch = self._touch[index]
         size = size_of(own, self.donor)
         trunk = _ratio(own.length('KUBI_jnt', 'MOMO_L_jnt'), self.donor.length('KUBI_jnt', 'MOMO_L_jnt'), 1.0, GIANT)
-        t = {key: part.t * trunk for _, key, part in worn}
-        placed = self._put(own, worn, t, size)
-        gap = own.relief(cloth, direction).gap(placed)
-        if len(gap) >= CELLS:
-            shift = direction * (touch * size - np.percentile(gap, TOUCH))
-            for key, joint in {key: part.joint for _, key, part in worn}.items():   # (a sword and its scabbard: one)
-                t[key] = t[key] + np.linalg.solve(own.world[_joint(own.names, joint)][:3, :3], shift)
-        return {key: (t[key], part.s * size) for _, key, part in worn}, own.outermost(cloth, direction, placed)
+        joints = {key: _joint(own.names, part.joint) for _, key, part in worn}
+
+        def seat(lean, lower=0.0):
+            """(the translations, the item's points) against the clothes, or as they are with nothing under it."""
+            for down in np.arange(lower, own.reach_down(where), LOWER):
+                t = {key: part.t * trunk - own.world[joints[key]][1, :3] * down for _, key, part in worn}
+                placed = self._put(own, worn, t, size, lean)
+                gap = own.relief(cloth, direction).gap(placed)
+                if len(gap) >= CELLS:
+                    shift = direction * (touch * size - np.percentile(gap, TOUCH))      # (a sword, its scabbard: one)
+                    return {key: v + np.linalg.solve(own.world[joints[key]][:3, :3], shift)
+                            for key, v in t.items()}, placed + shift
+            t = {key: part.t * trunk for _, key, part in worn}
+            return t, self._put(own, worn, t, size, lean)
+        lean, (t, placed) = 0.0, seat(0.0)
+        if where == BACK and self.in_head(own, placed, HEAD_ROOM):
+            lower = np.arange(LOWER, own.reach_down(where), LOWER)
+            for times, down in [(times, 0.0) for times in LEANS] + [(1.0, down) for down in lower]:
+                lean = times * own.head_back
+                t, placed = seat(lean, down)
+                if not self.in_head(own, placed):
+                    break
+        turns = {key: leant(own.world[joints[key]], part.q, lean) if lean else None for _, key, part in worn}
+        return {key: (t[key], part.s * size, turns[key]) for _, key, part in worn}, \
+            own.outermost(cloth, direction, placed)
 
 
 def fitted(db, own, fitting, pieces):
@@ -431,11 +513,11 @@ def fitted(db, own, fitting, pieces):
             continue
         places, on = found
         names = {}
-        for key, (t, s) in places.items():
+        for key, (t, s, q) in places.items():
             names[key] = '%s／%s' % (key[0], dict(inst['attrs']).get('index'))
             new = _named(offsets[key], names[key])
             for part in _parts(new):
-                part.write(t, s)
+                part.write(t, s, q)
             added[names[key], key[1]] = new
         label = pieces.get(on) or next(iter(pieces.values()), None)
         _with_places(inst, names, label)
@@ -483,7 +565,7 @@ def _glasses(info, offsets, own, fitting):
         return
     for key, models in sharing.items():
         for part in _parts(offsets[key]):
-            here, there = _joint(own.names, part.joint), _joint(donor.names, part.joint)
+            here, there = own.head_joint(_joint(own.names, part.joint)), _joint(donor.names, part.joint)
 
             def sit(body, joint, t, s):
                 m = body.place(joint, t, part.q, s)
@@ -503,7 +585,8 @@ def _glasses(info, offsets, own, fitting):
                 front, side = goal[0] - now[0]
                 scale = np.clip(scale * (1 + side / now[1]), part.s / FACE_SPAN, part.s * FACE_SPAN * wide)
                 place = place + [0, 0, front]
-            part.write(np.linalg.solve(turned[:3, :3], place - turned[:3, 3]), scale)
+            part.write(np.linalg.solve(turned[:3, :3], place - turned[:3, 3]), scale,
+                       joint=own.renamed(part.joint, here))
 
 
 def _hide(inst, meshes):
@@ -547,7 +630,7 @@ def _in_place(offset, own, fitting):
         if part.where == HAND:
             part.write(part.t * hand, part.s * size)
         elif part.where == HEAD:
-            joint, base = _joint(own.names, part.joint), _joint(donor.names, part.joint)
+            joint, base = own.head_joint(_joint(own.names, part.joint)), _joint(donor.names, part.joint)
             eyes, theirs = own.eyes(), donor.eyes()
             if None in (joint, base) or eyes is None or theirs is None:
                 continue
@@ -559,7 +642,7 @@ def _in_place(offset, own, fitting):
                 new[1] = own.crown[:, 1].max() + large * (point[1] - donor.crown[:, 1].max())
             else:
                 new = eyes[0] + large * (point - theirs[0])
-            part.write(np.linalg.solve(m[:3, :3], new - m[:3, 3]), part.s * large)
+            part.write(np.linalg.solve(m[:3, :3], new - m[:3, 3]), part.s * large, joint=own.renamed(part.joint, joint))
         elif size != 1.0:
             part.write(part.t * trunk, part.s * size)
 
@@ -582,10 +665,32 @@ def for_pack(archives, d, contents, outfit_codes=(), log=print):
             if data.get('EquipType') == itemdb.DEFAULT_COSTUME and numbers:
                 labels[data['EquipPos']] = dict(inst['attrs'])['label']
                 models[data['EquipPos']] = [nudfile.read(contents['parts/model/%s.nud' % n]) for n in numbers]
-        own = Body(bonefile.read(contents[code + '.bon']), nudfile.read(contents[code + '.nud']), models,
-                   getattr(d, 'EYES', None))
+        bon = bonefile.read(contents[code + '.bon'])
+        own = Body(bon, nudfile.read(contents[code + '.nud']), models,
+                   getattr(d, 'EYES', None), head_back(contents, bon))
         out[code + '.xml'] = fitted(db, own, fitting, labels)
     return out
+
+
+def head_back(contents, bon):
+    """How many degrees a fighter's head is turned back against its chest (nose up: positive) in the first frame of
+    its standing move; 0 for a pack without a moveset."""
+    names, world = _names(bon), bonefile.world_matrices(bon)
+    neck, head = _joint(names, NECK_BONE), _joint(names, HEAD_BONE)
+    if '.moveset' not in contents or '.motion' not in contents or None in (neck, head):
+        return 0.0
+    moves, pack = motbin.read(contents['.moveset']), contents['.motion']
+    number = moves.tables['moves'][moves.aliases[STANDING]]['anim']
+    start = motion.pack_items(pack)[0][0]
+    order, clips = motion.mota_offsets(pack, start)
+    if not number & PACKED or number - PACKED >= len(clips):
+        return 0.0
+    at = start + clips[number - PACKED]
+    values = np.asarray(animation.decode_frame(pack, 0, order, at), np.float64)
+    turns = animation.local_rotation(values[[NECK, HEAD_TURN]], animation.header(pack, order, at)['type'])
+    chest = world[bon['parent'][neck]][:3, :3]
+    nose = chest @ turns[0] @ turns[1] @ world[head][:3, :3].T @ (0.0, 0.0, 1.0)
+    return float(np.degrees(np.arctan2(nose[1], nose[2])))
 
 
 def fitting_of(archives, donor):

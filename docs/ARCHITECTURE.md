@@ -3673,6 +3673,14 @@ name is worn, here the own outfit's piece under the item. A body in one piece
 (a giant, a preset outfit) has the measured places only. A definition's
 `EYES` says where eyes are drawn that are not at the eye joints (Gon's).
 
+The places are measured in the bind pose, which hides two things of Gon's.
+He stands with his chest 30 degrees further forward than his head (read from
+the standing move, `places.head_back`; the others 16 at most), so his large
+head is over his back and a flag's pole went through it: what is worn on the
+back leans back by that angle, and sits lower if that is not enough. And his
+head is skinned to another bone than everybody else's (`Body.head_joint`):
+the title's glasses name one that does not turn with it.
+
 **Its CUSTOMIZE mode.** The mode's character select is not the fights'
 select screen: its grid is an Xtal script in the interfaces' file (entry
 `B43EB78F`, class `CharacterSelectCursor`: a table of 3 x 22 fighters, a

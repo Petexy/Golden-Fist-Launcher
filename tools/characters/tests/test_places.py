@@ -1,5 +1,7 @@
 """Where the worn items sit on an added fighter (convert/places.py): made-up bodies of boxes."""
+import types
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -42,13 +44,13 @@ def head(half=70.0, nose=100.0, up=0.0):
     return box('abc_fac', (-half, 1560 + up, -90), (half, 1760 + up, nose), 'ATAMA_jnt')
 
 
-def body(back=-120.0, coat=None, bon=None, more=(), face=None, eyes=None):
+def body(back=-120.0, coat=None, bon=None, more=(), face=None, eyes=None, head_back=0.0):
     """A body whose back lies at z = back, in an upper and a lower piece; coat: the back of its upper piece."""
     coat = back if coat is None else coat
     upper = dict(meshes=[box('abc_bdu_o', (-200, 1050, coat), (200, 1480, 120), 'MUNE2_jnt')])
     lower = dict(meshes=[box('abc_bdl_o', (-180, 500, back), (180, 1050, 120), 'KOSHI_jnt')])
     base = dict(meshes=[face or head()] + list(more))
-    return places.Body(bon or skeleton(), base, {'upper': [upper], 'lower': [lower]}, eyes)
+    return places.Body(bon or skeleton(), base, {'upper': [upper], 'lower': [lower]}, eyes, head_back)
 
 
 PACK = dict(meshes=[box('pack', (-60, -80, -30), (60, 80, 30))])                    # a thing worn on the back
@@ -149,6 +151,17 @@ class Clothes(unittest.TestCase):
         self.assertFalse(place_of(db, ('no', 'upper/back'))[1].any())
         self.assertEqual(named(db, 'cmn_hidden', 'A'), [('no', 'upper/back')])
 
+    def test_a_thing_with_a_hidden_twin_is_measured(self):
+        """A staff has a second model that is out only in the move, hidden at the hips till then: by a scale of a
+        thousandth, as in the title. It is the staff on the back that counts."""
+        staff = instance('cmn_staff', 207, SHARED, [group([('mci', '1')], BACK), group([('mci', '1')], ('no', 'hips'))])
+        d = bxml.parse(database([staff]))
+        d[1]['children'].append(offset(('no', 'hips'), 'KOSHI_jnt', (0, 0, 0), 0.001))
+        db = places.fitted(bxml.write(d), body(coat=-180), fitting(), {'upper': 'abc_upb_1p'})
+        np.testing.assert_allclose(place_of(db, ('back／207', 'upper/back'))[0], (0, 0, -220), atol=1)
+        self.assertEqual(named(db, 'cmn_staff', 'B'), [('back／207', 'upper/back'), ('no', 'hips')])
+        np.testing.assert_allclose(place_of(db, ('no', 'hips'))[1], 0.001)
+
     def test_garments_are_no_things(self):
         coat = instance('abc_coat', 205, 'garment', [group([('mi', '7')])])
         self.assertFalse(places.placed(coat))
@@ -190,10 +203,86 @@ class Heads(unittest.TestCase):
             own = box(name, (-60, 1635 + up, 90), (60, 1665 + up, 105), joint)
             self.assertEqual(body(more=[own]).eyewear, [], name)
 
+    def test_a_head_that_hangs_from_another_bone(self):
+        """Glasses name the head's assist joint. A face whose joints hang on the head's own bone does not turn with
+        that one: its glasses name the bone it does turn with."""
+        def with_assist(face_on):
+            bon = skeleton()
+            n = len(NAMES)
+            return dict(names=NAMES + ['ATAMA_jnt_assist', 'ATAMA_Joint'], parent=bon['parent'] + [3, face_on(n)],
+                        t=np.concatenate([bon['t'], [(0, 10, 0), (0, 0, 0)]]), r=np.zeros((n + 2, 3)),
+                        s=np.ones((n + 2, 3)))
+        d = bxml.parse(database())
+        for o in d[1]['children']:
+            if places._key(o) == HEAD:
+                for c in o['children']:
+                    c['attrs'] = [(k, 'ATAMA_jnt_assist' if k == 'Joint' else v) for k, v in c['attrs']]
+        donor = fitting(body(bon=with_assist(lambda assist: assist)))
+        for face_on, joint in ((lambda assist: assist, 'ATAMA_jnt_assist'), (lambda assist: 3, 'ATAMA_jnt')):
+            own = body(bon=with_assist(face_on))
+            db = places.fitted(bxml.write(d), own, donor, {'upper': 'abc_upb_1p'})
+            o = next(o for o in bxml.parse(db)[1]['children'] if places._key(o) == HEAD)
+            self.assertEqual({places.Part(c).joint for c in o['children']}, {joint})
+            m = own.world[places._joint(own.names, joint)]
+            np.testing.assert_allclose(m[:3, :3] @ place_of(db, HEAD)[0] + m[:3, 3], (0, 1660, 106), atol=0.6)
+
     def test_eyes_drawn_elsewhere(self):
         """A definition's EYES: where the glasses go when the eye joints are not at the eyes."""
         _, t, _ = self.fit(body(face=head(up=40), eyes=(30, 1690, 80)))
         np.testing.assert_allclose(t, (0, 90, 106), atol=0.6)
+
+
+class HeadBack(unittest.TestCase):
+    """A fighter that stands with its chest leant forward has its head over its back: Gon."""
+    POLE = dict(meshes=[box('pole', (-10, -200, -10), (10, 500, 10))])
+
+    def pole(self, head_back, **own):
+        """The lowest and the highest point of a pole on the back, and the head as it stands."""
+        fit = places.Fitting(body(), lambda name, number: self.POLE)
+        own = body(head_back=head_back, **own)
+        db = bxml.parse(places.fitted(database(), own, fit, {'upper': 'abc_upb_1p'}))
+        o = next(o for o in db[1]['children'] if places._key(o) == ('back／200', 'upper/back'))
+        part = places.Part(o['children'][0])
+        m = own.place(NAMES.index('MUNE2_jnt'), part.t, part.q, part.s)
+        placed = fit.points('mci', 1) @ m[:3, :3].T + m[:3, 3]
+        return (m @ (0, -200, 0, 1))[:3], (m @ (0, 500, 0, 1))[:3], own, placed
+
+    def test_a_pole_leans_back_with_the_chest(self):
+        low, high, own, placed = self.pole(30.0)
+        angle = np.degrees(np.arctan2(low[2] - high[2], high[1] - low[1]))
+        self.assertTrue(any(abs(angle - 30 * times) < 0.1 for times in places.LEANS), angle)
+        self.assertFalse(places.Fitting.in_head(own, placed))
+        gap = own.relief('trunk', (0, 0, -1)).gap(placed)
+        self.assertGreater(np.percentile(gap, places.TOUCH), 0)        # (and out of the back)
+
+    def test_it_stands_as_the_donors_with_an_upright_chest(self):
+        for degrees in (0.0, 16.0):
+            low, high, _, _ = self.pole(degrees)
+            self.assertAlmostEqual(high[2], low[2], delta=0.1)
+
+    def test_a_things_rotation_turns_about_the_bodys_axis(self):
+        """Whatever axes the joint has: as a matrix, the lean before the joint's and the item's own rotation."""
+        world = np.eye(4)
+        world[:3, :3] = places.quaternion((0.5, 0.5, -0.5, 0.5))
+        q = np.array([0.1, -0.3, 0.2, 0.9]) / np.linalg.norm([0.1, -0.3, 0.2, 0.9])
+        np.testing.assert_allclose(world[:3, :3] @ places.quaternion(places.leant(world, q, 25.0)),
+                                   places._tilt(25.0) @ world[:3, :3] @ places.quaternion(q), atol=1e-12)
+        np.testing.assert_allclose(places._tilt(90.0) @ (0, 1, 0), (0, 0, -1), atol=1e-12)          # (up goes back)
+
+    def test_how_far_the_head_is_turned_back(self):
+        """From the first frame of the standing move; the chest's own lean is not in it."""
+        turn = np.radians(-25.0) / 2
+        up = places.quaternion((np.sin(turn), 0, 0, np.cos(turn)))
+        moves = types.SimpleNamespace(aliases={places.STANDING: 3}, tables=dict(moves={3: dict(anim=places.PACKED)}))
+        with mock.patch.multiple(places.motion, pack_items=lambda pack: [(0, 0)],
+                                 mota_offsets=lambda pack, start: ('<', [64])), \
+                mock.patch.multiple(places.animation, decode_frame=lambda *a: np.zeros((23, 3)),
+                                    header=lambda *a: dict(type=0),
+                                    local_rotation=lambda values, kind: np.stack([np.eye(3), up])), \
+                mock.patch.object(places.motbin, 'read', lambda data: moves):
+            pack = {'.moveset': b'', '.motion': b''}
+            self.assertAlmostEqual(places.head_back(pack, skeleton()), 25.0)
+        self.assertEqual(places.head_back({}, skeleton()), 0.0)
 
 
 class Hands(unittest.TestCase):
