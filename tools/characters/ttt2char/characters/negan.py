@@ -105,7 +105,10 @@ MOVESET = {
 # left hand, not drawn; weapons.py); the points it hits with (Tekken 7 hit locations: its tip, Tekken 7's own point;
 # 0x6f along the bat, in cm from Tekken 7's grip)
 WEAPONS = [{'mesh': _ITEM + '/Meshes/nsa/extra/nsa_exp_1p/Meshes/SK_CH_nsa_exp_1p', 'bone': 'ATH_R_weapon001',
-            'parent': 'TE_R_jnt', 'pair': 1, 'points': {0x70: 'ATH_R_weapon001_top', 0x6f: 45}}]
+            'parent': 'TE_R_jnt', 'pair': 1, 'points': {0x70: 'ATH_R_weapon001_top', 0x6f: 45}, 'summon': 9}]
+# the bat is out whatever his moves say (they hide it in the right hand, 0x82c5 2, to show it in the left, where it is
+# not drawn): a number none of them has. Only a worn item that takes his right hand puts it away (moveset.item_hands)
+REST_SUMMONS = (9,)
 # the knife and the bat in his left hand (not drawn) hit next to the hand. 0x72 is no point of the bat: the moves
 # that hit with it, (0x72, 0, 0x72, elbow) as Tekken 7's lines of a fist, are punches with the bat held up and back
 # (2, 1,2, 4,2, 1,4,2: its tip 400-750 mm behind the fist at their active frames) or upright (u/f+2, d/f+1,2), so it

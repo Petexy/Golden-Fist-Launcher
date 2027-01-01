@@ -760,6 +760,9 @@ def _options(c, archives, d, wins, vlist, voice_extra, tag_states, bon):
     c.tag_states = tag_states
     if getattr(d, 'HANDS', None) is not None:              # the TTT2 row whose hands its moveset takes
         c.hands_reference = (motbin.read(archives.entry('data006', d.HANDS)), archives.entry('data005', d.HANDS))
+    if getattr(d, 'WEAPONS', None):                        # when the own weapon leaves the hand for a worn item
+        c.item_hand_references = [(motbin.read(archives.entry('data006', row)), prop)
+                                  for row, prop in moveset.ITEM_HANDS]
     c.hit_locations = _hit_locations(d, bon)
 
 
