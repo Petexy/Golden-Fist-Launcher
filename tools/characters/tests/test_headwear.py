@@ -313,12 +313,29 @@ class Database(unittest.TestCase):
         self.assertEqual(H.shop_colour((175, 146, 107), shop), 3)
 
 
+class Wigs(unittest.TestCase):
+    def test_an_outfit_with_hair_of_its_own_gets_the_bare_scalp(self):
+        def el(tag, attrs=(), children=()):
+            return dict(tag=tag, attrs=list(attrs), children=list(children))
+
+        def outfit(index, *texts):
+            return el('Instance', [('index', index)], [
+                el('Hides', [], [el('Hide', [('ObjectName', t)]) for t in texts]),
+                el('Model', [('section', 'A')], [el('Group', [('mi', '117')])])])
+        db = [el('Instances', [], [outfit('427', 'abc_har'), outfit('12', 'abc_bdu'), outfit('13', 'rule')]),
+              el('Offsets')]
+        patch = el('Group', [('mi', '2003')])
+        got = bxml.parse(H._with_items(bxml.write(db), [], {}, patch, ['abc_har_1p']))[0]['children']
+        groups = [[dict(g['attrs'])['mi'] for g in i['children'][1]['children']] for i in got]
+        self.assertEqual(groups, [['117', '2003'], ['117'], ['117']])
+
+
 class Bodies_of_one_head(unittest.TestCase):
     def test_a_skirts_bones_do_not_make_another_head(self):
         joints = [('HARA', -1, (0, 0, 0)), (H.HEAD_JOINT, 0, (0, 90, 0)), (H.HEAD_BONES[1], 1, (0, 90, 0))]
         plain = skeleton(joints)
         # the preset's skirt comes before the head's bones: every number after it is another
-        skirt = skeleton([joints[0], ('SKIRT', 0, (0, -20, 0)), (H.HEAD_JOINT, 0, (0, 90, 0)),
+        skirt = skeleton([joints[0], ('OPT100_A_SKIRTS_LONG_BONE_NAME', 0, (0, -20, 0)), (H.HEAD_JOINT, 0, (0, 90, 0)),
                           (H.HEAD_BONES[1], 2, (0, 90, 0))])
         points, tris = ball(80, rings=6, around=8)
         one = H._same_head([shape('x_har', points, tris, bone=2)], plain, {5: dict(mips=[b'hair'])})
