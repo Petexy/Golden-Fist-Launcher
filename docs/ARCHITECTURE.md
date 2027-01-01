@@ -3140,8 +3140,9 @@ not fit there draws black from its tag-in on. The buffers are sized for the
 title's fighters (20,000-34,000 vertices, 7 MiB each), so the port makes them
 four times as large (`sub_08977AE8`'s configuration; five times with Improved
 fighters, below), which also holds what a player puts on all four, up to
-25,000 vertices each; the log says when a frame has no room for more
-(`sub_089780D8`). The importer keeps an added fighter
+25,000 vertices each (a polygon that gets no room is drawn all the same, from
+what lies in the buffer, as triangles over half the screen; the log says so,
+`sub_089780D8`). The importer keeps an added fighter
 under 42,000 vertices (leaving out added 2P colour layers if it must;
 Noctis, whose model holds all his summoned weapons and his trousers, is
 decimated from 89,000 to about 49,000: every vertex is skinned and drawn

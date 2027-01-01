@@ -7105,8 +7105,10 @@ PPC_FUNC(sub_08A7ED8C) {
     sub_08A7ED8C_orig(ctx, base);
 }
 
-// Skinned vertices' room in this frame's buffer (r3 the buffers, r4 the bytes; an error back when it is full): the
-// polygon they are of is not drawn, and a tag partner left out in a match's first frame stays spoilt (above).
+// Skinned vertices' room in this frame's buffer (r3 the buffers, r4 the bytes; an error back when it is full). The
+// later passes draw a polygon that got none all the same, from whatever lies in the buffer: seen with buffers of 92,000
+// vertices, a fighter as coloured triangles over half the screen, and a tag partner stays spoilt (above). The sizes hold
+// whatever four of the importer's fighters can wear (title/graphics_room.h); the log says so if it happens after all.
 PPC_FUNC(sub_089780D8_orig);
 PPC_FUNC(sub_089780D8) {
     static uint32_t refused = 0; // (drawing is one thread's)
@@ -7114,7 +7116,7 @@ PPC_FUNC(sub_089780D8) {
     sub_089780D8_orig(ctx, base);
     if (ctx.r[3] != 0 && std::has_single_bit(++refused))
         std::fprintf(stderr, "ttt2: warning: the fighters on screen have more vertices than a frame has room for "
-                             "(%u of %u KiB taken, %u more refused, %u times so far): parts of them are missing\n",
+                             "(%u of %u KiB taken, %u more refused, %u times so far): one is drawn torn\n",
                      load(buffers + 108) >> 10, load(buffers + 112) >> 10, size >> 10, refused);
 }
 
