@@ -3666,7 +3666,18 @@ moves they led to are still converted, because other lists lead into some of
 them and the pack is then the same as before but for the new rows. A
 prop is drawn by the wearer's item (its `Changed` part) and heard from the
 common sound list, so neither needs anything of the pack. The command lists
-show no item moves, as none of the title's does.
+show no item moves, as none of the title's does. A Tekken 8 fighter's hands
+keep the donor's finger rows in the moves only a worn item starts
+(`worn_item_moves`): the hammer, the naginata and the shotgun have namesakes
+in Tekken 8, whose rows left the hand open. The title's own armed fighters put
+their weapon away while the item is in the hand (Kunimitsu's property 0x81bb,
+Yoshimitsu's 0x81a3, 0 away and 1 back), and so do the summons an added
+fighter has out by default on a hand, at the same frames, read from those two
+movesets at the import (`item_hands`): Clive's sword hangs on his back
+meanwhile (his definition's `STOWED`), Kunimitsu II's kunai, Victor's knife and
+karambit and Negan's bat are gone. Negan's bat had no summon number for that;
+it has one now and is out by default, so nearly all his moves carry a row that
+keeps it out.
 
 **Its CUSTOMIZE mode.** The mode's character select is not the fights'
 select screen: its grid is an Xtal script in the interfaces' file (entry

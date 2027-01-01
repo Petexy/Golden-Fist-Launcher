@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from ttt2char.convert import moveset, retarget
+from ttt2char.convert import idmaps, moveset, retarget
 from ttt2char.tekken8 import anim, bake
 from ttt2char.ttt2 import animation, motion
 
@@ -223,6 +223,95 @@ class DarkMetalTest(unittest.TestCase):
         self.assertEqual(dark[0, 0, 3], plain[0, 0, 3])
 
 
+class Donor:
+    """A moveset of made-up moves: names, and each one's rows (the condition, the move it leads to, and a part's frame
+    when it goes on), 'item' the test of a worn item; transitions and properties by move."""
+    game = 'ttt2'
+
+    def __init__(self, names, rows, transitions=None, props=None):
+        end, item = idmaps.END_REQ['ttt2'], moveset.ITEM_WORN
+        self.names, self.aliases = names, [0]
+        self.tables = {'requirements': [dict(condition=end, param=0), dict(condition=item, param=27),
+                                        dict(condition=end, param=0)],
+                       'moves': [], 'cancels': [], 'group_cancels': [], 'extra_move_properties': []}
+        for i in range(len(names)):
+            mine = (rows[i] if i < len(rows) else [])
+            p = (props or {}).get(i, [])
+            self.tables['moves'].append(dict(
+                cancel=len(self.tables['cancels']), transition=(transitions or {}).get(i, 0x8001),
+                extraprops=len(self.tables['extra_move_properties']) if p else None))
+            for cond, to, *at in mine:
+                frame = at[0] if at else 1
+                self.tables['cancels'].append(dict(direction=0, button=0 if at else 0x40000001, move_id=to,
+                                                   req=1 if cond == 'item' else 0, win_start=frame, win_end=frame,
+                                                   start_frame=frame))
+            self.tables['cancels'].append(dict(
+                direction=idmaps.LIST_END, button=0, move_id=0, req=0, win_start=0, win_end=0, start_frame=0))
+            if p:
+                self.tables['extra_move_properties'] += [dict(frame=f, id=i, value=v) for f, i, v in p + [(0, 0, 0)]]
+
+    def move_name(self, i):
+        return self.names[i]
+
+    def resolve_alias(self, i):
+        return self.aliases[i - 0x8000] if i - 0x8000 < len(self.aliases) else 0
+
+    def iter_list(self, table, i, end):
+        while True:
+            yield i, self.tables[table][i]
+            if end(self.tables[table][i]):
+                return
+            i += 1
+
+
+class ItemHandsTest(unittest.TestCase):
+    """The moves only a worn item starts, and a fighter's own weapon out of the hand that takes the item."""
+    NAMES = ['stance', 'gun', 'shot', 'after', 'jab', 'tonfa', 'tonfa2', 'flower']
+    ROWS = [[('item', 1), ('item', 5), ('item', 7), (0, 4)], [], [(0, 2)], [], [(0, 3)], [(0, 6, 68)], [], []]
+    AWAY = 0x81bb
+
+    def converter(self, **definition):
+        c = moveset.Converter.__new__(moveset.Converter)
+        c.d = Donor(self.NAMES, self.ROWS, transitions={1: 2, 2: 3})
+        c.defn = types.SimpleNamespace(WEAPONS=[
+            dict(bone='sword', parent='TE_R_jnt', summon=0), dict(bone='back', parent='MUNE2_jnt', summon=1),
+            dict(bone='sheath', parent='KOSHI_jnt', summon=2), dict(bone='knife', parent='TE_L_jnt', summon=3)],
+            **definition)
+        c.shown = [0, 2]                        # (the knife is not out as a round starts)
+        c.item_hand_references = [
+            (Donor(['gun', 'shot', 'jab'], [], props={0: [(6, self.AWAY, 0)], 1: [(0x8001, self.AWAY, 0)],
+                                                      2: [(1, self.AWAY, 0)]}), self.AWAY),
+            (Donor(['tonfa', 'gun'], [], props={0: [(1, 0x81a3, 0), (132, 0x81a3, 1)], 1: [(2, 0x81a3, 0)]}), 0x81a3)]
+        return c
+
+    def test_moves_of_worn_items(self):
+        """Through a transition and back into itself (the gun); not what another move leads to as well."""
+        self.assertEqual(self.converter().worn_item_moves(), {1, 2, 5, 6, 7})
+
+    def test_away_while_the_item_is_in_the_hand(self):
+        self.assertEqual(self.converter().item_hands(), {
+            1: ((6, 0, False),), 2: ((0x8001, 0, False),), 5: ((1, 0, False), (132, 0, True)),
+            6: ((0x8001, 0, False), (132, 0, True))})           # (the part that goes on; never the jab, the flower)
+
+    def test_stowed(self):
+        self.assertEqual(self.converter(STOWED={0: 1}).item_hands()[5], (
+            (1, 0, False), (132, 0, True), (1, 1, True), (132, 1, False)))
+
+    def test_nothing_in_the_hands(self):
+        c = self.converter()
+        c.shown = [2]
+        self.assertEqual(c.item_hands(), {})
+
+    def test_reset_with_changes(self):
+        c = self.converter()
+        on, off = moveset.TT_SUMMON, moveset.TT_DISMISS
+        rows = lambda changes: [(r['frame'], r['id'], r['value']) for r in c.summon_reset(changes)]
+        first = (0x8001, off, moveset.TT_DISMISS_ALL)
+        self.assertEqual(rows(()), [first, (0x8001, on, 0), (0x8001, on, 2)])
+        self.assertEqual(rows(((0x8001, 0, False), (0x8001, 1, True), (26, 0, True), (26, 1, False))),
+                         [first, (0x8001, on, 1), (0x8001, on, 2), (26, on, 0), (26, off, 1)])
+
+
 class HandRowsTest(unittest.TestCase):
     def test_with_props_drops(self):
         c = moveset.Converter.__new__(moveset.Converter)
@@ -240,7 +329,7 @@ class HandRowsTest(unittest.TestCase):
 
     def test_hand_shapes_from_the_stance(self):
         c = moveset.Converter.__new__(moveset.Converter)
-        c.d = types.SimpleNamespace(tables={'moves': [], 'cancels': [], 'group_cancels': []})
+        c.d = types.SimpleNamespace(tables={'moves': []}, aliases=[])
         c.T = {'moves': []}
         c.posed_hands = {}
         c.hand8_shapes = {}
@@ -259,24 +348,18 @@ class HandRowsTest(unittest.TestCase):
     def test_worn_items_keep_their_hands(self):
         """A donor move that only a worn item starts keeps its hand rows, whatever Tekken 8 has by its name."""
         c = moveset.Converter.__new__(moveset.Converter)
-        c.needs_item = lambda x: x['worn']
-        c.d = types.SimpleNamespace(tables={
-            'moves': [{}, {}, {}], 'group_cancels': [dict(direction=0x100, move_id=0, worn=True)],
-            'cancels': [dict(direction=0x100, move_id=1, worn=False), dict(direction=0, move_id=2, worn=False),
-                        dict(direction=0, move_id=2, worn=True)]}, move_name=['hammer', 'jab', 'both'].__getitem__)
-        self.assertEqual(c.worn_item_moves(), {0})
+        c.d = Donor(['stance', 'hammer', 'jab'], [[('item', 1), (0, 2)]])
         c.T = {'moves': [dict(extraprops=0) for _ in range(3)],
                'extra_move_properties': [dict(frame=1, id=0x82d7, value=5), dict(frame=0, id=0, value=0)]}
         c.posed_hands, c.hand8_shapes, c.prefix, c.stats = {}, {}, 'Abc', collections.Counter()
-        c.kn = {'hammer': 0, 'jab': 0, 'both': 0}
+        c.kn = {'hammer': 0, 'jab': 0}
         c.k = types.SimpleNamespace(tables={'moves': [dict(extraprops=0)]})
         c.xp_rows = lambda start: []
         c.hands8 = types.SimpleNamespace()
         c.hands8_generic()
-        self.assertEqual(c.T['moves'][0]['extraprops'], 0)                      # (the hammer: still gripped)
-        for i in (1, 2):
-            at = c.T['moves'][i]['extraprops']
-            self.assertEqual(c.T['extra_move_properties'][at:], [dict(frame=0, id=0, value=0)])
+        self.assertEqual(c.T['moves'][1]['extraprops'], 0)                      # (the hammer: still gripped)
+        at = c.T['moves'][2]['extraprops']
+        self.assertEqual(c.T['extra_move_properties'][at:], [dict(frame=0, id=0, value=0)])
 
     def test_numbers_after_the_donors(self):
         c = moveset.Converter.__new__(moveset.Converter)
