@@ -3415,11 +3415,13 @@ class Converter:
     def summon_reset(self, changes=()):
         """The rows that start a move with the summons as a round starts: all put away, then those out by default
         (default_summons) taken out again; with `changes` ((frame, summon, out)) after it, those of its first frame in
-        place of the default."""
+        place of the default: one away is put away by name too, as the dismissal of all leaves the definition's
+        REST_SUMMONS out (roster.cpp: put_away_summons; Clive fired the handgun with his sword in the same hand)."""
         first = {n: out for f, n, out in changes if f == 0x8001}
         return [dict(frame=0x8001, id=TT_DISMISS, value=TT_DISMISS_ALL)] + \
             [dict(frame=0x8001, id=TT_SUMMON, value=n)
              for n in sorted(set(self.shown) | set(first)) if first.get(n, n in self.shown)] + \
+            [dict(frame=0x8001, id=TT_DISMISS, value=n) for n, out in sorted(first.items()) if not out] + \
             [dict(frame=f, id=TT_SUMMON if out else TT_DISMISS, value=n) for f, n, out in changes if f != 0x8001]
 
     def item_hands(self):

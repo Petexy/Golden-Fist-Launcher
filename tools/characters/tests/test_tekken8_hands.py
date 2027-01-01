@@ -309,7 +309,7 @@ class ItemHandsTest(unittest.TestCase):
         first = (0x8001, off, moveset.TT_DISMISS_ALL)
         self.assertEqual(rows(()), [first, (0x8001, on, 0), (0x8001, on, 2)])
         self.assertEqual(rows(((0x8001, 0, False), (0x8001, 1, True), (26, 0, True), (26, 1, False))),
-                         [first, (0x8001, on, 1), (0x8001, on, 2), (26, on, 0), (26, off, 1)])
+                         [first, (0x8001, on, 1), (0x8001, on, 2), (0x8001, off, 0), (26, on, 0), (26, off, 1)])
 
 
 class HandRowsTest(unittest.TestCase):
