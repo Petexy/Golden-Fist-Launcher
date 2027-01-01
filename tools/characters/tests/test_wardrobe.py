@@ -414,14 +414,14 @@ class Pieces(unittest.TestCase):
         self.assertEqual(wardrobe.worn_extra({upper, lower}, 30, own), 30)
         self.assertEqual(wardrobe.worn_extra(set(), 0, own), 106)      # (nothing of the body: both pieces)
 
-    def test_the_extra_bones_limit_sits_between_what_was_seen_to_load_and_to_crash(self):
-        """The body's extra bones count with its parts': fights loaded with 209 in all (Akuma's Niou outfit, 78 in
-        the body and 131 in its two pieces) and 216 (Clive, 163 + 40 + a garment's 13), and crashed with 255
-        (Miary Zo: 149 + 106)."""
-        self.assertLessEqual(78 + 78 + 53, wardrobe.WORN_EXTRA)
-        self.assertLessEqual(163 + 40 + 13, wardrobe.WORN_EXTRA)
-        self.assertGreater(149 + 1 + 105, wardrobe.WORN_EXTRA)
-        self.assertGreater(98 + 61 + 98, wardrobe.WORN_EXTRA)
+    def test_the_extra_bones_limit_leaves_room_for_what_is_worn_on_top(self):
+        """The body's extra bones count with its parts'. What the first wardrobes could not have is within the limit now
+        (Miary Zo with her hair's chains first: 149 + 1 + 105; Geese's Houou outfit: 98 + 61 + 98), and with the
+        heaviest hair, front hair, sideburns, hair ornament, hat and balloon on top (36 + 25 + 12 + 7 + 23 + 16) a
+        fighter stays under the 523 a fight was seen to load."""
+        self.assertLessEqual(149 + 1 + 105, wardrobe.WORN_EXTRA)
+        self.assertLessEqual(98 + 61 + 98, wardrobe.WORN_EXTRA)
+        self.assertLessEqual(wardrobe.WORN_EXTRA + 36 + 25 + 12 + 7 + 23 + 16, 523)
 
     @staticmethod
     def springs(entries, capsules, rest=b'REST'):

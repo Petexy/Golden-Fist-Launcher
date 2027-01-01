@@ -617,6 +617,13 @@ target_compile_features(graphics_room_test PRIVATE cxx_std_20)
 target_compile_options(graphics_room_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME graphics_room_test COMMAND graphics_room_test)
 
+# A fighter's springs with any number of swinging bones (title/spring_bones.h); made-up spring files.
+add_executable(spring_bones_test spring_bones_test.cpp)
+target_include_directories(spring_bones_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(spring_bones_test PRIVATE cxx_std_20)
+target_compile_options(spring_bones_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME spring_bones_test COMMAND spring_bones_test)
+
 # The developer's customization record (title/test_record.h); made-up items and colours.
 add_executable(test_record_test test_record_test.cpp)
 target_include_directories(test_record_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

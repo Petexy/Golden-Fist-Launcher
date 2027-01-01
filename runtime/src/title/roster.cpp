@@ -7072,9 +7072,9 @@ PPC_FUNC(sub_08BE56E4) {
 // skinned vertices each); added fighters take up to 3.3 MB (Noctis with his
 // weapons 3.9 MB: two of him and two others need 14.4 MB), so the buffers'
 // total in the configuration sub_08977AE8 is given (r4: u8 +16 the count, u32
-// +8 the total, 28 MiB) is tripled while it allocates them (from the title's
-// graphics heap, which title/graphics_room.h makes larger), and with Improved
-// fighters, up to 6.1 MiB each, made four times as large.
+// +8 the total, 28 MiB) is made four times as large while it allocates them
+// (from the title's graphics heap, which title/graphics_room.h makes larger),
+// and with Improved fighters, up to 6.1 MiB each, five times.
 // The resource manager's pool (sub_08A7ED8C: r3 the manager, 0x1084FEF0; r5
 // its size, 20 MiB, allocated there) holds the effect files a match copies in
 // ("alo copy": the common ones, the stage's and each fighter load's effect
@@ -7103,6 +7103,21 @@ PPC_FUNC(sub_08A7ED8C) {
         ctx.r[5] = pool.size;
     }
     sub_08A7ED8C_orig(ctx, base);
+}
+
+// Skinned vertices' room in this frame's buffer (r3 the buffers, r4 the bytes; an error back when it is full). The
+// later passes draw a polygon that got none all the same, from whatever lies in the buffer: seen with buffers of 92,000
+// vertices, a fighter as coloured triangles over half the screen, and a tag partner stays spoilt (above). The sizes hold
+// whatever four of the importer's fighters can wear (title/graphics_room.h); the log says so if it happens after all.
+PPC_FUNC(sub_089780D8_orig);
+PPC_FUNC(sub_089780D8) {
+    static uint32_t refused = 0; // (drawing is one thread's)
+    const uint32_t buffers = ctx.r[3], size = ctx.r[4];
+    sub_089780D8_orig(ctx, base);
+    if (ctx.r[3] != 0 && std::has_single_bit(++refused))
+        std::fprintf(stderr, "ttt2: warning: the fighters on screen have more vertices than a frame has room for "
+                             "(%u of %u KiB taken, %u more refused, %u times so far): one is drawn torn\n",
+                     load(buffers + 108) >> 10, load(buffers + 112) >> 10, size >> 10, refused);
 }
 
 PPC_FUNC(sub_08977AE8_orig);

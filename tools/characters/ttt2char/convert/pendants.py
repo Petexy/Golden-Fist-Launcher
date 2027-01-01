@@ -18,7 +18,8 @@ What hangs beside the legs is kept out of them by their capsules.
 They must not cost the fighter anything: placed() leaves those that gain least by it as they are modelled when the
 skeleton has no room for all, or the fighter would lose its wardrobe or a garment of it (wardrobe.chain_order), and
 says how all of its chains are numbered for that. (Geese's pendant numbered after his trousers' cloth made his upper
-piece list that too, and he lost his 29 outfits: his skeleton and pieces listed 262 extra bones of 216.)
+piece list that too, and he lost his 29 outfits: his skeleton and pieces listed 262 extra bones, and a fight loaded
+with 216 then.)
 """
 import re
 
