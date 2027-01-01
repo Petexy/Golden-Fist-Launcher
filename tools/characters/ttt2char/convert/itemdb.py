@@ -27,6 +27,7 @@ by a path in the common folder). The kept ones therefore get the fighter's ids t
 (`with_own_effects`): as the donor's they would take its fireballs and trails away.
 """
 import copy
+import re
 
 from ..ttt2 import bxml
 
@@ -37,10 +38,11 @@ HIT_EFFECT = 0                         # the effect id of the hit effect, what a
 
 OWN_PACK = ('mi', 'ti', 'bi', 'pi', 'gi', 'hi', 'ei', 'ni')    # a Group's members of the fighter's own packs
 EFFECTS = 'エフェクト'                 # the EquipPos of the character effects (the hit effect worn)
-GLASSES = 'メガネ'
+GLASSES, AURA = 'メガネ', 'オーラ'
+AURA_FILE = re.compile(r'eff_aura(\d)\d(\w)\.alo$')     # an aura's effect file: its kind, its size, its colour
 # The places (EquipPos) whose items the added fighter keeps when they need no pack of its own: glasses, upper and lower
 # accessories, hit effect, rage, aura. Hair accessories (ヘアカスその他) are common too, but are made for the donor's hair
-WORN = (GLASSES, 'その他上半身', 'その他下半身', EFFECTS, 'レイジ', 'オーラ')
+WORN = (GLASSES, 'その他上半身', 'その他下半身', EFFECTS, 'レイジ', AURA)
 SOLD = ('共有アイテム', 'エフェクト')     # ... of these kinds (EquipType "shared item", "effect"): not an artist costume's
 
 
@@ -202,6 +204,31 @@ def with_own_effects(inst, own):
             c['children'] = files if dict(c['attrs']).get('section') == 'A' else []
         elif c['tag'] == 'EffectParameters':
             c['children'] = hit + others
+
+
+def _aura_files(info):
+    """[(Instance, {effect file: (kind, colour, bone)})] of the auras in an item database."""
+    out = []
+    for inst in info['children']:
+        if data_of(inst).get('EquipPos') == AURA:
+            found = [(AURA_FILE.search(a.get('effect', '')), a) for a in (dict(p['attrs']) for p in _parameters(inst))]
+            out.append((inst, {a['effect']: (*m.groups(), a.get('bone')) for m, a in found if m}))
+    return out
+
+
+def auras(info):
+    """{(kind, colour, bone): the effect file} of a fighter's auras, for with_auras."""
+    return {key: path for _, files in _aura_files(info) for path, key in files.items()}
+
+
+def with_auras(info, files):
+    """Has the auras in an item database (changed) come out of another fighter's effect files (`auras`), each its own
+    kind's and colour's: the title has every aura in several sizes."""
+    for inst, named in _aura_files(info):
+        swap = {path: files.get(key, path) for path, key in named.items()}
+        for c in inst['children']:
+            for e in c['children']:
+                e['attrs'] = [(k, swap.get(v, v)) for k, v in e['attrs']]
 
 
 def add_effects(inst, effects):

@@ -3672,6 +3672,9 @@ second Model section is the one loaded while an Instance its ModelBConditions
 name is worn, here the own outfit's piece under the item. A body in one piece
 (a giant, a preset outfit) has the measured places only. A definition's
 `EYES` says where eyes are drawn that are not at the eye joints (Gon's).
+An aura has no place but a size: the title has each in those of its
+fighters, and a giant gets the files of the title's fighter with the
+nearest trunk (`places._auras`: Gigas Jack's, Azazel Ogre's).
 
 The places are measured in the bind pose, which hides two things of Gon's.
 He stands with his chest 30 degrees further forward than his head (read from

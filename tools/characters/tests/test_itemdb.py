@@ -131,6 +131,36 @@ class WithItems(unittest.TestCase):
         self.assertEqual(len(bxml.parse(db)[1]['children']), 1)
 
 
+
+def aura(label, index, *params):
+    """An aura: params (bone, effect file)."""
+    inst = instance(label, index, EFFECT, place=itemdb.AURA, extra=[
+        el('EffectParameters', [], [el('Parameter', [('id', '1'), ('bone', b), ('effect', e)]) for b, e in params])])
+    names = dict.fromkeys(e for _, e in params)
+    inst['children'][1]['children'] = [el('EffectGroup', [('Filename', n)]) for n in names]
+    return inst
+
+
+class Auras(unittest.TestCase):
+    """The title has every aura in the sizes of its fighters: eff_aura<kind><size><colour>.alo."""
+
+    def test_the_big_fighters_files_for_the_same_colour_and_bone(self):
+        small = el('InstanceInfo', [], [
+            aura('cmn_aur_type0red', 1, ('MUNE2', 'cmn/alo/eff_aura00r.alo'), ('HIZA_L', 'cmn/alo/eff_aura01r.alo')),
+            aura('cmn_aur_type0blue', 2, ('MUNE2', 'cmn/alo/eff_aura00b.alo')),
+            aura('cmn_aur_other', 3, (itemdb.ANY_BONE, 'cmn/alo/eff_other.alo')),
+            instance('cmn_glasses', 4, SHARED, [group([('mci', '297')])], place=itemdb.GLASSES)])
+        big = el('InstanceInfo', [], [
+            aura('big_aur_red', 7, ('HIZA_L', 'cmn/alo/eff_aura01r.alo'), ('MUNE2', 'cmn/alo/eff_aura03r.alo')),
+            aura('big_aur_type1', 8, ('MUNE2', 'cmn/alo/eff_aura11b.alo'))])      # (no blue one of kind 0)
+        itemdb.with_auras(small, itemdb.auras(big))
+        red, blue, other, glasses = small['children']
+        self.assertEqual(red, aura('cmn_aur_type0red', 1, ('MUNE2', 'cmn/alo/eff_aura03r.alo'),
+                                   ('HIZA_L', 'cmn/alo/eff_aura01r.alo')))
+        self.assertEqual(blue, aura('cmn_aur_type0blue', 2, ('MUNE2', 'cmn/alo/eff_aura00b.alo')))
+        self.assertEqual(other, aura('cmn_aur_other', 3, (itemdb.ANY_BONE, 'cmn/alo/eff_other.alo')))
+        self.assertEqual(glasses, instance('cmn_glasses', 4, SHARED, [group([('mci', '297')])], place=itemdb.GLASSES))
+
 class HitEffects(unittest.TestCase):
     """The hit effects a player can wear take the place of the default character effects, which hold every effect id of
     the fighter's own: a fighter who wears one keeps its fireballs."""

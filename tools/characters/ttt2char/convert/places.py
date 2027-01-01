@@ -22,6 +22,9 @@ keep from fighter to fighter was measured over its human-sized ones, and is what
     back are in the bind pose. The title's Alex stands with 31 degrees between them and none of his things comes near
     his head; Gon (30, no neck, a head as large as his body; the others 16 at most) had flags, bats and wings go
     through his: they lean back by those degrees (`Fitting.in_head`).
+  * An aura has nothing to sit on, but a size: the title's fighters with trunks of 440 to 640 mm have one that comes out
+    of a region as large as a person (it was all inside Azazel), its Jacks (750 to 790) and bears a larger one and
+    Ogre (970) the largest. A fighter gets those of the nearest trunk among its donor's, Jack's and Ogre's (`_auras`).
   * In the hands the grip's distance from the wrist grows as the square root of the hand's length, and the thing's size
     not at all, until a body is a giant's or a dwarf's: then as the third root of its trunk's height (`size_of`:
     1.00 for trunks of 0.93..1.13 of Lars's, 1.15 for Jack's 1.45, 1.21 for Ogre's 1.78).
@@ -71,6 +74,8 @@ HAIR = ('_har', '_fah', '_hed', '_hef')             # ... of its hair and what i
 FACE, FACE_MESH = '_fac', 'cha:kao_O_OBJ'           # ... its face, and the title's face mesh
 GIANT = 1.15                        # a trunk this much taller or shorter than the donor's makes items larger or smaller
 SIZE_POWER, HAND_POWER = 1 / 3, 1 / 2
+TRUNK = 'KUBI_jnt', 'MOMO_L_jnt'    # the joints its height is between
+BIG = 'jac', 'ogr'                  # the title's fighters whose auras are made for larger bodies
 DUMMY = 'Save'                      # how the Offsets of what an item's move puts on the OPPONENT are named (not worn)
 HALO = 60.0                         # mm over the eyes from which a thing on the head hovers over the hair
 EYES = ('L_Eye_Joint', 'R_Eye_Joint')
@@ -282,7 +287,7 @@ class Body:
 
     def reach_down(self, where):
         """How far below its place a thing is looked for (mm; more than 0): down the back, not at all elsewhere."""
-        length = self.length('KUBI_jnt', 'MOMO_L_jnt') if where == BACK else None
+        length = self.length(*TRUNK) if where == BACK else None
         return length or LOWER
 
     def renamed(self, text, joint):
@@ -339,8 +344,7 @@ def _ratio(own, donor, power, over=1.0):
 
 def size_of(own, donor):
     """How much larger than the donor's an item is made for a body."""
-    trunk = 'KUBI_jnt', 'MOMO_L_jnt'
-    return _ratio(own.length(*trunk), donor.length(*trunk), SIZE_POWER, GIANT)
+    return _ratio(own.length(*TRUNK), donor.length(*TRUNK), SIZE_POWER, GIANT)
 
 
 class Part:
@@ -394,9 +398,11 @@ def placed(inst):
 class Fitting:
     """The places of one donor's worn items, moved to bodies of fighters made from it."""
 
-    def __init__(self, donor, models):
-        """donor: its Body in its default costume; models: (MODELS name, item model number) -> model (read())."""
-        self.donor, self.models, self._points, self._touch = donor, models, {}, {}
+    def __init__(self, donor, models, auras=()):
+        """donor: its Body in its default costume; models: (MODELS name, item model number) -> model (read()); auras:
+        [(the height of a trunk, the effect files of auras for it: itemdb.auras)] of the title's big fighters."""
+        self.donor, self.models, self.auras = donor, models, list(auras)
+        self._points, self._touch = {}, {}
 
     def points(self, name, number):
         """An item model's surface as points, in its own axes."""
@@ -466,7 +472,7 @@ class Fitting:
             return None
         direction, touch = self._touch[index]
         size = size_of(own, self.donor)
-        trunk = _ratio(own.length('KUBI_jnt', 'MOMO_L_jnt'), self.donor.length('KUBI_jnt', 'MOMO_L_jnt'), 1.0, GIANT)
+        trunk = _ratio(own.length(*TRUNK), self.donor.length(*TRUNK), 1.0, GIANT)
         joints = {key: _joint(own.names, part.joint) for _, key, part in worn}
 
         def seat(lean, lower=0.0):
@@ -525,6 +531,7 @@ def fitted(db, own, fitting, pieces):
         if key in offsets:
             _in_place(offsets[key], own, fitting)
     _glasses(info, offsets, own, fitting)
+    _auras(info, own, fitting)
     named = set().union(*(itemdb.offsets_named(i) for i in info['children']))
     table['children'] = [o for o in table['children'] if _key(o) in named] + list(added.values())
     return bxml.write([info, table])
@@ -587,6 +594,15 @@ def _glasses(info, offsets, own, fitting):
                 place = place + [0, 0, front]
             part.write(np.linalg.solve(turned[:3, :3], place - turned[:3, 3]), scale,
                        joint=own.renamed(part.joint, here))
+
+
+def _auras(info, own, fitting):
+    """Gives a giant the auras of the title's fighter with the nearest trunk; most keep their donor's."""
+    trunk, theirs = own.length(*TRUNK), fitting.donor.length(*TRUNK)
+    if trunk and theirs:
+        _, files = min([(theirs, None)] + fitting.auras, key=lambda a: abs(a[0] - trunk))
+        if files is not None:
+            itemdb.with_auras(info, files)
 
 
 def _hide(inst, meshes):
@@ -708,4 +724,7 @@ def fitting_of(archives, donor):
             pieces[data['EquipPos']] = [nudfile.read(archives.read(member_key(pack, int(dict(g['attrs'])['mi']))))
                                         for g in itemdb.groups(inst) if 'mi' in dict(g['attrs'])]
     packs = {'mci': COMMON_MODELS, 'mi': pack}
-    return Fitting(Body(bon, base, pieces), lambda name, n: nudfile.read(archives.read(member_key(packs[name], n))))
+    auras = [(Body(bonefile.read(archives.read_name(big + '.bon')), dict(meshes=[])).length(*TRUNK),
+              itemdb.auras(bxml.parse(archives.read_name(big + '.xml'))[0])) for big in BIG]
+    return Fitting(Body(bon, base, pieces), lambda name, n: nudfile.read(archives.read(member_key(packs[name], n))),
+                   auras)

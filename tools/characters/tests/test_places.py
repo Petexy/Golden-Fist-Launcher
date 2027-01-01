@@ -293,6 +293,16 @@ class Hands(unittest.TestCase):
         np.testing.assert_allclose(t, np.array((90, -10, 0)) * (216 / 150) ** 0.5, atol=0.05)
         np.testing.assert_allclose(s, 1)
 
+    def test_a_giant_has_a_giants_auras(self):
+        """Those of the title's fighter with the nearest trunk: the donor's are 560 mm here, the big ones' made up."""
+        def given(trunk):
+            own = body(bon=skeleton(MOMO_L_jnt=(0, 1500 - trunk, 0)))
+            with mock.patch.object(itemdb, 'with_auras') as gives:
+                places._auras('the items', own, places.Fitting(body(), None, [(800.0, 'large'), (1000.0, 'huge')]))
+            return [call.args for call in gives.call_args_list]
+        for trunk, files in ((450, None), (640, None), (700, 'large'), (850, 'large'), (1300, 'huge')):
+            self.assertEqual(given(trunk), [('the items', files)] if files else [], trunk)
+
     def test_a_giants_things_are_larger(self):
         giant = skeleton(MOMO_L_jnt=(90, 400, 0))                  # (its trunk twice as tall)
         size = places.size_of(body(bon=giant), body())
