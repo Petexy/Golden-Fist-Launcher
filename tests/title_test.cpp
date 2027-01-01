@@ -1752,6 +1752,67 @@ void test_menudata() {
           "menudata: the menu after the statics");
 }
 
+// CUSTOMIZE's menu as the title has it: eight rows, two of them hidden with their descriptions and values, the last
+// one TOUCH SELECT (`last`: its name, `opens`: the frame its script goes to); after it another frame. `gone`: the
+// file remove_touch_select_row is to make of it.
+std::vector<uint8_t> customize_menu(bool gone = false, const std::string& last = "MenuItemMode004-08",
+                                    const std::string& opens = "FrameCustomizeEasyInput", bool value = true) {
+    enum : uint32_t { kMenuData, kFrame, kMenu, kItem, kStatic, kOnLoad = 100, kOnEnter = 104, kOnUp = 106 };
+    enum : uint32_t { kName, kText, kTextId, kVisible, kFocusable };
+    using Attributes = std::vector<std::pair<uint32_t, std::string>>;
+    const auto hide = [](Attributes& a) { a.insert(a.end(), {{kVisible, "false"}, {kFocusable, "false"}}); };
+    Bx b;
+    b.d = {'B', 'X', '0', '1', 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    b.element(kMenuData, "", {}, 2);
+    b.element(kFrame, "", {{kName, "FrameMode004-01"}}, 1 + 8 + (value ? 8 : 7));
+    b.element(kMenu, "", {{kName, "MenuMode004-01"}}, 1 + (gone ? 7 : 8) + 1);
+    b.element(kOnLoad, icon_script(), {}, 0);
+    for (const char* row : {"01", "02", "03", "04", "05", "07", "06"}) {
+        Attributes attributes = {{kName, "MenuItemMode004-"s + row}, {kText, "row "s + row}};
+        if (row == "04"s || row == "05"s) hide(attributes);
+        b.element(kItem, "", attributes, 1);
+        b.element(kOnEnter, "xtal customize "s + row, {}, 0);
+    }
+    if (!gone) {
+        b.element(kItem, "", {{kName, last}, {kText, "TOUCH"}, {kTextId, "4,1669"}}, 1);
+        b.element(kOnEnter, "xtal go "s + opens, {}, 0);
+    }
+    b.element(kOnUp, "xtal up", {}, 0);
+    for (const char* prefix : {"StaticMode004-0", "StaticValueMode004-0"}) {
+        for (int i = 1; i <= 8; ++i) {
+            Attributes attributes = {{kName, prefix + std::to_string(i)}, {kText, "line "s + std::to_string(i)}};
+            if (i == 4 || i == 5 || (gone && i == 8)) hide(attributes);
+            if (i < 8 || value || prefix == "StaticMode004-0"s) b.element(kStatic, "", attributes, 0);
+        }
+    }
+    b.element(kFrame, "", {{kName, "FrameCustomizeEasyInput"}}, 1);
+    b.element(kMenu, "", {{kName, "MenuEasyInput"}}, 0);
+    const uint32_t tags = static_cast<uint32_t>(b.d.size());
+    b.table({{kMenuData, "menudata"}, {kFrame, "frame"}, {kMenu, "menu"}, {kItem, "menuitemtext"}, {kStatic, "statictext"},
+             {kOnLoad, "OnLoad"}, {kOnEnter, "OnEnter"}, {kOnUp, "OnUp"}});
+    const uint32_t attributes = static_cast<uint32_t>(b.d.size());
+    b.table({{kName, "name"}, {kText, "text"}, {kTextId, "textid"}, {kVisible, "visible"}, {kFocusable, "focusable"}});
+    for (int i = 0; i < 4; ++i) {
+        b.d[8 + i] = static_cast<uint8_t>(tags >> (24 - 8 * i));
+        b.d[12 + i] = static_cast<uint8_t>(attributes >> (24 - 8 * i));
+    }
+    return b.d;
+}
+
+void test_touch_select_row() {
+    const std::vector<uint8_t> file = customize_menu();
+    const auto out = menudata::remove_touch_select_row(file);
+    check(out == customize_menu(true), "touch select: its row is out of CUSTOMIZE's menu, its description and value hidden, the rest as it was");
+    check(out && !menudata::remove_touch_select_row(*out), "touch select: not twice");
+    check(!menudata::remove_touch_select_row(customize_menu(false, "MenuItemMode004-09")), "touch select: another last row stays");
+    check(!menudata::remove_touch_select_row(customize_menu(false, "MenuItemMode004-08", "FrameCustomizeTagPreset")),
+          "touch select: a row that opens something else stays");
+    check(!menudata::remove_touch_select_row(customize_menu(false, "MenuItemMode004-08", "FrameCustomizeEasyInput", false)),
+          "touch select: a menu without its value stays (its bar would)");
+    check(!menudata::remove_touch_select_row(offline_menu()), "touch select: a file without CUSTOMIZE's menu");
+    check(!menudata::remove_touch_select_row({file.begin(), file.begin() + static_cast<ptrdiff_t>(file.size() / 2)}), "touch select: a cut file");
+}
+
 // OPTIONS, GAME OPTIONS (two settings and DEFAULT) and DISPLAY SETTINGS, as the title's menus have them.
 std::vector<uint8_t> options_menu(bool blur = true) {
     enum : uint32_t { kMenuData, kFrame, kMenu, kItem, kStatic, kSelect, kChoice, kEvents = 100 };
@@ -2223,6 +2284,7 @@ int main() {
     test_copyright_line();
     test_logo();
     test_menudata();
+    test_touch_select_row();
     test_graphics_menu();
     test_lettering();
     if (g_failures == 0) std::printf("title_test: all passed\n");

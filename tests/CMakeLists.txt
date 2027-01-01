@@ -639,6 +639,12 @@ target_compile_options(customize_store_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME customize_store_test COMMAND customize_store_test)
 
 # CUSTOMIZE mode's character grid with the added fighters' cells (title/customize_grid.h); a made-up script.
+add_executable(tag_teams_test tag_teams_test.cpp)
+target_include_directories(tag_teams_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(tag_teams_test PRIVATE cxx_std_20)
+target_compile_options(tag_teams_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME tag_teams_test COMMAND tag_teams_test)
+
 add_executable(customize_grid_test customize_grid_test.cpp)
 target_include_directories(customize_grid_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
 target_compile_features(customize_grid_test PRIVATE cxx_std_20)

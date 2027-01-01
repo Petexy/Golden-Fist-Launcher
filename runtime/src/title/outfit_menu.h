@@ -54,8 +54,12 @@ private:
 
 // Native chooser confirmations in sub_033E39B0. Other calls to the pick
 // function include opening CHANGE COSTUME: their button value must survive.
+// The picks of a registered team's two members (PRESET TAG, sub_033E67D0) confirm as well.
+constexpr bool of_team(uint32_t return_address) {
+    return return_address == 0x033E7B28 || return_address == 0x033E7BE8;
+}
 constexpr bool confirming(uint32_t return_address) {
-    return return_address == 0x033E3B30 || return_address == 0x033E3BDC;
+    return return_address == 0x033E3B30 || return_address == 0x033E3BDC || of_team(return_address);
 }
 
 constexpr uint32_t native_style(size_t outfit_count, uint32_t return_address, uint32_t input) {
@@ -69,6 +73,9 @@ static_assert(native_style(7, 0x033E3B30, 7) == 1);
 static_assert(native_style(7, 0x033E3BDC, 4) == 1);
 static_assert(native_style(0, 0x033E3BDC, 4) == 4);
 static_assert(native_style(9, 0x033E3BDC, 9) == 1);
+// A registered team hands on its costume's number (5: the first), not a row.
+static_assert(native_style(1, 0x033E7B28, 5) == 1);
+static_assert(native_style(0, 0x033E7BE8, 5) == 5);
 
 // A loader slot can be reused by the menu without another loadPlayer call.
 // A remembered appearance must never replace that new recipe's fighter.

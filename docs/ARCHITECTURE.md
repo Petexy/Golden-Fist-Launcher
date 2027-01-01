@@ -3672,18 +3672,45 @@ The title's save call has no failure of its own, so a save the disk refuses
 is said on the screen by the port (`framedata::notice`: a box in the title's
 fonts over the picture, the overlay Practice's panels use, in the language
 shown), and again when
-a later try has written it. The mode's two other screens with a character
-grid, REGISTER TAG and TOUCH SELECT, are the title's own code with the
-fights' grid, where the cursor stands on an added fighter's cell as on any
-other; both keep their picks in the title's save by select id and read
-tables of 63 fighters by it (the tag screen's costume panel never finished
-loading for an added fighter and took no more input). A confirm on an added
-fighter's cell is taken out of the screen's events there (`sub_0267499C`,
-`sub_02675C18`, `sub_0239C4B8`) and the notice says why. The other screens
+a later try has written it. The other screens
 that place their cursor through the class (the profile's character
 information, the gallery's ending movies) keep handlers of their own over
 the title's 3 x 22 cells: no added cell can be reached there, and the class
 now draws their cursor a row down with the new top row, as the layouts do.
+
+**Registered teams.** REGISTER TAG (the title's own code, with the fights' grid) makes the player's ten teams, and
+PRESET TAG on the fights' character select picks one. A team is five bytes in the profile (+530): two select ids,
+two costumes, 1 when there is one. In memory a team holds an added fighter's real id, and for its costume a slot's
+number, 5 for its first outfit or 10 + n for outfit n. On the disk it never does: ids move when packs are added or
+removed, and one without its pack makes a build read outside the title's tables. So when the title copies the
+profile into its save (`sub_04FCE194`) a team with an added fighter goes to the port's own file,
+`<save folder>/customize/tag_teams.txt`, by the packs' and outfits' codes, and its place in the save is an empty
+team; when it reads the save (`sub_04FCD354`) the teams of that file go into the places that are empty there. A
+team one of whose fighters is not installed is not shown and stays in the file until another is registered in its
+place. (`title/tag_teams.h`, `tests/tag_teams_test.cpp`; the hooks are in `roster.cpp`, "REGISTER TAG".)
+
+What the two screens cannot do with an added id is made good where they do it: both costume states store an id above
+62 as 62 and a costume above 9 as 9 (put right as they draw the row, `sub_0296D17C`; the second member's own check
+against the first then works too); the rows' portraits take their label from a table of 59 (`sub_0296BCC4`, a row of
+it lent for the call), the select screen's list from a string made of such a table (`sub_029522EC`); both read the
+rank from the profile's row of the id (the fighter's own row, `record_store.h`). The costume panel knows a costume
+by its type and has room for ten rows, and an added fighter's outfits are all of one type and up to 14, with five
+slots after them: its list is kept outside, the panel holds the ten rows of it round the four it shows
+(`tag_teams::panel_offset`), and each outfit has a texture of its own (`sub_0266DBBC`, `sub_0266DED0`). A chosen
+team's costume goes to the pick as the outfit (`sub_033E3150`, `outfit_menu::of_team`), and as both members are put in
+at once, each one's big picture and name are set with its own entries (`sub_06F4C2E0`). With the grid's new top row
+the screen's cursor was drawn a row too high, for every fighter: it has its own copy of the place of row 1
+(`kTagCursorRowOne`).
+
+**The mode's menu.** CUSTOMIZE's menu (menus' file, frame FrameMode004-01, menu MenuMode004-01) has no TOUCH
+SELECT, for anyone: it set up the GamePad's touch moves (frame FrameCustomizeEasyInput, which nothing else opens),
+and there is no GamePad. `menudata::remove_touch_select_row` takes its row (MenuItemMode004-08, the last) out of the
+file at start-up, so the cursor goes round at REGISTER TAG, and hides its description and value
+(StaticMode004-08, StaticValueMode004-08: `visible` and `focusable` false), as the title's own file hides those of
+rows 04 and 05. A row's bar and icon are drawn while its description or value is visible, whether or not there is
+a row: without that an empty bar with the icon stayed. The two are not taken out, for the script that moves the
+cursor hides a description for each entry of the menu's icon array. The change is made where SOLO GHOST BATTLE's
+row is added, and again in `prepare_customize_select`.
 
 **Testing its wardrobe.** Three developer switches, off unless set, none of
 them a player's option: `TTT2_TEST_CUSTOMIZE=<code or #id>:<record text>`

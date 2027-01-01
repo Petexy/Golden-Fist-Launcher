@@ -11,6 +11,7 @@
 #include "title/summon_fade.h"
 #include "title/customize_grid.h"
 #include "title/customize_store.h"
+#include "title/tag_teams.h"
 #include "title/graphics_menu.h"
 #include "title/improved_models.h"
 #include "title/menudata.h"
@@ -156,6 +157,9 @@ constexpr GridPlace kRowCells[] = {{12, -1}, {10, -1}, {13, -1}, {9, -1}, {14, -
 // button guide while the grid is shown (see sub_04DC933C).
 constexpr uint32_t kRandomCell = 54, kCursorRowOne = 0x10531388;
 constexpr float kRowsCursorRow = 148.0f + 65.0f;
+// (REGISTER TAG draws the same grid with a cursor of its own, which has its own copy of that place)
+constexpr uint32_t kTagCursorRowOne = 0x10070750;
+constexpr float kRowsTagCursorRow = 148.0f + 65.0f;
 bool g_grid_rows = false;       // shared/grid.ini `grid = rows`: the grid with the new top row
 constexpr uint32_t kFirstAddedCell = 62;
 std::optional<select_grid::RandomTwin> g_random_twin; // the '?' of the new top row and of the title's top row
@@ -328,6 +332,7 @@ constexpr uint32_t kFirstOutfitId = 0x10000, kOutfitIdEnd = kFirstOutfitId + 128
 uint32_t g_outfit_picks[2][2] = {};
 outfit_menu::BodySelections g_outfit_bodies;
 uint32_t g_outfit_cursor = 0, g_outfit_choice = 0;
+uint32_t g_preset_outfit = 0; // the outfit of the registered team's member being picked (sub_033E3150)
 bool g_active = false; // any
 effect_room::Effects g_effects; // the heaviest load of the installed packs' effects (title/effect_room.h)
 
@@ -1406,6 +1411,7 @@ void place_cells() {
     if (rows) {
         store(kGrid + 32 * kRandomCell + kCellRow, static_cast<uint32_t>(-1));
         store(kCursorRowOne, std::bit_cast<uint32_t>(kRowsCursorRow));
+        store(kTagCursorRowOne, std::bit_cast<uint32_t>(kRowsTagCursorRow));
     }
     std::vector<Cell> cells;
     for (uint32_t c = 0; c < kTitleCells; ++c) {
@@ -3032,29 +3038,34 @@ PPC_FUNC(sub_04DCAE7C) {
 // the 59 fighters' (0x10864000, 32 bytes each) passed to sub_029522EC(ui,
 // node, string r5) at kGhostFaces (the card's fighter, its partner): for an
 // added fighter, one of its own (the layouts have its label beside Paul's).
+// The character select's list of registered teams (kTeamListFace) passes a
+// string it has made from a table of the same size: there the member's id is
+// the byte at r30 + r19.
 constexpr uint32_t kGhostFaceStrings = 0x10864000, kGhostFaces[] = {0x0297381C, 0x02973868};
+constexpr uint32_t kTeamListFace = 0x02955270;
 std::vector<uint32_t> g_face_strings; // by slot: its string object, 0 until made
+uint32_t face_string(int k) {
+    g_face_strings.resize(g_added.size());
+    if (g_face_strings[k] == 0) {
+        const std::string label = "face_" + g_added[k].code;
+        const uint32_t object = system_alloc(kStringSize);
+        std::memcpy(guest_pointer(object), guest_pointer(kGhostFaceStrings), kStringSize);
+        store(object + kStringPointer, guest_string(label));
+        store(object + kStringLength, static_cast<uint32_t>(label.size()));
+        store(object + kStringCapacity, std::max<uint32_t>(static_cast<uint32_t>(label.size()), 16));
+        g_face_strings[k] = object;
+    }
+    return g_face_strings[k];
+}
 PPC_FUNC(sub_029522EC_orig);
 PPC_FUNC(sub_029522EC) {
     const uint32_t string = ctx.r[5];
     if (g_active && (ctx.lr == kGhostFaces[0] || ctx.lr == kGhostFaces[1]) && string >= kGhostFaceStrings + kStringSize * 59 &&
         (string - kGhostFaceStrings) % kStringSize == 0) {
         const int k = slot_of_id((string - kGhostFaceStrings) / kStringSize);
-        if (k < 0) {
-            ctx.r[5] = kGhostFaceStrings; // never a string past the array
-        } else {
-            g_face_strings.resize(g_added.size());
-            if (g_face_strings[k] == 0) {
-                const std::string label = "face_" + g_added[k].code;
-                const uint32_t object = system_alloc(kStringSize);
-                std::memcpy(guest_pointer(object), guest_pointer(kGhostFaceStrings), kStringSize);
-                store(object + kStringPointer, guest_string(label));
-                store(object + kStringLength, static_cast<uint32_t>(label.size()));
-                store(object + kStringCapacity, std::max<uint32_t>(static_cast<uint32_t>(label.size()), 16));
-                g_face_strings[k] = object;
-            }
-            ctx.r[5] = g_face_strings[k];
-        }
+        ctx.r[5] = k < 0 ? kGhostFaceStrings /* never a string past the array */ : face_string(k);
+    } else if (g_active && ctx.lr == kTeamListFace) {
+        if (const int k = slot_of_id(load8(ctx.r[30] + ctx.r[19])); k >= 0) ctx.r[5] = face_string(k);
     }
     sub_029522EC_orig(ctx, base);
 }
@@ -3829,6 +3840,21 @@ PPC_FUNC(sub_06EFA17C) {
     sub_06EFA17C_orig(ctx, base);
 }
 
+// A registered team's two members are put in at once, and the names and big
+// pictures of both are set from their labels in sub_06F4C2E0 (from the
+// cursors' function, at the calls returning here), each with the entries of
+// its own member.
+constexpr SelectSite kSelectPictures[] = {{0x06F4D12C, 0}, {0x06F4D26C, 0}, {0x06F4D40C, 1}};
+PPC_FUNC(sub_06F4C2E0_orig);
+PPC_FUNC(sub_06F4C2E0) {
+    const int shown = g_shown;
+    for (const SelectSite& s : kSelectPictures) {
+        if (any_art() && s.lr == ctx.lr) show_added(g_select_slot[ctx.r[19] & 1][s.member]);
+    }
+    sub_06F4C2E0_orig(ctx, base);
+    show_added(shown);
+}
+
 // The select screen's record plates (sub_06F48E08: for each player, the rank,
 // wins and losses with the fighter under the cursor, per team member) find
 // the fighter's id from its UI position (record of the position, id of the
@@ -4050,6 +4076,7 @@ PPC_FUNC(sub_06F046D4) {
 // A fighter's list of costumes: an added fighter's (see kCostumeLists), in
 // the place of Paul's row while the function reads it.
 constexpr uint32_t kPanelNatives = 0x085B416C, kPanelNativesEnd = 0x085B4E00;
+constexpr uint32_t kTagCostumeList = 0x02675008; // (in sub_02674F60, through a thunk)
 PPC_FUNC(sub_0580D690_orig);
 PPC_FUNC(sub_0580D690) {
     const int k = slot_of_id(ctx.r[4]);
@@ -4057,6 +4084,7 @@ PPC_FUNC(sub_0580D690) {
     // costumes, then its customization slots: an added fighter has the slots only there (its costumes are whole
     // bodies of their own, not records; and the natives keep at most ten rows on their stack).
     if (k >= 0 && ctx.lr >= kPanelNatives && ctx.lr < kPanelNativesEnd) return; // (the caller's list is empty)
+    if (k >= 0 && ctx.lr == kTagCostumeList) return; // (REGISTER TAG's panel: its list is made in sub_02674F60)
     if (k < 0 || g_costumes[k].entries == 0) {
         sub_0580D690_orig(ctx, base);
         return;
@@ -4121,6 +4149,7 @@ PPC_FUNC(sub_033E265C) {
     const uint32_t old_cursor = g_outfit_cursor, old_choice = g_outfit_choice;
     g_outfit_cursor = cursor;
     g_outfit_choice = k >= 0 && ctx.r[8] > 0 && ctx.r[8] <= g_added[k].outfits.size() ? ctx.r[8] - 1 : 0;
+    if (k >= 0 && outfit_menu::of_team(ctx.lr)) g_outfit_choice = g_preset_outfit; // (r8 is the team's costume)
     // Opening and confirming use this same function. Only confirmation may
     // substitute the native equipment style; opening must keep its input.
     // (an added fighter has one equipment style, whatever row was confirmed: an outfit or a saved slot)
@@ -4286,16 +4315,6 @@ constexpr language::Text kSavedNow = {"The customization is saved now.",
     "\xD0\xB2\xD0\xBD\xD0\xB5\xD1\x88\xD0\xBD\xD0\xBE\xD1\x81\xD1\x82\xD0\xB8 "
     "\xD1\x81\xD0\xBE\xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB5\xD0\xBD\xD1\x8B.",
     "Personalizacja jest ju\xC5\xBC zapisana."};
-constexpr language::Text kNoAddedPick = {"Added fighters cannot be set on this screen.",
-    "Les combattants ajout\xC3\xA9s ne peuvent pas \xC3\xAAtre choisis sur cet \xC3\xA9" "cran.",
-    "Hinzugef\xC3\xBCgte K\xC3\xA4mpfer k\xC3\xB6nnen auf diesem Bildschirm nicht gew\xC3\xA4hlt werden.",
-    "I personaggi aggiunti non possono essere scelti in questa schermata.",
-    "Los luchadores a\xC3\xB1" "adidos no se pueden elegir en esta pantalla.",
-    "\xD0\x94\xD0\xBE\xD0\xB1\xD0\xB0\xD0\xB2\xD0\xBB\xD0\xB5\xD0\xBD\xD0\xBD\xD1\x8B\xD1\x85 "
-    "\xD0\xB1\xD0\xBE\xD0\xB9\xD1\x86\xD0\xBE\xD0\xB2 \xD0\xBD\xD0\xB5\xD0\xBB\xD1\x8C\xD0\xB7\xD1\x8F "
-    "\xD0\xB2\xD1\x8B\xD0\xB1\xD1\x80\xD0\xB0\xD1\x82\xD1\x8C \xD0\xBD\xD0\xB0 \xD1\x8D\xD1\x82\xD0\xBE\xD0\xBC "
-    "\xD1\x8D\xD0\xBA\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB5.",
-    "Na tym ekranie nie mo\xC5\xBCna wybra\xC4\x87 dodanych postaci."};
 
 PPC_FUNC(sub_02669380_orig);
 PPC_FUNC(sub_02669380) {
@@ -4664,34 +4683,296 @@ PPC_FUNC(sub_026466F0) {
     sub_026466F0_orig(ctx, base);
 }
 
-// REGISTER TAG and TOUCH SELECT (CUSTOMIZE mode's two other screens with a character grid) are the title's own
-// code, not scripts: their grid is the fights' one, where the cursor stands on an added fighter's cell as on any
-// other. Both keep what is picked in the title's save by select id, and read tables of the title's 63 fighters
-// by it (the tag screen's costume panel never finished loading for an added fighter and took no input any more).
-// So a confirm on an added fighter's cell is not passed on, as the title itself passes none on for a fighter
-// already in the team: REGISTER TAG's two grid states (the team's first and second member: sub_0267499C,
-// sub_02675C18; the cursor's cell at this + 136) and TOUCH SELECT's (sub_0239C4B8; this + 112) read the
-// screen's events (a word of bits set by the menu's handlers, 8: confirm) each frame.
-constexpr uint32_t kTagScreenEvents = 0x10851834 + 8, kTouchScreenEvents = 0x108516E4 + 8, kEventConfirm = 8;
+// ------------------------------------------------------------------ REGISTER TAG, and its teams on the character select
+
+// CUSTOMIZE > REGISTER TAG (the title's own code, no script) makes the player's ten teams: two fighters and a costume
+// for each, five bytes a team in the profile (title/tag_teams.h). PRESET TAG on the fights' character select lists
+// them and picks both fighters at once. The grid, the loads of a fighter's own customizations and the costume
+// pictures' file take an added fighter as on the other screens (sub_02669380, sub_02669BAC, sub_033EAFB8,
+// sub_033D52B4 above); what does not is made good here:
+// * the two costume states store an id above 62 as 62 and a costume above 9 as 9: the real ones are put in where
+//   they draw the team's row (sub_0296D17C, the calls returning to kTagStored);
+// * the row's portraits have their labels in a table of the title's 59 fighters, their ranks in the profile's rows;
+// * the costume panel lists a costume by its type, and an added fighter's outfits are all of the first type: its
+//   list is made here, with numbers of their own from tag_teams::kFirstOutfit on, their letters and their pictures;
+// * the character select's list has labels and ranks of the same kind, and picks a costume by the title's number.
+// The screen's object: its teams at +72, the team it is at +128, the first of the six shown +132, the grid's cell
+// +136; the panel's row +140, their count +144, ten numbers +148, ten labels +188 (a slot's number, or -1 for A, -2
+// for B ..), the first of the four shown +228.
+constexpr uint32_t kTagList = 0x1085184C, kTagStored[2] = {0x02675B5C, 0x0267648C};
+constexpr uint32_t kTagTeams = 72, kTagFirst = 132, kTagCell = 136, kTagRow = 140, kTagRows = 144, kTagNumbers = 148,
+                   kTagLabels = 188, kTagFirstRow = 228, kTagShown = 6;
+constexpr uint32_t kTagFaceLabels = 0x100ADDB0; // 59 x char*: "face_<code>"
+constexpr uint32_t kOutfitPicture = 0x56200040; // | side << 8 | outfit: free beside the title's (slots 0-10, 0x5E-0x63)
 PPC_FUNC(sub_033E10C4); // a cell of a select grid (grid r3: 1 the fights' one, cell r4): 32 bytes, +0 the select id
-void refuse_added_pick(PPCContext& ctx, uint8_t* base, uint32_t events, uint32_t cell) {
-    if (!g_active || (load(events) & kEventConfirm) == 0) return;
-    const uint32_t entry = guest_call(ctx, base, sub_033E10C4, {1, cell});
-    if (entry == 0 || slot_of_id(load(entry)) < 0) return;
-    store(events, load(events) & ~kEventConfirm);
-    if (traces().roster) std::fprintf(stderr, "ttt2: customize: no pick of added fighter %u on this screen\n", load(entry));
-    framedata::notice({std::string(language::in_current(kNoAddedPick))}, 2.5);
+
+// The added fighter of the grid's cell the screen (object r3) is on, or -1.
+int tag_cell_fighter(PPCContext& ctx, uint8_t* base, uint32_t screen) {
+    const uint32_t entry = g_active ? guest_call(ctx, base, sub_033E10C4, {1, load(screen + kTagCell)}) : 0;
+    return entry != 0 ? slot_of_id(load(entry)) : -1;
 }
-#define NO_ADDED_PICK(name, events, cell)                                                                        \
-    PPC_FUNC(name##_orig);                                                                                       \
-    PPC_FUNC(name) {                                                                                             \
-        refuse_added_pick(ctx, base, events, load(ctx.r[3] + cell));                                             \
-        name##_orig(ctx, base);                                                                                  \
+
+// Its "face_<code>" as the title's code takes labels here.
+uint32_t face_label(int k) {
+    static std::vector<uint32_t> labels;
+    labels.resize(g_added.size());
+    if (labels[k] == 0) labels[k] = guest_string("face_" + g_added[k].code);
+    return labels[k];
+}
+
+// Draws a team's row (list r3, column r4, row r5, team r6, flip r7, chosen r8).
+PPC_FUNC(sub_0296D17C_orig);
+PPC_FUNC(sub_0296D17C) {
+    for (uint32_t m = 0; m < 2; ++m) {
+        if (ctx.lr != kTagStored[m]) continue;
+        const uint32_t screen = ctx.r[m == 0 ? 28 : 29], team = ctx.r[6];
+        const int k = tag_cell_fighter(ctx, base, screen);
+        if (k < 0) break;
+        store8(team + m, static_cast<uint8_t>(g_added[k].id));
+        store8(team + 2 + m, static_cast<uint8_t>(load(screen + kTagNumbers + 4 * load(screen + kTagRow))));
+        if (traces().roster)
+            std::fprintf(stderr, "ttt2: tag teams: member %u is %s, costume %u\n", m + 1, g_added[k].code.c_str(),
+                         load8(team + 2 + m));
     }
-NO_ADDED_PICK(sub_0267499C, kTagScreenEvents, 136)
-NO_ADDED_PICK(sub_02675C18, kTagScreenEvents, 136)
-NO_ADDED_PICK(sub_0239C4B8, kTouchScreenEvents, 112)
-#undef NO_ADDED_PICK
+    sub_0296D17C_orig(ctx, base);
+}
+
+// Its portraits and rank plates (list r3, column r4, row r5, two ids r6, two ranks r7, flip r8, chosen r9): an added
+// member stands in a row of the label table that is not the other member's, which has its label meanwhile.
+PPC_FUNC(sub_0296BCC4_orig);
+PPC_FUNC(sub_0296BCC4) {
+    const uint32_t ids = ctx.r[6], ranks = ctx.r[7];
+    const bool flip = ctx.r[8] != 0;
+    uint32_t id[2], rank[2], place[2] = {}, label[2] = {};
+    for (uint32_t m = 0; m < 2; ++m) {
+        id[m] = load(ids + 4 * m);
+        rank[m] = load(ranks + 4 * m);
+    }
+    for (uint32_t m = 0; m < 2; ++m) {
+        const int k = slot_of_id(id[m]);
+        if (k < 0) continue;
+        uint32_t row = m;
+        while (row == load(ids + 4 * (1 - m))) row += 2;
+        place[m] = kTagFaceLabels + 4 * row;
+        label[m] = load(place[m]);
+        store(place[m], face_label(k));
+        store(ids + 4 * m, row);
+        store(ranks + 4 * m, record_store::rank(g_records.row(vfs::save_root(), g_added[k].code), flip));
+    }
+    sub_0296BCC4_orig(ctx, base);
+    for (uint32_t m = 0; m < 2; ++m) {
+        if (place[m]) store(place[m], label[m]);
+        store(ids + 4 * m, id[m]);
+        store(ranks + 4 * m, rank[m]);
+    }
+}
+
+// Writes the rows' texts each frame (screen r3), a member's costume among them for the title's fighters only.
+PPC_FUNC(sub_0267252C); // a costume's name (select id r3, costume r4, buffer r5, its size r6)
+PPC_FUNC(sub_0296D714); // whether a row is empty (list r3, column r4, row r5)
+PPC_FUNC(sub_0296D870); // a member's costume text (list r3, column r4, row r5, member r6, text r7)
+PPC_FUNC(sub_02673B00_orig);
+PPC_FUNC(sub_02673B00) {
+    const uint32_t screen = ctx.r[3];
+    sub_02673B00_orig(ctx, base);
+    static const uint32_t text = system_alloc(16);
+    for (uint32_t i = 0; i < kTagShown; ++i) {
+        const uint32_t team = screen + kTagTeams + tag_teams::kTeamSize * (load(screen + kTagFirst) + i);
+        for (uint32_t m = 0; m < 2; ++m) {
+            const uint32_t id = load8(team + m);
+            if (slot_of_id(id) < 0 || guest_call(ctx, base, sub_0296D714, {kTagList, 0, i}) != 0) continue;
+            guest_call(ctx, base, sub_0267252C, {id, load8(team + 2 + m), text, 16});
+            guest_call(ctx, base, sub_0296D870, {kTagList, 0, i, m, text});
+        }
+    }
+}
+PPC_FUNC(sub_0267252C_orig);
+PPC_FUNC(sub_0267252C) { // (the character select's list asks here too)
+    const uint32_t outfit = tag_teams::outfit_of_costume(ctx.r[4]);
+    if (outfit == 0) {
+        sub_0267252C_orig(ctx, base);
+        return;
+    }
+    store8(ctx.r[5], static_cast<uint8_t>('A' + outfit));
+    store8(ctx.r[5] + 1, 0);
+}
+
+// The costume panel's rows: an added fighter's outfits, then the five slots as for the title's fighters (an empty one
+// cannot be chosen). The whole list is kept here, the panel has the part of it round the rows shown.
+struct TagPanel {
+    uint32_t screen = 0; // 0: one of the title's fighters, its own rows
+    std::vector<std::pair<uint32_t, uint32_t>> rows; // number, label
+    uint32_t row = 0, first = 0;
+};
+TagPanel g_tag_panel;
+PPC_FUNC(sub_02674E78_orig);
+PPC_FUNC(sub_02674E78) { // shows four rows' pictures and the arrows (screen r3)
+    const uint32_t screen = ctx.r[3];
+    if (g_tag_panel.screen == screen) {
+        TagPanel& panel = g_tag_panel;
+        panel.row = load(screen + kTagRow);
+        panel.first = load(screen + kTagFirstRow);
+        const uint32_t count = static_cast<uint32_t>(panel.rows.size());
+        const uint32_t offset = tag_teams::panel_offset(panel.first, count);
+        const uint32_t there = std::min(count - offset, tag_teams::kPanelRows);
+        for (uint32_t i = 0; i < there; ++i) {
+            store(screen + kTagNumbers + 4 * i, panel.rows[offset + i].first);
+            store(screen + kTagLabels + 4 * i, panel.rows[offset + i].second);
+        }
+        store(screen + kTagRow, panel.row - offset);
+        store(screen + kTagFirstRow, panel.first - offset);
+        store(screen + kTagRows, there);
+    }
+    sub_02674E78_orig(ctx, base);
+}
+PPC_FUNC(sub_02675464_orig);
+PPC_FUNC(sub_02675464) { // moves along the rows (screen r3), then sub_02674E78
+    const uint32_t screen = ctx.r[3];
+    if (g_tag_panel.screen == screen) {
+        store(screen + kTagRow, g_tag_panel.row);
+        store(screen + kTagFirstRow, g_tag_panel.first);
+        store(screen + kTagRows, static_cast<uint32_t>(g_tag_panel.rows.size()));
+    }
+    sub_02675464_orig(ctx, base);
+}
+PPC_FUNC(sub_02674F60_orig);
+PPC_FUNC(sub_02674F60) { // makes the rows (screen r3)
+    const uint32_t screen = ctx.r[3];
+    const int k = tag_cell_fighter(ctx, base, screen);
+    g_tag_panel = {};
+    sub_02674F60_orig(ctx, base); // (for an added fighter: the slots alone)
+    if (k < 0) return;
+    const uint32_t outfits = static_cast<uint32_t>(std::max<size_t>(1, g_added[k].outfits.size()));
+    for (uint32_t n = 0; n < outfits; ++n)
+        g_tag_panel.rows.emplace_back(tag_teams::costume_of_outfit(n), ~n); // (~n = -(n + 1))
+    for (uint32_t n = 0; n < tag_teams::kSlots; ++n) g_tag_panel.rows.emplace_back(n, n);
+    g_tag_panel.screen = screen;
+    ctx.r[3] = screen;
+    sub_02674E78(ctx, base);
+}
+
+// The costume pictures (side r4, select id r5, the pictures' file r6 or 0), one texture for each type of costume: the
+// second and further outfits' beside them, in the same group, which the title drops as a whole.
+PPC_FUNC(sub_037F3144); // makes a texture (file r3, picture r4, texture id r5, r6, group r7, r8)
+PPC_FUNC(sub_0266DBBC_orig);
+PPC_FUNC(sub_0266DBBC) {
+    const uint32_t side = ctx.r[4], file = ctx.r[6];
+    const int k = slot_of_id(ctx.r[5]);
+    sub_0266DBBC_orig(ctx, base);
+    if (k < 0 || file == 0) return;
+    for (uint32_t n = 1; n < g_added[k].outfits.size(); ++n)
+        guest_call(ctx, base, sub_037F3144, {file, n, kOutfitPicture | side << 8 | n, 0x21, side + 228, 0});
+}
+PPC_FUNC(sub_0267B7C0); // draws a texture (id r3, r4, places f1 ..)
+PPC_FUNC(sub_0266DED0_orig);
+PPC_FUNC(sub_0266DED0) { // draws a costume's picture (side r4, costume r5, r6 and the places for sub_0267B7C0)
+    const int32_t costume = static_cast<int32_t>(ctx.r[5]);
+    if (costume < static_cast<int32_t>(tag_teams::kFirstOutfit)) {
+        sub_0266DED0_orig(ctx, base);
+        return;
+    }
+    ctx.r[3] = kOutfitPicture | ctx.r[4] << 8 | tag_teams::outfit_of_costume(static_cast<uint32_t>(costume));
+    ctx.r[4] = ctx.r[6];
+    sub_0267B7C0(ctx, base);
+}
+
+// The character select's list of teams (sub_029540E0): a member's face by the string of the array of the title's
+// fighters' (kTeamListFace: sub_029522EC above), its rank in the profile's row of its id.
+PPC_FUNC(sub_0295A59C_orig);
+PPC_FUNC(sub_0295A59C) { // (rows r3, id r4) -> the row
+    const int k = slot_of_id(ctx.r[4]);
+    if (k < 0) {
+        sub_0295A59C_orig(ctx, base);
+        return;
+    }
+    static std::map<int, uint32_t> rows;
+    uint32_t& row = rows[k];
+    if (row == 0) row = system_alloc(record_store::kRowSize);
+    const record_store::Row& own = g_records.row(vfs::save_root(), g_added[k].code);
+    std::memcpy(guest_pointer(row), own.data(), own.size());
+    ctx.r[3] = row;
+}
+
+// A chosen team's member (cursor r3, places for its id r4 and its costume r5, member r6): the costume goes on to the
+// customization record (sub_033E3208: a slot, or the first default costume) and, as the row chosen, to the pick
+// (sub_033E265C, which takes the outfit from g_preset_outfit at outfit_menu's team calls).
+PPC_FUNC(sub_033E3150_orig);
+PPC_FUNC(sub_033E3150) {
+    const uint32_t cursor = ctx.r[3], id = ctx.r[4], costume = ctx.r[5];
+    sub_033E3150_orig(ctx, base);
+    g_preset_outfit = 0;
+    if (id == 0 || costume == 0) return;
+    const int k = slot_of_id(load(id));
+    if (k < 0) return;
+    const uint32_t number = load(costume), outfit = tag_teams::outfit_of_costume(number);
+    if (outfit < g_added[k].outfits.size()) g_preset_outfit = outfit;
+    if (number >= tag_teams::kFirstCostume) {
+        store(costume, tag_teams::kFirstCostume);
+        return;
+    }
+    // (a slot that is empty now, its file gone: the first outfit)
+    const uint32_t manager = load(kCustomizeManager), player = load(cursor + kChooserPlayer);
+    const uint32_t object = manager ? load(manager + kManagerSave) : 0;
+    if (object == 0 || player > 1 || load(object + kSaveBuffer * player + kSaveId) != load(id)) return;
+    if (guest_call(ctx, base, sub_02430624, {manager, player, number}) != 0) store(costume, tag_teams::kFirstCostume);
+}
+
+// The teams on the disk (title/tag_teams.h). The title reads its save into the profile in sub_04FCD354 (profile r3,
+// the save's bytes r4) and writes the profile into it in sub_04FCE194 (the save's bytes r3, profile r4), and has the
+// teams at the same place in both.
+constexpr uint32_t kProfileTeams = 530;
+struct TagFighters {
+    std::optional<tag_teams::Member> member(uint8_t id, uint8_t costume) const {
+        const int k = slot_of_id(id);
+        if (k < 0) return std::nullopt;
+        const auto& outfits = g_added[k].outfits;
+        const uint32_t outfit = tag_teams::outfit_of_costume(costume);
+        if (costume < tag_teams::kSlots) return tag_teams::Member{g_added[k].code, costume, {}};
+        return tag_teams::Member{g_added[k].code, tag_teams::kFirstCostume,
+                                 outfit < outfits.size() ? outfits[outfit].code : std::string()};
+    }
+    std::optional<std::pair<uint8_t, uint8_t>> bytes(const tag_teams::Member& member) const {
+        for (const Added& added : g_added) {
+            if (!added.active || added.code != member.who) continue;
+            uint8_t costume = member.costume;
+            for (uint32_t n = 0; n < added.outfits.size() && costume >= tag_teams::kFirstCostume; ++n) {
+                if (added.outfits[n].code != member.outfit) continue;
+                costume = tag_teams::costume_of_outfit(n);
+                break;
+            }
+            return std::pair{static_cast<uint8_t>(added.id), costume};
+        }
+        return std::nullopt;
+    }
+};
+std::optional<tag_teams::Teams> g_tag_teams; // as last read or made
+bool g_tag_teams_waiting = false;            // the disk refused them: tried again when the title saves again
+tag_teams::Teams& kept_teams() {
+    if (!g_tag_teams) g_tag_teams = tag_teams::read(tag_teams::file_of(vfs::save_root()));
+    return *g_tag_teams;
+}
+PPC_FUNC(sub_04FCD354_orig);
+PPC_FUNC(sub_04FCD354) {
+    const uint32_t profile = ctx.r[3];
+    sub_04FCD354_orig(ctx, base);
+    const uint32_t count = tag_teams::put_in(kept_teams(), guest_pointer(profile + kProfileTeams), TagFighters{});
+    if (traces().roster) std::fprintf(stderr, "ttt2: tag teams: %u with added fighters put into the profile\n", count);
+}
+PPC_FUNC(sub_04FCE194_orig);
+PPC_FUNC(sub_04FCE194) {
+    const uint32_t bytes = ctx.r[3];
+    sub_04FCE194_orig(ctx, base);
+    const bool changed = tag_teams::take_out(kept_teams(), guest_pointer(bytes + kProfileTeams), TagFighters{});
+    if (!changed && !g_tag_teams_waiting) return;
+    const bool waited = g_tag_teams_waiting;
+    g_tag_teams_waiting = !tag_teams::write(tag_teams::file_of(vfs::save_root()), kept_teams());
+    if (g_tag_teams_waiting && !waited) {
+        std::fprintf(stderr, "ttt2: warning: the tag teams could not be saved to the disk\n");
+        framedata::notice({std::string(language::in_current(kNotSaved)), std::string(language::in_current(kSavedLater))}, 10);
+    } else if (!g_tag_teams_waiting && traces().roster) {
+        std::fprintf(stderr, "ttt2: tag teams: saved\n");
+    }
+}
 
 // ------------------------------------------------------------------ extra bones (see kPlayerAnimator)
 
@@ -7154,6 +7435,7 @@ void cafe::title::prepare_customize_select() {
         if (!file) continue;
         if (auto solo = menudata::add_solo_ghost_row(*file)) file = std::move(solo);
         if (auto graphics = with_graphics_menu(*file)) file = std::move(graphics);
+        if (auto fewer = menudata::remove_touch_select_row(*file)) file = std::move(fewer);
         const auto changed = menudata::with_select_handlers(
             *file, {customize_grid::handler(-1, 0, "KeyLeft", "KeyLSLeft"),
                     customize_grid::handler(1, 0, "KeyRight", "KeyLSRight"),
