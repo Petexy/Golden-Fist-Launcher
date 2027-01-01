@@ -3652,9 +3652,10 @@ hit effect itself (id 0; `itemdb.with_own_effects`). Rage and aura are places
 of their own and replace nothing of the fighter's.
 
 An item's model is put on a joint by an Offset, made by hand for each of the
-title's 59 fighters. As the donor's, they put things up to 190 mm off an
-added fighter's clothes or 140 mm inside them, and glasses below a man's
-eyes. `convert/places.py` moves them, by what the title's own Offsets were
+title's 59 fighters. Its scale is its translation's too (the item sits at
+`t * s` from the joint; a joint's own scale does not count), which `places.Part`
+reads and writes. As the donor's, they put things up to 230 mm off an added
+fighter's clothes or 190 mm inside them, and glasses below a man's eyes. `convert/places.py` moves them, by what the title's own Offsets were
 measured to keep between its fighters: a thing on the back, chest, hips or
 forearm keeps its gap to what is worn there, along the direction in which it
 lies against the donor (the gap's 10th percentile over a 6 mm grid, which the

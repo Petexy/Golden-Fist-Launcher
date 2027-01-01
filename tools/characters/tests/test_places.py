@@ -285,6 +285,31 @@ class HeadBack(unittest.TestCase):
         self.assertEqual(places.head_back({}, skeleton()), 0.0)
 
 
+class Scales(unittest.TestCase):
+    """The title puts an item at its Offset's translation times its scale."""
+
+    def test_a_place_is_read_and_written_in_mm(self):
+        part = places.Part(offset(BACK, 'MUNE2', (10, -20, 40), 0.5)['children'][0])
+        np.testing.assert_allclose(part.t, (5, -10, 20))
+        part.write((30, 0, -60), (1.5, 1.5, 1.5))
+        self.assertEqual([v for _, v in part.element['attrs']],
+                         ['MUNE2', '20', '0', '-40', '0', '0', '0', '1', '1.5', '1.5', '1.5'])
+
+    def test_a_thing_that_vanishes_stays_gone(self):
+        part = places.Part(offset(BACK, 'MUNE2', (0, 0, 0), 0)['children'][0])
+        part.write(part.t, part.s)
+        self.assertEqual([v for _, v in part.element['attrs']][1:4] + [v for _, v in part.element['attrs']][8:],
+                         ['0'] * 6)
+
+    def test_a_scaled_things_gap_is_kept(self):
+        """The pack at half its size: its inner side 15 mm from its middle, 5 mm from the donor's back."""
+        d = bxml.parse(database())
+        d[1]['children'][0] = offset(BACK, 'MUNE2', (0, 0, -280), 0.5)
+        db = places.fitted(bxml.write(d), body(coat=-180), fitting(), {'upper': 'abc_upb_1p'})
+        o = next(o for o in bxml.parse(db)[1]['children'] if places._key(o) == ('back／200', 'upper/back'))
+        self.assertEqual([dict(c['attrs'])[n] for c in o['children'] for n in ('tz', 'sz')], ['-400', '0.5'] * 2)
+
+
 class Hands(unittest.TestCase):
     def test_a_longer_hand_holds_a_thing_further_out(self):
         db = places.fitted(database(), body(bon=skeleton(NAKA3_L=(916, 1450, 0))), fitting(),

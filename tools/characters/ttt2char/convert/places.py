@@ -2,10 +2,11 @@
 
 A common worn item (itemdb.py: glasses, things on the back, at the hips and in the hands) is a rigid model, or one with
 a small skeleton of its own, that an Offset of the item database puts on a joint: a translation in mm, a rotation and
-a scale in the joint's axes. The title has every Offset by hand for each of its 59 fighters. An added fighter starts
-with its donor's, made for the donor's body in the donor's default costume, and in those places the items sat up to
-190 mm off its clothes or 140 mm inside them, and glasses 15..40 mm under a man's eyes. What the title's own places
-keep from fighter to fighter was measured over its human-sized ones, and is what is kept here:
+a scale (the translation's too: `Part`) in the joint's axes. The title has every Offset by hand for each of its 59
+fighters. An added fighter starts with its donor's, made for the donor's body in the donor's default costume, and in
+those places the items sat up to 230 mm off its clothes or 190 mm inside them, and glasses 15..30 mm under a man's
+eyes. What the title's own places keep from fighter to fighter was measured over its human-sized ones, and is what is
+kept here:
 
   * On the trunk (back, chest, hips), the gap between the item and what is worn there: seen from outside, along the
     direction in which the item lies against the donor, the item's inner surface over the clothes' outer one
@@ -348,13 +349,19 @@ def size_of(own, donor):
 
 
 class Part:
-    """One part (OffsetA, OffsetB) of an Offset: joint, translation, rotation, scale."""
+    """One part (OffsetA, OffsetB) of an Offset: joint, translation, rotation, scale.
+
+    The scale is the translation's too: the title puts an item at tx ty tz times sx sy sz from the joint. (Measured on
+    its own Offsets: so read, its glasses are 36..45 mm before the eyes of Jun, Lars, Bob, Ganryu and Xiaoyu, and as
+    the numbers stand 30..50; its back items scaled by 0.90..0.97 and by 1.03..1.12 lie 0 and 14 mm off those with a
+    scale of 1, else 16 and 50. And seen: with a scale of 1.91 Gon's glasses hung in the air before his forehead.)
+    `t` and write() are the place itself, in mm."""
 
     def __init__(self, element):
         self.element = element
         a = [v for _, v in element['attrs']]
-        self.joint, self.t = a[0], np.array([float(v) for v in a[1:4]])
         self.q, self.s = np.array([float(v) for v in a[4:8]]), np.array([float(v) for v in a[8:11]])
+        self.joint, self.t = a[0], np.array([float(v) for v in a[1:4]]) * self.s
 
     @property
     def hidden(self):
@@ -368,7 +375,8 @@ class Part:
 
     def write(self, t, s, q=None, joint=None):
         turn = [None] * 4 if q is None else ['%.7g' % v for v in q]
-        values = [joint] + ['%g' % round(float(v), 2) for v in t] + turn + ['%g' % round(float(v), 4) for v in s]
+        t = ['%g' % round(float(v), 2) for v in np.divide(t, np.where(s, s, 1))]      # a thing that vanishes: scale 0
+        values = [joint] + t + turn + ['%g' % round(float(v), 4) for v in s]
         self.element['attrs'] = [(k, v if n is None else n) for (k, v), n in zip(self.element['attrs'], values)]
 
 
