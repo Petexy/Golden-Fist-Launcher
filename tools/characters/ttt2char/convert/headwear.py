@@ -1153,6 +1153,8 @@ class _Parts:
         if name is None:
             name = 'parts/%s/%s.%s' % (folder, number, end)
             if number is None or self.taken.get(name, data) != data:
+                while 'parts/%s/%d.%s' % (folder, self.next, end) in self.taken:
+                    self.next += 1                  # (a body with many of them runs into the next one's numbers)
                 name, self.next = 'parts/%s/%d.%s' % (folder, self.next, end), self.next + 1
             self.files[name] = self.taken[name] = data
             self.same[(folder, data)] = name

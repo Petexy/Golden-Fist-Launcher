@@ -338,6 +338,9 @@ class Bodies_of_one_head(unittest.TestCase):
         self.assertEqual(second.add('mi', b'ears on that hair', 8), ('mi', '2060'))
         self.assertEqual(taken['parts/model/8.nud'], b'ears on this hair')
         self.assertEqual(list(second.files), ['parts/model/2060.nud'])
+        third = H._Parts(2060, taken)                       # (its numbers start where the second's already are)
+        self.assertEqual(third.add('mi', b'other ears'), ('mi', '2061'))
+        self.assertEqual(taken['parts/model/2060.nud'], b'ears on that hair')
 
 
 if __name__ == '__main__':
