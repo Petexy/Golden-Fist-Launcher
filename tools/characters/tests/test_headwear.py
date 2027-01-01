@@ -276,6 +276,20 @@ class A_headdress(unittest.TestCase):
         self.assertEqual([m['name'] for m in got], ['abc_hed'])
 
 
+class A_head_without_a_skull(unittest.TestCase):
+    """Azazel: what is over the brows is horn, in other meshes than his face."""
+    def test_it_is_turned_down_and_the_import_goes_on(self):
+        joints = {H.HEAD_JOINT: np.zeros(3), H.BROW_JOINT: np.array([0.0, 60.0, 80.0])}
+        points, tris = ball(100.0)
+        whole = H.Head(shape('abc_fac', points, tris), joints)
+        self.assertGreater(whole.crown, 90)
+        tris = np.array(tris)
+        low = tris[(points[tris][:, :, 1] < 60).all(1)]
+        used = np.unique(low)
+        with self.assertRaises(H.NoSkull):
+            H.Head(shape('abc_fac', points[used], np.searchsorted(used, low)), joints)
+
+
 class Own_things(unittest.TestCase):
     def test_only_what_does_not_reach_through_the_hat_stays(self):
         near = [(80.0, 0, 0), (82, 5, 0), (82, 0, 5)]

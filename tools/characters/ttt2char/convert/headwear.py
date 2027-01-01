@@ -173,6 +173,10 @@ def polar(points, centre):
 
 
 # ------------------------------------------------------------------------------------------------ a head
+class NoSkull(ValueError):
+    """The face mesh has no skin where a person's skull is (Azazel: a helm of horn from the brows on)."""
+
+
 class Head:
     """A head's skull as hats and hair need it.
 
@@ -191,10 +195,12 @@ class Head:
         p = points - joint
         self.brow = joints[BROW_JOINT][1] - joint[1]
         above = p[p[:, 1] > self.brow + 15]
+        side = p[(np.abs(p[:, 2]) < 45) & (p[:, 1] < self.brow + 20) & (p[:, 1] > self.brow - 75)]
+        if not len(above) or not len(side):
+            raise NoSkull('no skin %s the brows' % ('beside' if len(above) else 'over'))
         self.crown = p[:, 1].max()
         self.front, self.back = above[:, 2].max(), above[:, 2].min()
         self.half = np.abs(above[:, 0]).max()
-        side = p[(np.abs(p[:, 2]) < 45) & (p[:, 1] < self.brow + 20) & (p[:, 1] > self.brow - 75)]
         wide = np.abs(side[:, 0])
         ear = side[wide > wide.max() - 6]
         self.ear = np.array([wide.max(), ear[:, 1].max(), ear[:, 2].mean()])
@@ -1186,7 +1192,11 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
     if face is None or source_face is None or HEAD_JOINT not in there or BROW_JOINT not in there:
         log('headwear: none: no face mesh or no head joints')
         return {}
-    first, second = Head(source_face, joints(source_bon)), Head(face, there)
+    try:
+        first, second = Head(source_face, joints(source_bon)), Head(face, there)
+    except NoSkull as e:
+        log('headwear: none: the head is not a person\'s in shape (%s)' % e)
+        return {}
     move = HeadMap(first, second)
     if move.error() > MAP_ERROR:
         log('headwear: none: the head is not a person\'s in shape (%.1f mm off after the fit)' % move.error())
