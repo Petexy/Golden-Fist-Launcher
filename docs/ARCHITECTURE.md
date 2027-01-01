@@ -3655,8 +3655,9 @@ does not go through a brim: it hangs from below it, whole, its chain's root
 bone moved (and, where that is not enough, turned down) with it. Own glasses
 stay under a hat they do not cross; a horn or a headset that crosses it is
 hidden, as is a scarf tied over the head. Ears, sirens and tiaras sit as high
-over this hair as over the donor's, in the place of what the fighter has on
-top of the head, unless the hair was cut away under that.
+over this hair as over the donor's (the title multiplies an `Offset`'s way from
+the joint by its scale too), in the place of what the fighter has on top of the
+head, unless the hair was cut away under that.
 
 A hairstyle takes the hair's place: it lies as far from this skin as from the
 donor's (its faces, cut from the donor's head, are divided until they can) and
