@@ -282,28 +282,108 @@ LIFT = 0.5                          # mm the title's hair is put further out ove
 OVER = 0.25                         # mm its faces stay over the skin
 REACH = 0.2                         # radians round a place where they do not within which its points go out: a face's
                                     # corners (16 mm; with 11 the corners of the flattest caps' faces stayed)
+NAPE_DEEP = 8.0                     # mm hair may lie in the skin at the nape and is still brought out
 PUSHED = 2.5                        # mm they go out at most (an upright face at a lock's root is never over it)
+
+
+EDGE = 10.0                         # mm: an edge that lies along the skin is not longer than this
+ALONG = (-1.0, 4.0)                 # mm over the skin its ends lie then
+
+
+def between(v, w):
+    """The vertices halfway between the vertices v and w (arrays of the same layout)."""
+    out = v.copy()
+    for name in v.dtype.names:
+        if name in ('bones', 'w'):
+            continue
+        a, b = v[name].astype(np.float64), w[name].astype(np.float64)
+        mean = (a + b) / 2
+        if name in ('nrm', 'tan', 'bitan'):         # (as long as they were; the fourth number is a sign)
+            size = np.linalg.norm(mean[:, :3], axis=1, keepdims=True)
+            mean[:, :3] *= np.linalg.norm(a[:, :3], axis=1, keepdims=True) / np.maximum(size, 1e-9)
+            mean[:, 3:] = a[:, 3:]
+        out[name] = np.round(mean) if v[name].dtype.kind in 'ui' else mean
+    if 'bones' in v.dtype.names:
+        many = v['bones'].shape[1]
+        for i in range(len(v)):
+            share = {}
+            for x in (v[i], w[i]):
+                for bone, weight in zip(x['bones'].tolist(), x['w'].tolist()):
+                    if weight > 0:
+                        share[bone] = share.get(bone, 0.0) + weight
+            best = sorted(share.items(), key=lambda kv: -kv[1])[:many]
+            total = sum(weight for _, weight in best) or 1.0
+            out['bones'][i] = [bone for bone, _ in best] + [0] * (many - len(best))
+            out['w'][i] = [weight / total for _, weight in best] + [0.0] * (many - len(best))
+    return out
+
+
+def divided(poly, along):
+    """The polygon with every edge longer than EDGE that lies along the skin halved until none is: the title's caps are
+    cut from the donor's own head with faces of up to 34 mm, which lie on his skin all over and 6 mm inside another's
+    although their corners are over it. along(points) -> which points lie on the donor's skin. Whether an edge is halved
+    depends on where its ends lie alone: faces that share one stay joined."""
+    t = strip_triangles(poly['indices'])
+    verts = poly['verts']
+    for _ in range(4):
+        pos = verts['pos'].astype(np.float64)
+        on = along(pos)
+        edges = np.sort(np.stack([t, np.roll(t, -1, 1)], 2), 2)
+        far = np.linalg.norm(pos[edges[..., 0]] - pos[edges[..., 1]], axis=2) > EDGE
+        cut = far & on[edges[..., 0]] & on[edges[..., 1]]
+        if not cut.any():
+            break
+        new, at = np.unique(edges[cut], axis=0, return_inverse=True)
+        middle = np.full(t.shape, -1)
+        middle[cut] = len(verts) + at.reshape(-1)
+        verts = np.concatenate([verts, between(verts[new[:, 0]], verts[new[:, 1]])])
+        out = [t[~cut.any(1)]]
+        for turn in range(3):               # (each case once, turned so that its first edges are the halved ones)
+            a, b, c = (t[:, (turn + k) % 3] for k in range(3))
+            x, y, z = (middle[:, (turn + k) % 3] for k in range(3))
+            one = (x >= 0) & (y < 0) & (z < 0)
+            two = (x >= 0) & (y >= 0) & (z < 0)
+            out += [np.stack(f, 1) for f in ((a[one], x[one], c[one]), (x[one], b[one], c[one]),
+                                             (x[two], b[two], y[two]), (a[two], x[two], y[two]),
+                                             (a[two], y[two], c[two]))]
+        a, b, c = t.T
+        x, y, z = middle.T
+        whole = (x >= 0) & (y >= 0) & (z >= 0)
+        out += [np.stack([p[whole] for p in f], 1) for f in ((a, x, z), (x, b, y), (z, y, c), (x, y, z))]
+        t = np.concatenate(out)
+    if len(verts) == len(poly['verts']):
+        return poly
+    return dict(poly, verts=verts, indices=np.asarray(strips.stripify(t), np.int64))
 
 
 def over_skin(tris, skin, centre):
     """How far the points of a hairstyle (its triangles (n, 3, 3), fitted) have to go out from the head's middle for its
     faces to stay OVER the skin (`skin`: per direction of the SPHERE, nan where there is none): -> f(points) -> points.
-    The title's flattest caps have faces of 20 mm: their corners were over a rounder skull, their middles under it."""
+    The title's flattest caps have faces of 20 mm: their corners were over a rounder skull, their middles under it. At
+    the nape the skin goes on past the face mesh's edge, which flares out over the neck: hair hung up to NAPE_DEEP in
+    it there. (Behind the ears the title's own hair lies under the skin.)"""
     near = SPHERE @ SPHERE.T > np.cos(REACH)
+    nape = (SPHERE[:, 2] < -0.1) & (np.abs(SPHERE[:, 0]) < 0.8) & (SPHERE[:, 1] > -0.85) & (SPHERE[:, 1] < -0.45)
+    there, open_ = np.isfinite(skin) & (SPHERE[:, 1] > -0.85), nape & ~np.isfinite(skin)
+    if there.any() and open_.any():
+        skin = skin.copy()
+        skin[open_] = skin[there][(SPHERE[open_] @ SPHERE[there].T).argmax(1)]
+    seen = (SPHERE[:, 1] > -0.2) | (SPHERE[:, 2] < -0.1) & (np.abs(SPHERE[:, 0]) < 0.8) & (SPHERE[:, 1] > -0.85)
+    deep = np.where(nape, NAPE_DEEP, 3.0)
     out = np.zeros(len(SPHERE))
 
     def moved(points):
         way, r = polar(points, centre)
-        there = sample(skin, way)
-        close = np.isfinite(there) & (r < there + 8) & (r > there - 4)
+        at = sample(skin, way)
+        close = np.isfinite(at) & (r < at + 8) & (r > at - 1 - deep[nearest(way)])
         return centre + way * (r + np.where(close, sample(out, way), 0))[:, None]
     for _ in range(4):
         now = rays(moved(tris.reshape(-1, 3)).reshape(-1, 3, 3), centre)
-        lack = np.where(np.isfinite(now) & np.isfinite(skin) & (now > skin - 3) & (SPHERE[:, 1] > -0.2),
+        lack = np.where(np.isfinite(now) & np.isfinite(skin) & (now > skin - deep) & seen,
                         np.maximum(skin + OVER - now, 0), 0)
         if lack.max() < 0.02:
             break
-        out = np.minimum(out + np.array([lack[n].max() for n in near]), PUSHED)
+        out = np.minimum(out + np.array([lack[n].max() for n in near]), np.where(nape, NAPE_DEEP, PUSHED))
     return moved
 
 
@@ -324,7 +404,8 @@ CLEARS = 0.01                       # the share of such a lock that may still cr
 class Hat:
     """The room under a hat (its triangles, in the wearer's pose) over a head: `room`, in each direction of the
     SPHERE, how far from the head's middle hair may reach, inf where nothing holds it; `deep`, whether a direction lies
-    HIDDEN inside the rim."""
+    HIDDEN inside the rim. `share` of the directions above that it closes, and `low` of those round the head right over
+    the ears (77 % and more by the title's hats, none by its crown, which sits on top)."""
 
     def __init__(self, tris, head):
         # (many hats are closed below by a plate that lies in the head: only what is outside the skull holds hair)
@@ -333,6 +414,7 @@ class Hat:
         covered = np.isfinite(inner)
         self.covered = covered
         self.share = float(covered[SPHERE[:, 1] > 0.6].mean())
+        self.low = float(covered[(SPHERE[:, 1] > 0.1) & (SPHERE[:, 1] < 0.5) & (SPHERE[:, 2] < 0.35)].mean())
         room = np.full(DIRECTIONS, np.inf)
         self.angle = np.where(covered, 0.0, np.inf)     # (radians from the nearest direction the hat closes)
         ball = np.arange(DIRECTIONS)
@@ -697,6 +779,20 @@ def own_head(body, code, bon):
     return hair, things, carried
 
 
+def headdress(body, code, head, known):
+    """The meshes other than the `known` ones that close the head from above although most of them hangs on the body (a
+    scarf tied over it, down to the hips): nothing else can be worn on the head while they are there, and no part of
+    one can stay."""
+    above = SPHERE[:, 1] > ABOVE
+    out = []
+    for mesh in body['meshes']:
+        name = _short(mesh['name'])
+        if name.startswith(code + '_') and name not in known and name[len(code):len(code) + 4] not in NOT_WORN and \
+                np.isfinite(rays(triangles(mesh['polys']), head.centre)[above]).mean() >= COVERS:
+            out.append(mesh)
+    return out
+
+
 def islands(poly):
     """The polygon's separate pieces: [(n, 3) triangles], points in one place counted as one."""
     t = strip_triangles(poly['indices'])
@@ -780,17 +876,34 @@ def beside_hat(hat, head):
     return keeps
 
 
+def under_ears(head, hair, things):
+    """keeps() for what is worn with something small on top of the head (ears, a tiara, a lamp): all but what stands on
+    top of the head itself. That stays too when the hair was cut away under it (a mask's: 6 % of what it covers is bare
+    skin; under own ears and bows there is none)."""
+    above = SPHERE[:, 1] > ABOVE
+    covers, haired = (np.isfinite(rays(triangles([p for m in meshes for p in m['polys']]), head.centre)[above])
+                      for meshes in (things, hair))
+    whole = not covers.any() or (covers & ~haired).sum() / covers.sum() <= BARE_UNDER
+    return lambda points: not whole or points[:, 1].max() < head.crown + head.joint[1] + ON_TOP
+
+
 # ------------------------------------------------------------------------------------------------ what sits on the hair
+BARE_UNDER = 0.02                   # the share of what a thing covers that may be bare skin for it to give way
 HAIR_BLEND = 0.10                   # radians a head of hair's surface is taken over (single strands stick out of it)
 SEAT = 10                           # the percentile of an item's points by their height over the hair that is its seat
+TAIL_OUT = 60.0                     # mm over the skull from which hair at the side is a tail (heads of hair: to 41)
+ON_TOP = 30.0                       # mm over the crown from which an own thing stands on top of the head (own ears, a
+                                    # bow, a mask's ears: 44 to 87; feathers at the side: 18)
 COVERS = 0.6                        # the share of the directions over the head an item closes that makes it a hat
+ABOVE = 0.3                         # directions over the head: this much up (of 1)
 
 
 def surface(head, meshes):
     """How far a head with hair reaches in each direction of the SPHERE: its skull or, over it, the hair's outer
-    surface, blended over HAIR_BLEND."""
+    surface, blended over HAIR_BLEND. (Not a tail that stands out at the side: a band goes round the head inside it.)"""
     out = np.where(np.isfinite(head.outer), head.outer, 0.0)
     hair = rays(triangles([p for m in meshes for p in m['polys']]), head.centre)
+    hair[(SPHERE[:, 1] < 0.5) & (hair > out + TAIL_OUT)] = np.nan
     over = np.fmax(out, np.where(np.isfinite(hair), hair, 0.0))
     over[over <= 0] = np.nan
     return np.fmax(smooth(over, HAIR_BLEND), out)
@@ -1047,7 +1160,8 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
     hair, things, carried = own_head(body, code, bon)
     nut = nutfile.read(files['.nut'])
     textures = {t['gidx']: t for t in nut['textures']}
-    key = _same_head([face] + hair + things + carried, bon, textures)
+    tied = headdress(body, code, second, {_short(m['name']) for m in [face] + hair + things + carried})
+    key = _same_head([face] + hair + things + carried + tied, bon, textures)
     if earlier is not None and key in earlier:
         instances, offsets, colour = earlier[key]
         return dict({'.xml': _with_items(files['.xml'], instances, offsets)}, **colour)
@@ -1125,7 +1239,9 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
             ('Filename', '%s/%sscalp.nud' % (code, code + OWN_COPY))], children=[]))
     own_names = [_short(m['name']) for m in hair]
     all_things = [_short(m['name']) for m in things]
-    second_surface = surface(second, hair)
+    tied_names = [_short(m['name']) for m in tied]
+    second_surface = surface(second, hair + tied)
+    small = under_ears(second, hair, things)
     surfaces = {}
     instances, offsets = [], {}
     source_offsets = {(_attrs(o).get('Name'), _attrs(o).get('Path')): o for o in source_db[1]['children']}
@@ -1168,6 +1284,13 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
         """The fit of a hairstyle's part: as far from this skin as from the donor's, and nowhere under it."""
         def close(points):
             return move.hug(points, LIFT if scalp else 0.0)
+
+        def along(points):
+            way, r = polar(points, first.centre)
+            over = r - sample(first.skull, way)
+            return np.isfinite(over) & (over > ALONG[0]) & (over < ALONG[1])
+        for mesh in model['meshes']:
+            mesh['polys'] = [divided(p, along) for p in mesh['polys']]
         tris = triangles([p for m in model['meshes'] for p in m['polys']])
         if not len(tris):
             return close
@@ -1189,7 +1312,7 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
                                        for g in section['children']]
             if data['EquipPos'] == HEAD_PLACE:
                 section['children'] += copy.deepcopy(with_hair)
-                hides(inst, own_names + (all_things if gone else []))
+                hides(inst, own_names + tied_names + (all_things if gone else []))
             instances.append(inst)
             continue
         kept, mine, was_hair = [], [], []
@@ -1203,24 +1326,33 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
                 kept.append(g)
         whole = any(_attrs(h).get('ObjectName') == WHOLE_FACE for c in inst['children'] if c['tag'] == 'Hides'
                     for h in c['children'])
-        fits, models = [], []
+        tris, bare_mine = [], []
         for g in mine:
-            if any(is_item_of(p, hair_textures) for m in read_model(_attrs(g))['meshes'] for p in m['polys']):
+            model = read_model(_attrs(g))
+            polys = [p for m in model['meshes'] for p in m['polys']]
+            if any(is_item_of(p, hair_textures) for p in polys):
                 if not was_hair:
                     was_hair.append(-int(_attrs(g)['mi']))
                 g = dict(g, attrs=[kv for kv in g['attrs'] if kv[0] not in ('pi', 'pci')])
-            fit, model = fit_group(g, lambda _: move, lambda p: not is_item_of(p, hair_textures))
-            fits.append(fit)
-            models.append(model)
-        room = Hat(triangles([p for m in models for mesh in m['meshes'] for p in mesh['polys']]), second) \
-            if models else None
-        if room is not None and (whole or room.share >= COVERS):
+            bare_mine.append(g)
+            t = triangles([p for p in polys if not is_item_of(p, hair_textures)])
+            tris.append(move(t.reshape(-1, 3)).reshape(-1, 3, 3))
+        room = Hat(np.concatenate(tris), second) if tris else None
+
+        def fit_mine(how, drop=()):
+            return [fit_group(dict(g, attrs=[kv for kv in g['attrs'] if kv[0] not in drop]), lambda _: how,
+                              lambda p: not is_item_of(p, hair_textures))[0] for g in bare_mine]
+        a_hat = room is not None and (whole or room.share >= COVERS)
+        if a_hat and tied and room.low < COVERS:
+            continue        # (a crown: too high to hide that the head is bald under its headdress, and sunk in it)
+        if a_hat:
+            fits = fit_mine(move)
             keeps = (lambda points: False) if whole else beside_hat(room, second)
             left, went = things_left(things, keeps)
             pressed_hair, moved = under_hat(copy.deepcopy(hair), room, second, head_bone, bon)
             shown = pressed_hair + (left if went else [])
             extra = [own_group(shown, 'hair', moved)] if shown else []
-            hidden = own_names + (all_things if went else []) + [
+            hidden = own_names + tied_names + (all_things if went else []) + [
                 _short(m['name']) for m in carried
                 if not keeps(np.concatenate([p['verts']['pos'].astype(np.float64) for p in m['polys']]))]
             if whole:
@@ -1237,20 +1369,22 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
                 for mesh in worn:
                     mesh['polys'] = [p for p in mesh['polys'] if not is_item_of(p, hair_textures)]
                 surfaces[key] = surface(first, worn)
-            first_surface = surfaces[key]
+            first_surface, fits = surfaces[key], []
             if mine:                    # (made for the donor's head and hair: goes out as far as this hair reaches)
                 landing = Landing(move(first.centre + SPHERE * first_surface[:, None]), second_surface, second.centre,
                                   0.2, 0.5, lambda way: way[:, 1] > -0.3)
-                fits = [fit_group(dict(g, attrs=[kv for kv in g['attrs'] if kv[0] not in ('pi', 'pci')]),
-                                  lambda _: lambda p: landing(move(p)), lambda p: not is_item_of(p, hair_textures))[0]
-                        for g in mine]
+                fits = fit_mine(lambda p: landing(move(p)), ('pi', 'pci'))
             for g in kept:
                 for o in g['children'] if g['tag'] == 'Group' else ():
                     name = (_attrs(o).get('Name'), _attrs(o).get('Path')) if o['tag'] == 'Offset' else None
                     if name in source_offsets and name not in offsets:
                         offsets[name] = placed_on_hair(source_offsets[name], read_model(_attrs(g)), source_bon, bon,
                                                        first, first_surface, second, second_surface)
-            section['children'] = fits + kept
+            # (as the donor's own hairband: what the fighter has on top of the head gives way to it, the rest stays)
+            left, went = things_left(things, small)
+            section['children'] = fits + ([own_group(left, 'hair')] if went and left else []) + kept
+            if went:
+                hides(inst, all_things)
         instances.append(inst)
     out = dict(parts.files)
     out['.xml'] = _with_items(files['.xml'], instances, offsets)

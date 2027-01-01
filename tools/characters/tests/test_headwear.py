@@ -29,6 +29,10 @@ def ball(radius, rings=24, around=36, low=-1.0, centre=(0, 0, 0)):
     return points, keep
 
 
+def area(t):
+    return float(np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum() / 2)
+
+
 def shape(name, points, tris, flags=0x20A00099, texture=5, uv=None, bone=0):
     m = mesh(name, points, tris, np.full(len(points), bone), flags=flags, texture=texture)
     m['polys'][0]['verts']['nrm'][:, :3] = np.asarray(points, float) / np.linalg.norm(points, axis=1)[:, None]
@@ -167,6 +171,78 @@ class Hair_under_a_hat(unittest.TestCase):
         keeps = H.beside_hat(hat, self.head)
         self.assertTrue(keeps(np.array([(x, 0.0, 95.0) for x in range(-60, 61, 5)])))
         self.assertFalse(keeps(np.array([(0.0, y, 40.0) for y in range(60, 200, 5)])))
+
+
+class Long_faces(unittest.TestCase):
+    """The title's caps are cut from its own head: their long faces lie on that one and inside another's."""
+
+    def test_faces_along_the_skin_are_divided_without_cracks(self):
+        points, tris = ball(100, rings=8, around=10, low=0.0)
+        cap = shape('cap', points, tris)
+        cap['polys'][0]['verts']['uv'][:, 0, 0] = points[:, 0]
+        cap['polys'][0]['verts']['bones'][:, 0] = np.where(points[:, 0] > 0, 3, 4)
+        got = H.divided(cap['polys'][0], lambda p: np.ones(len(p), bool))
+        v = got['verts']
+        t = H.strip_triangles(got['indices'])
+        pos = v['pos'].astype(float)
+        edges = np.linalg.norm(pos[t] - pos[np.roll(t, -1, 1)], axis=2)
+        self.assertLessEqual(edges.max(), H.EDGE + 1e-3)
+        self.assertAlmostEqual(area(pos[t]), area(H.triangles(cap['polys'])), delta=1)     # nothing lost or doubled
+        self.assertTrue(np.allclose(v['uv'][:, 0, 0], pos[:, 0], atol=0.1))                # its picture stays put
+        self.assertTrue(np.allclose(np.linalg.norm(v['nrm'][:, :3], axis=1), 1, atol=1e-3))
+        self.assertTrue(np.allclose(v['w'].sum(1), 1))
+        places, at = np.unique(np.round(pos, 2), axis=0, return_inverse=True)   # (points in one place are one)
+        sides = np.sort(np.stack([at[t], at[np.roll(t, -1, 1)]], 2).reshape(-1, 2), 1)
+        sides, times = np.unique(sides[sides[:, 0] != sides[:, 1]], axis=0, return_counts=True)
+        self.assertLess(np.abs(places[sides[times == 1]][..., 1]).max(), 0.1)   # open at its rim alone
+
+    def test_what_stands_off_the_skin_stays(self):
+        points, tris = ball(100, rings=8, around=10)
+        cap = shape('cap', points, tris)
+        self.assertIs(H.divided(cap['polys'][0], lambda p: np.zeros(len(p), bool)), cap['polys'][0])
+
+
+class On_the_hair(unittest.TestCase):
+    def test_a_band_goes_round_the_head_inside_a_tail(self):
+        head = A_head(80)
+        head.outer = head.skull
+        points, tris = ball(95)
+        way = points / np.linalg.norm(points, axis=1)[:, None]
+        tail = way[:, 0] > 0.9                              # stands out at the side
+        points = points * np.where(tail, 4.0, 1.0)[:, None]
+        got = H.surface(head, [shape('x_har', points, tris)])
+        beside = H.nearest(np.array([(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]))
+        self.assertLess(got[beside[0]], 110)
+        self.assertAlmostEqual(got[beside[1]], 95, delta=2)
+
+
+    def test_own_ears_give_way_and_a_mask_the_hair_was_cut_for_stays(self):
+        head = A_head(80)
+        head.crown, head.joint = 80, np.zeros(3)
+        points, tris = ball(90)
+        whole = shape('x_har', points, tris)
+        cut = shape('x_har', points, [t for t in tris if points[list(t), 1].mean() < 70])
+        points, tris = ball(100, low=0.4)
+        ears = shape('x_hed', points * (1, 1.4, 1), tris)
+        glasses = np.array([(0.0, 0, 90)])
+        for hair, goes in ((whole, True), (cut, False)):
+            keeps = H.under_ears(head, [hair], [ears])
+            self.assertEqual(keeps(points * (1, 1.4, 1)), not goes)
+            self.assertTrue(keeps(glasses))
+
+
+class A_headdress(unittest.TestCase):
+    def test_what_closes_the_head_but_hangs_on_the_body_gives_way(self):
+        points, tris = ball(90, low=-1.0)
+        scarf = shape('abc_hed', np.concatenate([points, points * (3, 1, 3) - (0, 300, 0)]),
+                      tris + [tuple(i + len(points) for i in t) for t in tris], bone=0)
+        coat = shape('abc_bdu', points - (0, 400, 0), tris, bone=0)
+        face = shape('abc_fac', points * 0.9, tris, bone=0)
+        crown = H.Hat(hat_over(100, 0.7), Hair_under_a_hat.head)
+        self.assertEqual(crown.low, 0)                          # (sits on top: the scarf stays)
+        self.assertGreater(H.Hat(hat_over(100, 0.0), Hair_under_a_hat.head).low, 0.9)
+        got = H.headdress(dict(meshes=[scarf, coat, face]), 'abc', Hair_under_a_hat.head, {'abc_fac'})
+        self.assertEqual([m['name'] for m in got], ['abc_hed'])
 
 
 class Own_things(unittest.TestCase):
