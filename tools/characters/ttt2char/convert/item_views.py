@@ -220,7 +220,8 @@ def pieces(model, textures, colours, place=None, stowed=()):
 
 
 def placed(offset, skeleton):
-    """The matrix an Offset puts an item's model in (its first side: the joint, a move, a turn and a size), or None."""
+    """The matrix an Offset puts an item's model in (its first side: the joint, a move, a turn and a size), or None.
+    The title's size counts for the move, too: an item moved by 100 mm at a size of 1.5 stands 150 mm off."""
     for side in offset['children']:
         a = _attrs(side)
         joint = next((i for i, n in enumerate(skeleton['names']) if a.get('Joint') and a['Joint'] in n), None)
@@ -232,7 +233,7 @@ def placed(offset, skeleton):
                          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
         out = np.eye(4)
         out[:3, :3] = turn * [float(a[k]) for k in ('sx', 'sy', 'sz')]
-        out[:3, 3] = [float(a[k]) for k in ('tx', 'ty', 'tz')]
+        out[:3, 3] = [float(a[t]) * float(a[s]) for t, s in (('tx', 'sx'), ('ty', 'sy'), ('tz', 'sz'))]
         return bonefile.world_matrices(skeleton)[joint] @ out
     return None
 

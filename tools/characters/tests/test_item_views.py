@@ -205,6 +205,14 @@ class Hats(unittest.TestCase):
         self.assertEqual(cap[0, 0, 3], 0)       # nothing beside the fighter: the bare body's cuts and what its moves
         #                                         take out, boards over all of it here, are not drawn
 
+    def test_an_offsets_size_counts_for_its_place(self):
+        def moved(size):
+            values = dict.fromkeys(('ty', 'tz', 'rx', 'ry', 'rz'), '0')
+            values.update(Joint='ATAMA_jnt_assist', tx='10', rw='1', sx=size, sy='1', sz='1')
+            offset = bxml.parse(bxml.write([el('Offset', [], [el('OffsetA', list(values.items()))])]))[0]
+            return item_views.placed(offset, BON)[:3, 3]
+        np.testing.assert_allclose(moved('1.5') - moved('1'), [5, 0, 0], atol=1e-3)
+
     def test_garments(self):
         shirt = self.views('abc_abc_upb_shirt')['abc_abc_upb_shirt']
         self.assertGreater(self.seen(shirt, 1), 0.2)                        # the shirt
