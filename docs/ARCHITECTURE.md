@@ -3108,7 +3108,9 @@ whatever the pack leaves out is copied from the donor, a TTT2 fighter the
 pack names. A pack: `character.ini` (format, code, donor, sex, slot, chr_tones),
 `<code>.xml/.nud/.nut/.bon` (item database, model, textures, skeleton),
 `<code>.moveset/.motion`, optionally `<code>.mop/.havok.xml/.mvl`, its sound
-banks, costume parts in `parts/<kind>/<index>` and its own pictures in
+banks, costume parts in `parts/<kind>/<index>` (the kinds are the title's own
+file types: model, texture, bone, mop for springs, anim for the animation of a
+held thing), its shop list `shop.bxml` and its own pictures in
 `art/`. The title's entries that several added fighters change (layouts, the
 big portraits' container, the HUD's pictures, the colour palettes and grid,
 the select screen's name calls, the subtitle file) are made by the importer
@@ -3137,16 +3139,19 @@ normal, tangents and a per-vertex state its skinning shader carries from
 frame to frame), and in a match's first frame those of all four fighters,
 which is the only time a tag partner's state is set up; a partner that does
 not fit there draws black from its tag-in on. The buffers are sized for the
-title's fighters (20,000-34,000 vertices, 7 MiB each), so the port triples
-them (`sub_08977AE8`'s configuration; four times as large with Improved
-fighters, below), and the importer keeps an added fighter
+title's fighters (20,000-34,000 vertices, 7 MiB each), so the port makes them
+four times as large (`sub_08977AE8`'s configuration; five times with Improved
+fighters, below), which also holds what a player puts on all four, up to
+25,000 vertices each (a polygon that gets no room is drawn all the same, from
+what lies in the buffer, as triangles over half the screen; the log says so,
+`sub_089780D8`). The importer keeps an added fighter
 under 42,000 vertices (leaving out added 2P colour layers if it must;
 Noctis, whose model holds all his summoned weapons and his trousers, is
 decimated from 89,000 to about 49,000: every vertex is skinned and drawn
 every frame, shown or not, and at full size he took three times another
 added fighter's GPU time). The stage, the models, their textures and those
-buffers (84 MiB of it) share one heap of the title's,
-`nuGraphicsAllocator/Mem2`, 384 MiB (544 with added fighters, below), and what
+buffers (112 MiB of it) share one heap of the title's,
+`nuGraphicsAllocator/Mem2`, 384 MiB (584 with added fighters, below), and what
 does not fit there is silently not drawn. The importer sizes a cloth's textures by its surface (0.8 texels
 a mm like the title's own, `convert/sizes.py`; one that shows half or less of
 a picture it shares with others gets that part alone) and halves those with the
@@ -3154,7 +3159,7 @@ most bytes for their surface until a fight loads 9 MiB a fighter at most, a
 texture both halves of a costume draw counted twice (`convert/model.py`
 `TEXTURE_BUDGET`): in 384 MiB the fullest stage (Dusk after the Rain) had
 10 MiB left with four such fighters at the end of its loading, and Germany
-lost its houses with 20 MiB a fighter; in 544 at least 144 MiB stay free. The
+lost its houses with 20 MiB a fighter; in 544 at least 144 MiB stayed free. The
 effect files and effect models a match copies in (the common ones, the
 stage's and each fighter's) share the resource manager's 20 MiB pool
 (`sub_08A7ED8C`'s size) with textures that are loading and much else, and
@@ -3181,12 +3186,12 @@ donor's reaction moves at the donor's numbers).
 vertex buffer of the title, and the buffers its fighters are skinned into,
 lie in one heap of 384 MiB ("nuGraphicsAllocator/Mem2"), which the graphics
 library's start (`sub_087F1D74`) asks of the default heap. What finds no
-room there is left out without a word, and the log says nothing: only the
-picture and the heap's free bytes tell. A match loads four fighters, a solo
+room there is left out without a word from the title; the log says it
+(`sub_089ED224` giving 0 for this heap), and when MEM2 itself is full. A match loads four fighters, a solo
 match its two twice, so Clive alone against Clive alone (four bodies and
 four times his effects' textures) stood on Dusk after the Rain with only its
 lanterns, in Barcelona without a floor, and on the Riverside Promenade
-without player 2. With added fighters the heap is therefore made 544 MiB
+without player 2. With added fighters the heap is therefore made 584 MiB
 large: between the request and the heap's making (`sub_08982284`, r4: +8 the
 block, +12 its size) the block is given back and the larger one taken. The
 room comes out of MEM2 itself. The default heap has 1013 of its 1024 MiB;
@@ -3195,7 +3200,9 @@ with its effect room), after it 238 at its fullest, a match of the four
 heaviest while it loads, so 290 MiB were never asked for. Nothing else has
 to know: the GPU imports all of MEM2, addresses stay below 0x50000000, a
 phone's memory for it is one block already, and all of it is resident in
-either case. 320 MiB stay for the rest of the title; where the effects' room
+either case. Four fighters with more on than CUSTOMIZE allows (about 500 swinging
+bones each, 302,000 vertices in a match's first frame) leave 115 MiB of it
+and 72 of MEM2, four Improved ones (349,000 vertices) 25 and 59. 320 MiB stay for the rest of the title; where the effects' room
 has taken more of MEM2 the heap grows by less, and the log says so when that
 is too little. Without added fighters the title's request stays as it was.
 
@@ -3356,10 +3363,11 @@ beside 53 on average, 190 beside 186 for Kazumi with all her outfits.
 **What Improved fighters take of the graphics memory.** They have up to 24 MiB
 of textures and 80,000 vertices each, where Standard's have 9 MiB: with the
 title's own 384 MiB the Historic Town Square stood without its houses. The
-544 MiB every added fighter's run has (`title/graphics_room.*`, above) hold
-them: 68 MiB left at the least (Clive alone against Clive alone in
+heap every added fighter's run has (`title/graphics_room.*`, above) holds
+them: of 544 MiB 68 were left at the least (Clive alone against Clive alone in
 Barcelona), 74 with the four heaviest on every one of the 34 stages, ray
-traced or not, the same after twelve matches of one session. Of MEM2 the rest
+traced or not, the same after twelve matches of one session; of today's 584
+12 more, the larger skinning buffers taken off. Of MEM2 the rest
 of the title then needs 281 MiB (a texture file is there twice while it
 loads, as it is packed and unpacked). Only the buffers the fighters are
 skinned into are larger for them than for Standard's, from the same choice
@@ -3568,8 +3576,8 @@ saving before a menu calls it.
 Customize outfits at import (`convert/wardrobe.py`, whose opening text says
 how the title dresses a fighter and what is done to follow it): the outfits
 of its donor (women Jun's, men Lars's: every shop row of the donor that
-dresses the upper or the lower body, read from the player's game; there is
-no list of garments or of fighters), re-posed to the fighter's joints, with
+dresses the upper body, the lower body or the whole of it, read from the
+player's game; there is no list of garments or of fighters), re-posed to the fighter's joints, with
 the donor's bare body cut the ways garments leave it showing, its skin
 textures in the tone of the fighter's own face, the neck drawn into the
 fighter's own head and its top ring bound to the bones as that head's rim is
@@ -3577,7 +3585,9 @@ fighter's own head and its top ring bound to the bones as that head's rim is
 where its own outfits bare enough skin to measure that (Akuma's arms are
 half again as thick as Lars's, Noctis's a sixth thinner; a limb within an
 eighth of the donor's is left as it is). The fighter's own outfit becomes
-the default items' parts, so a garment in a slot replaces that half of it.
+the default items' parts, so a garment in a slot replaces that half of it,
+and a costume for the whole body (equip slot 7: Santa's, the swimsuits, Link's)
+both halves.
 With nothing equipped the fighter must look and move as it did before the
 wardrobe: a part's spring bones are its own (the body's springs never move
 them), so each piece carries the body's spring entries for the chains it
@@ -3585,11 +3595,21 @@ holds (its `pi` file), whole chains with the chains tied to them; and its
 skeleton keeps every bone at the body's index (all the body's bones up to
 the last spring bone it needs: a chain bone at another index is posed from
 the wrong bone, long needles out of Reina's jacket). Such skeletons list
-many spring bones, and a body's skeleton and the parts worn on it may list
-216 of them in all at most (more crashed the fight while it loaded:
-Miary Zo's 255, Geese's Houou outfit's 257): a body that would go over keeps
-its outfit whole as before the wardrobe, and a shop row that would is left
-out (`wardrobe.WORN_EXTRA`). The hair stays with the body, so a definition
+many spring bones, and the title counts those of a fighter with all it wears
+in eight bits: 252 and more crashed the fight while it loaded (Miary Zo's
+255, Geese's Houou outfit's 257). The port lifts that
+(`title/spring_bones.*`: `sub_0398E3C8` makes a fighter's spring tables in one
+block of the resource pool, for (n + 4) & 0xFC bones; past 251 the block is
+given back and one for all of them made, a bone's room in it that of the bone
+with the most ties and capsules instead of what all its spring files hold
+together: 90 to 170 KB where the title's rule would take 1 to 3.4 MB). Seen:
+a match of four with 523, 520, 497 and 490 of them. The importer still keeps
+the fighter's own body and a shop row's garments under 400
+(`wardrobe.WORN_EXTRA`), which leaves about 120 for the hair, hat and
+ornaments worn on top: a body that would go over keeps its outfit whole as
+before the wardrobe, and a shop row that would is left out (a costume for the
+whole body counts neither own piece; the largest, Princess Zelda's, has 128 of
+its own and every fighter has room for it). The hair stays with the body, so a definition
 can list its hair's chains last (`CLOTH_ORDER = 'hair_last'`: Miary Zo's
 lower piece keeps 47 spring bones instead of 105, her stock outfit 197).
 A coat's side hung from the upper arm's
@@ -3600,19 +3620,39 @@ short chains on the forearms modelled along them, draped to hang straight
 down in the T-pose stood out sideways as torn flaps from the lowered arms
 and left the forearms bare in a fight; a definition can keep the chains
 of the arm joints it names as modelled (`CLOTH_SLEEVES`: Katarina's
-forearms). CUSTOMIZE fills a new
-record with the colours of the fighter it lends its lists from (Lars,
-Jun), whose registers an added fighter's own colours also use, so while
-a record is applied to an added fighter a colour equal to that fighter's
-default for a register the added fighter has a colour of its own for is
-taken as the default (its own palette row; roster.cpp, `sub_065D2B0C`).
-A definition's one option is `WARDROBE = False`: no wardrobe, and so no
-shop list, for that fighter (no definition sets it now). The rules leave out the rest by themselves: a fighter not
+forearms).
+A Tekken 8 face goes 45 to 60 mm further down the front of the neck than the
+donor's neck reaches up, so there the bare neck is not drawn to the face's rim:
+it stays and runs on 4 mm under the fighter's own neck, bound as that is
+(`Under`; drawn down to the rim it folded, a strip of skin at the collarbones).
+Round a shoulder the trunk's girth gives way to the arm's (`Girth.shoulders`):
+the trunk is made broader away from its own axis, which at the arm is along the
+arm, up to 80 mm on Akuma, and that stood up as a ridge round the upper arm of
+every garment and of the bare chest (Akuma, Claudio, Shaheen, Geese, Miary Zo).
+A garment whose own bones are numbered like bones of the fighter's body
+(three of Lars's tops and Leroy's hair; Princess Zelda's costume and every
+woman's hair) gets free numbers for them, 700 to 799, in its skeleton and its
+springs (`renumbering`). A few parts name members of the title's common
+packs that have to be changed so; the changed copy is in the pack's own,
+numbered 3000 and up.
+Two of the costumes, Zelda's and Link's, bring hair, a tiara or a hat of
+their own. The title draws no head item under them; an added fighter's hair
+is in its body model, so the costume hides those meshes (`without_hair`: the
+item's `Hides`, which leave out every mesh whose name holds the text), and
+what it wears on the head is laid on the fighter's skull as far over the skin
+as on the donor's (`Wig`).
+The donor's held things that need its own packs (Jun's umbrella, Lars's
+sword and his scouter: `own_things`) are copied into the pack as they are,
+with their bones, textures and, for the umbrella, the animation that folds it
+(`parts/anim/<n>.gyb2`, the game's file type 10); so is their shop row.
+A definition's one option is `WARDROBE = False`: no garments for that fighter
+(Angel Jin: a top would take his head). The rules leave out the rest by themselves: a fighter not
 of the donor's size (a joint more than 200 mm from the donor's: Gigas,
 Fahkumram), one whose body is not an upper piece, a lower piece and a face
-(a Tekken 7 preset outfit in one piece keeps its body whole and shows as it is),
-a fighter imported on its stand-in, a garment whose own bones are numbered
-like bones of the fighter's body. A Tekken 8 costume is one mesh, so the
+(a Tekken 7 preset outfit in one piece keeps its body whole and shows as it is).
+Those have no garments, but a shop list as the others do, of the worn things,
+the effects, the rage and the aura: their CUSTOMIZE opens. Only a fighter
+imported on its stand-in has none. A Tekken 8 costume is one mesh, so the
 wardrobe step makes it two (`split_piece`): each polygon's islands (a
 jacket, a boot, a buckle, an arm's skin) go whole to the half of the body
 that holds most of their weights, a coat with its tails to the chest, a belt
@@ -3625,9 +3665,17 @@ the title's, so where the fighter's own outfit bares the waist all the way
 round, the source's bare body and garments are moved onto that waist
 (`Waist`: the difference measured direction by direction, running out to
 nothing at the neck's root and under the hips); otherwise a garment worn with
-the fighter's own other half is cut through by the bare belly. The head, hair, worn
+the fighter's own other half is cut through by the bare belly. The source's
+trousers and skirts are also held against the fighter's own upper piece
+(`Beneath`), ring by ring and direction by direction round the hips and each
+leg: under a coat they are drawn in to 8 mm inside its first layer (Lars's
+jeans stood through the seat of Leroy's, Claudio's and Shaheen's coats, 850 to
+2100 cm2 of them; now 0 to 25), never tighter than the fighter's own trousers,
+and over a bare belly they are made wider to cover it (Josie, Geese). That is
+their shape with every top. With preset outfits it is the first one's coat,
+as a saved slot is worn on that body. The head, hair, worn
 head items, weapons and summoned things stay in the body model, so they
-show with any garment. Azazel is left out by the size rule (a joint two
+show with any garment. Azazel has no garments by the size rule (a joint two
 metres from Lars's). Two things had to give way for this: Miary Zo's snake
 parent bone is numbered 597, not 599 (598 and 599 are the swaying bust bones
 of the women's tops), and a texture file's textures now end on 16 bytes when
@@ -3637,11 +3685,123 @@ entered in CUSTOMIZE: the cursor passes its cell and the importer draws its
 face grey in that grid (in `shared/`, which every import makes again). The
 pack also gets `wardrobe.txt`, one line per shop row with the row's record
 text (its items by equip slot and its default colours), for the developer's
-tools below; the game does not read it. Every pack's item database,
-a giant's too, keeps the donor's worn items that need only the title's
-common packs (`itemdb.ITEMS`: a pair of glasses now), under the donor's
-indices. All of this is in `pack.REVISION` 9: every pack made before is
-offered for an update.
+tools below; the game does not read it. The garments came with
+`pack.REVISION` 9, everything else that is worn with 16: every pack made before
+is offered for an update.
+
+**Its worn items.** Every pack's item database, a giant's too, keeps the
+donor's items that need only the title's common packs, under the donor's
+labels and indices: all glasses, upper and lower accessories, hit effects,
+rage and auras (`itemdb.kept`, a rule over the donor's database by the place
+an item is worn in and the packs its Groups name; `itemdb.WORN` are the
+places). A hit effect takes the whole place of the default character effects,
+which is where a fighter's own effect ids live (its fireballs, its trails),
+so each of the kept ones is given the fighter's ids and files, all but the
+hit effect itself (id 0; `itemdb.with_own_effects`). Rage and aura are places
+of their own and replace nothing of the fighter's.
+
+An item's model is put on a joint by an Offset, made by hand for each of the
+title's 59 fighters. Its scale is its translation's too (the item sits at
+`t * s` from the joint; a joint's own scale does not count), which `places.Part`
+reads and writes. As the donor's, they put things up to 230 mm off an added
+fighter's clothes or 190 mm inside them, and glasses below a man's eyes. `convert/places.py` moves them, by what the title's own Offsets were
+measured to keep between its fighters: a thing on the back, chest, hips or
+forearm keeps its gap to what is worn there, along the direction in which it
+lies against the donor (the gap's 10th percentile over a 6 mm grid, which the
+title keeps within 15 to 25 mm); glasses keep the height of the eyes, the gap
+before nose and brows and the gap beside the head, which gives their size; a
+halo keeps its height over the hair; the grip in a hand moves with the hand's
+length; and only a giant's or a dwarf's things change size. The fighter's own
+glasses are not drawn under shop glasses (`Hides`: the title leaves out the
+meshes whose name holds a text while the item is worn). Two places hold for
+one item: over a garment of the wardrobe, which is cut for the donor and
+fitted by the joints, the donor's own Offset is right (its second part,
+OffsetB, is the title's for a garment marked bulky); over the fighter's own
+outfit the measured one. The title chooses between them itself: an Instance's
+second Model section is the one loaded while an Instance its ModelBConditions
+name is worn, here the own outfit's piece under the item. A body in one piece
+(a giant, a preset outfit) has the measured places only. A definition's
+`EYES` says where eyes are drawn that are not at the eye joints (Gon's).
+An aura has no place but a size: the title has each in those of its
+fighters, and a giant gets the files of the title's fighter with the
+nearest trunk (`places._auras`: Gigas Jack's, Azazel Ogre's).
+
+The places are measured in the bind pose, which hides two things of Gon's.
+He stands with his chest 30 degrees further forward than his head (read from
+the standing move, `places.head_back`; the others 16 at most), so his large
+head is over his back and a flag's pole went through it: what is worn on the
+back leans back by that angle, and sits lower if that is not enough. And his
+head is skinned to another bone than everybody else's (`Body.head_joint`):
+the title's glasses name one that does not turn with it.
+
+**On its head.** The same donor's hats, masks, animal ears, hairstyles, front
+hair, sideburns and hair accessories go on the fighter's own head
+(`convert/headwear.py`, called by the wardrobe for each of its bodies; bodies
+whose heads are the same share the parts). The donor's head is mapped onto the
+fighter's by its shape (most skulls meet within 1 to 2 mm; one that is not a
+person's in shape, `MAP_ERROR`, gets none). A hat keeps the fighter's own hair:
+a copy of it is an item's second part, pressed towards the skull under the hat
+and as it is below the rim, where its springs still swing it. A tail tied high
+does not go through a brim: it hangs from below it, whole, its chain's root
+bone moved (and, where that is not enough, turned down) with it. Own glasses
+stay under a hat they do not cross; a horn or a headset that crosses it is
+hidden, as is a scarf tied over the head. Ears, sirens and tiaras sit as high
+over this hair as over the donor's (the title multiplies an `Offset`'s way from
+the joint by its scale too), in the place of what the fighter has on top of the
+head, unless the hair was cut away under that.
+
+A hairstyle takes the hair's place: it lies as far from this skin as from the
+donor's (its faces, cut from the donor's head, are divided until they can) and
+is pushed out where a ray from outside would meet the skin first (the donors
+show none there; without it dots of skin lined Kazumi's hairline), and it
+starts in the shop colour nearest to the fighter's own hair. Tekken 7 and 8
+paint a scalp in its hair's colour down to the brows, where the title's
+hairlines are bare: a skin with the paint taken out is drawn over it, the
+brows with it; so it is under an outfit that hides the fighter's hair for a
+head of hair of its own.
+
+An item hides the fighter's hair by the title's own means: a `Hide`'s
+`ObjectName` that is none of its rule names is looked for in the mesh names of
+every model the fighter wears, its body's too. The copies are named so that
+they do not hold the hidden name. With nothing worn on the head the pack's
+other files are what they were, byte for byte. A copy of the hair lists the
+hair's spring bones once more beside the body's.
+
+**Its item moves.** Many worn items give their wearer a move of its own: an
+item on the upper body is used by up + 1+4 (guns fire again with 1+4, a
+katana's cut is held with up), one on the lower body by up + 2+3, a few hats
+by 1+3 or down + 1+2+3, and Jun's umbrella and Lars's Togo Blade as their
+wearer tags in. The moves are in every title fighter's moveset (`Co_I..`,
+the same animations, damage and prop events for all), and the cancel rows
+into them ask requirement 459 with the number of the item's `Technique` in
+the item database. The title answers it from the list of items the player
+wears (`sub_0404FF30`, `sub_065DA504`), which goes by the player and not by
+select id, so it is right for an added fighter without a change to the
+title. The moves came along with the donor's moveset; the rows did not, as
+the fighter's lists are the source game's. `merge_donor_extras` now puts the
+donor's item rows (`needs_item`) into each list that has rows from the
+donor's list of the same move, as one shared group, before the first row a
+press of the fighter's own can take: a worn item takes its command from the
+fighter's move, as it does for the title's own fighters. The partner's tag-in
+list keeps its rows too (`tagsystem.kept_hub`). Without the item none of the
+rows can be taken. The source game's own item rows ask for its own item
+numbers, which mean other items here, so they are left out (`conv_reqs`); the
+moves they led to are still converted, because other lists lead into some of
+them and the pack is then the same as before but for the new rows. A
+prop is drawn by the wearer's item (its `Changed` part) and heard from the
+common sound list, so neither needs anything of the pack. The command lists
+show no item moves, as none of the title's does. A Tekken 8 fighter's hands
+keep the donor's finger rows in the moves only a worn item starts
+(`worn_item_moves`): the hammer, the naginata and the shotgun have namesakes
+in Tekken 8, whose rows left the hand open. The title's own armed fighters put
+their weapon away while the item is in the hand (Kunimitsu's property 0x81bb,
+Yoshimitsu's 0x81a3, 0 away and 1 back), and so do the summons an added
+fighter has out by default on a hand, at the same frames, read from those two
+movesets at the import (`item_hands`): Clive's sword hangs on his back
+meanwhile (his definition's `STOWED`), Kunimitsu II's kunai, Victor's knife and
+karambit and Negan's bat are gone. Negan's bat had no summon number for that;
+it has one now and is out by default, so nearly all his moves carry a row that
+keeps it out.
 
 **Its CUSTOMIZE mode.** The mode's character select is not the fights'
 select screen: its grid is an Xtal script in the interfaces' file (entry
@@ -3657,9 +3817,8 @@ fighters' cells first (a fighter whose pack has a shop list can be entered;
 the others' cells are passed by the cursor), and the frame's handlers are
 replaced by source text that steps through the grid's own columns and rows.
 A pack's shop list (`shop.bxml`, the title's format, written by
-`convert/wardrobe.py`) holds the rows of the fighter its wardrobe was fitted
-from whose items the pack's item database has, under that fighter's item
-ids. Inside the mode (`sub_02A86B80`, `sub_02A8F5DC`) the added fighter is
+`convert/wardrobe.py`) holds the rows of its donor whose items the pack's
+item database has, under the donor's item ids. Inside the mode (`sub_02A86B80`, `sub_02A8F5DC`) the added fighter is
 that fighter's select id with its own body code (its first preset outfit's
 when it has presets, the body a saved slot is worn on): every table by id is
 read in bounds, names, prices, owned and unlocked items are that fighter's
@@ -3668,6 +3827,34 @@ read in bounds, names, prices, owned and unlocked items are that fighter's
 panel lists the five slots of the added fighter's own file only (its
 costumes are whole bodies, not records), and the mode's save writes that
 file, with the slot's picture.
+**Its panels and its own pieces' pictures there.** The PANEL category lists
+the portraits a player can choose for the loading and VS screens, the usual
+one first: up to eight more per fighter ("variants" 1 to 8, their texture
+keys in five tables by UI position from `0x10529004` on, the chosen number
+in the record at +3264). The title keeps which of them a player has won as
+bits by select id (63 fighters), so an added fighter had no such category.
+Both source games have the same thing, portraits by several artists for
+their own VS screens, and the importer puts those (Tekken 7's
+`VS_CH_L_<code>_*`, Tekken 8's `Makuai_Character_L_<code>_*`) into the
+title's green frame (`convert/art.py` `panel_files`: `art/panel_1.nut` up to
+`panel_8.nut`; a fighter with one picture only has that one in green). The
+port answers the list's questions for them (`title/customize_pictures.h`;
+`sub_0267EC7C`, `sub_0267ECD0`, `sub_0267EDD0` and their neighbours): all of
+them are there from the start, as nothing in the title gives an added
+fighter's. A pack without the files has the usual one only.
+The item lists' pictures are one container of 128 x 128 textures per title's
+fighter (`0x10046124`, by select id), so "Default Head", "Default Top" and
+"Default Bottom" were drawn as the donor's. The pack's `art/items.nut` has
+the fighter's own three, from its own game's item pictures or cut from its
+costume picture, and those of every hat and garment whose picture in the
+title shows the donor, each with the number of the texture it takes the
+place of; the port lends the joined container's key while the list loads it
+(`sub_02420C94`). The hats and garments are drawn on the fighter at import
+from the finished pack (`convert/item_views.py`: a small software renderer in
+numpy; the body and default outfit, the item in the places it takes, with the
+shop row's first colours, what it hides left out; half a second each). The
+names are the title's own words for every fighter's own pieces.
+
 The title's save call has no failure of its own, so a save the disk refuses
 is said on the screen by the port (`framedata::notice`: a box in the title's
 fonts over the picture, the overlay Practice's panels use, in the language
@@ -3729,14 +3916,19 @@ row, past the grey ones), an item bought, worn, coloured and saved, the slot
 in the fights' costume chooser with its picture, a fight in it, and the
 donor's own save file unchanged; for the importer a garment upper alone and
 a garment lower alone on the fighter's own other half, not only whole sets.
-Known flaws: item pictures, names and prices are the donor's, and the
-fighter's own pieces carry the title's generic names; a slot is worn on the
+Known flaws: names and prices are the donor's, and the fighter's own pieces
+carry the title's generic names; a slot is worn on the
 fighter's first body whichever outfit it was made on; with the new top row
 the grid's outermost columns touch the screen's edges; a man without bare
 skin to measure keeps Lars's build under a garment (Victor, Clive); only the
-waist of a Tekken 8 body is followed, not its chest; garments with bones
-numbered like the fighter's own are missing from its list (three of Leroy's
-tops); a fighter's summoned things were not looked at beside every garment.
+waist of a Tekken 8 body is followed, not its chest; headgear that is a part of
+the head or face goes through hats and tiaras (Eliza's horns; Kunimitsu's mask
+stays under ears and tiaras); under a hat the start of a high side tail shows
+its inner side below the rim (Lucky Chloe); in a high kick trousers of the shop
+can show through a long coat of the fighter's own (Leroy, Claudio: `coat.over`
+has it lie on the widest of them), and a belt's hanging ends through its front; large flat things stand off or sink into bodies
+with horns and spikes (Azazel) and Gon's round one; only cloth whose colour
+differs between player 1 and 2 in the source game can be recoloured.
 
 **Its colours and the colour grid.** The title's costume colours are cells
 of one grid (entry `05ADD6D5`, 32 x 64 cells), and CUSTOMIZE's colour picker
@@ -3749,6 +3941,25 @@ title's own fighters too: a garment went white or black as its hue was
 turned): it keeps the copy, marks the colour numbers of the added fighters'
 palette rows as they are read (`sub_06839C28`) and answers a marked number
 from the copy where the title turns a number into a colour (`sub_06321C7C`).
+
+**Its colours in CUSTOMIZE.** A colour register's number says what it
+colours: 31-35 the head, 51-65 the upper body, 66-80 the lower. A garment of
+the shop is coloured through its slot's registers and a slot's record sets
+them, so once the outfit is in its pieces the importer numbers the fighter's
+own colours by piece, the one on the most surface first
+(`convert/colour_places.py`); what stays in the body (head, wings, weapons)
+gets numbers no row of the title's shop list sets. Numbered from 51 in the
+order the materials came, as they were, a top of the shop coloured the
+fighter's own trousers, and "Default Bottom" had no colour to change. Which
+swatches the "Default" items show is a table in the program by select id
+(`0x10862FB0`, read by an item's constructor, `sub_02627B84`): the port lends
+it the fighter's own colours while the mode makes the fighter's lists, each as
+the nearest the picker has, at most the seven an item has room for
+(`title/customize_colours.h`). The mode writes an item's colours into the
+record, so while a record is applied to an added fighter one of those at its
+register is taken as the default, the fighter's own colour and not the one
+near it (`sub_065D2B0C`); so is the default of the fighter the lists are of
+(Lars, Jun), which slots saved by older versions hold.
 
 **Its clothes.** The title has no second texture for player 2: a colourable
 material mixes two colours of the select screen's grid into the cloth,

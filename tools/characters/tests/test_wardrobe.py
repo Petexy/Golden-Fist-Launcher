@@ -1,11 +1,12 @@
 """The game's garments fitted to an added fighter (convert/wardrobe.py): made-up skeletons, meshes and lists."""
 import struct
 import unittest
+from unittest import mock
 
 import numpy as np
 
 from ttt2char.convert import itemdb, wardrobe
-from ttt2char.ttt2 import archive, bxml, nud
+from ttt2char.ttt2 import archive, bone as bonefile, bxml, nud, nut
 
 
 def el(tag, attrs=(), children=()):
@@ -125,6 +126,32 @@ class Packs(unittest.TestCase):
         self.assertIsNone(wardrobe.spring_pack(Archives(entries), bones))
         self.assertIsNone(wardrobe.spring_pack(Archives(entries), {}))
 
+    def test_the_animations_of_held_things_are_the_nearest_of_their_skeletons_size_beside_the_item_database(self):
+        def motion(frames, bones):
+            return struct.pack('<II', frames, 3 * bones) + bytes(36 * frames * bones)
+        bon = skeleton([('HARA', -1, (0, 0, 0)), ('OPT600_rib', 0, (0, 10, 0))])
+        bones, pack, database = 0x9C80C3A1, 0x3858CD4C, archive.key_of('abc.xml')
+        entries = {archive.member_key(bones, 7): bonefile.write(bon), archive.member_key(pack, 2): motion(5, 2),
+                   0x11111111: motion(5, 3), 0x22222222: motion(5, 2)[:-1], 0x33333333: b'BXML', database: b'BXML'}
+        made = Archives(entries)
+        made.where = {database: (0, 50), archive.member_key(bones, 7): (0, 9), archive.member_key(pack, 2): (0, 46),
+                      0x11111111: (0, 49), 0x22222222: (0, 51), 0x33333333: (0, 52), 0x44444444: (1, 50)}
+        made.read = entries.__getitem__
+        db = el('InstanceInfo', [], [el('Instance', [], [el('Model', [], [
+            el('Group', [('mi', '1'), ('bi', '7'), ('gi', '2')])])])])
+        self.assertEqual(wardrobe.motion_pack(made, 'abc', db, bones), pack)
+        self.assertIsNone(wardrobe.motion_pack(made, 'abc', el('InstanceInfo'), bones))     # (no item has one)
+        del made.where[archive.member_key(pack, 2)]
+        self.assertIsNone(wardrobe.motion_pack(made, 'abc', db, bones))
+
+def _lowest_loop(face):
+    """(points, indices) of the face's lower open rim, as wardrobe.neck_loop gives the neck's."""
+    pos = face['polys'][0]['verts']['pos'].astype(float)
+    index = np.flatnonzero(pos[:, 1] < pos[:, 1].min() + 1)
+    index = index[np.argsort(np.arctan2(pos[index, 0], pos[index, 2]))]
+    return pos[index], [int(i) for i in index]
+
+
 class Fitting(unittest.TestCase):
     def test_joints_move_by_name_and_a_parts_own_bone_follows_its_parent(self):
         part = skeleton([('HARA', -1, (0, 1000, 0)), ('KUBI_jnt', 0, (0, 1400, 0)), ('ATAMA_jnt', 1, (0, 1500, 0)),
@@ -153,6 +180,43 @@ class Fitting(unittest.TestCase):
         np.testing.assert_allclose(top[:, 1], 1516 + up, atol=0.05)
         np.testing.assert_allclose(np.hypot(top[:, 0], top[:, 2] - 6.0), 44 - inward, atol=1.0)
         np.testing.assert_allclose(bottom, ring(50, 1380), atol=1e-3)      # beyond the reach: only its joint's move
+
+    def test_the_bare_neck_runs_on_under_a_neck_that_goes_further_down(self):
+        shifts = np.zeros((5, 3))
+        rows = [(50, 1490), (50, 1470), (50, 1450), (54, 1435), (66, 1428), (82, 1424), (100, 1420), (120, 1416),
+                (140, 1412), (160, 1408)]
+        source_face, low_face = cap('cha:kao_O_OBJ', 50, 1490, 2), tube('abc_fac', 50, 1540, 1440, 2, 2)
+        points = [p for r, y in rows for p in ring(r, y)]
+        n = len(points) // len(rows)
+        tris = [t for k in range(len(rows) - 1) for i in range(n)
+                for t in ((k * n + i, (k + 1) * n + i, k * n + (i + 1) % n),
+                          (k * n + (i + 1) % n, (k + 1) * n + i, (k + 1) * n + (i + 1) % n))]
+        cut = mesh('kubiA_O_OBJ', points, tris, 1)
+        low_rim = _lowest_loop(low_face)
+        with mock.patch.object(wardrobe, 'neck_loop', side_effect=[wardrobe.neck_loop(source_face), low_rim]):
+            neck = wardrobe.Neck(source_face, low_face, shifts, [cut])
+        self.assertIsNotNone(neck.under)
+
+        def fitted(name):
+            verts = wardrobe.fit(dict(meshes=[mesh(name, points, tris, 1)]), shifts,
+                                 neck)['meshes'][0]['polys'][0]['verts']
+            pos = verts['pos'].reshape(len(rows), n, 3)
+            return np.hypot(pos[..., 0], pos[..., 2]).mean(1), pos[..., 1].mean(1), verts['bones'].reshape(
+                len(rows), n, -1)[:, 0, 0]
+        r, y, bones = fitted('kubiA_O_OBJ')
+        self.assertTrue((np.diff(y) < 0).all(), y)                      # no row past the one under it
+        self.assertTrue((r[:2] < 50 - wardrobe.NECK_UNDER / 2).all(), r)            # inside the fighter's own neck ...
+        self.assertEqual(bones[:2].tolist(), [2, 2])                    # ... and moving with it
+        self.assertEqual(bones[4:].tolist(), [1] * 6)
+        np.testing.assert_allclose((r[-1], y[-1]), rows[-1], atol=1e-3)     # far from the rim: as it was
+        # (a collar is not the neck's skin: what is worn there is drawn as ever)
+        np.testing.assert_allclose(fitted('wcf_opi_dress')[1][4:], [h for _, h in rows[4:]], atol=1e-3)
+
+    def test_the_bare_neck_under_a_rim_above_it_is_drawn_as_ever(self):
+        shifts = np.zeros((5, 3))
+        cut = tube('kubiA_O_OBJ', 50, 1490, 1400, 2, 1)
+        faces = cap('cha:kao_O_OBJ', 50, 1490, 2), cap('abc_fac', 44, 1516, 2)
+        self.assertIsNone(wardrobe.Neck(*faces, shifts, [cut]).under)
 
     def test_the_necks_top_ring_is_bound_as_the_fighters_rim_is(self):
         shifts = wardrobe.joint_shifts(SOURCE, TARGET)
@@ -247,6 +311,15 @@ class Fitting(unittest.TestCase):
         self.assertEqual(made[2]['mips'], [bytes([77]) * 16])     # its own version of a skin map: kept, renamed
         self.assertIs(made[3], part['textures'][3])               # a base texture no fitted polygon names
 
+    def test_a_skin_texture_only_the_garment_has_gets_the_fighters_tone_under_its_own_id(self):
+        texture = dict(fmt=0, w=4, h=4, mips=[struct.pack('<HHI', 0xFD2C, 0xFD2C, 0)], gidx=0x20)   # (one BC1 block)
+        cloth = dict(texture, gidx=0x21)
+        made = wardrobe.garment_textures(dict(textures=[texture, cloth]), dict(textures=[]), [], {}, {0x20},
+                                         np.array([0.5, 0.5, 0.5]))
+        self.assertEqual([t['gidx'] for t in made], [0x20, 0x21])
+        self.assertNotEqual(made[0]['mips'], texture['mips'])
+        self.assertIs(made[1], cloth)
+
 
 def limbed(arm=700.0):
     """A skeleton with the joints girth is measured about: arms along X (the wrist `arm` out), legs and trunk along Y."""
@@ -323,6 +396,26 @@ class Girth(unittest.TestCase):
         np.testing.assert_allclose(r[48:], 50.0 * 1.4 ** 0.5, atol=0.1)     # at the wrist: eased
         np.testing.assert_allclose(model['meshes'][0]['polys'][0]['verts']['pos'][:48, 0], -300.0, atol=1e-3)
         np.testing.assert_allclose(np.linalg.norm(model['meshes'][1]['polys'][0]['verts']['pos'][:, 1:] - (1400.0, 0.0), axis=1), 50.0, atol=1e-3)
+
+    def test_a_wide_trunk_ends_at_the_shoulders_where_the_arms_girth_takes_over(self):
+        bon = limbed()
+        thick = wardrobe.Girth(bon, dict(arm=1.4, leg=1.2, trunk=1.3))
+        # one skin from the breast over the shoulder down the arm: the shoulder's part is bound to the trunk
+        xs = (-60, -100, -140, -180, -220, -260, -300, -340, -380)
+        skin = sleeve('skin', 80.0, bon, xs=xs)['polys'][0]['verts']
+        names = [n.split(':')[-1] for n in bon['names']]
+        skin['bones'][:, :2] = names.index('SAKOTSU_R_jnt'), names.index('KATA_R_jnt')
+        arm = np.clip((-skin['pos'][:, 0].astype(float) - 260) / 80, 0, 1)
+        skin['w'][:, 0], skin['w'][:, 1] = 1 - arm, arm
+        new = skin['pos'].astype(float) + thick.of()(skin)
+        x = new[:, 0].reshape(len(xs), -1)
+        self.assertTrue((np.diff(x, axis=0) < 0).all())              # (no ring slides over the next: a ridge)
+        r = np.linalg.norm(new[:, 1:] - (1400.0, 0.0), axis=1).reshape(len(xs), -1)
+        np.testing.assert_allclose(r[xs.index(-260):], 80.0 * 1.4, atol=0.01)
+        np.testing.assert_allclose(x[0], -60 * 1.3, atol=1.5)         # (the breast: the trunk's)
+        hips = sleeve('hips', 80.0, bon, joint='KOSHI_jnt', xs=(-150,))['polys'][0]['verts']
+        hips['pos'][:, 1] -= 500
+        np.testing.assert_allclose(thick.of()(hips)[:, 0], -150 * 0.2, atol=1e-3)   # (far from the arm: as before)
 
     def test_a_garments_own_bone_swells_with_the_limb_that_holds_it(self):
         bon = limbed()
@@ -413,15 +506,16 @@ class Pieces(unittest.TestCase):
         self.assertEqual(wardrobe.worn_extra({lower, lower + 1}, 0, own), 1)
         self.assertEqual(wardrobe.worn_extra({upper, lower}, 30, own), 30)
         self.assertEqual(wardrobe.worn_extra(set(), 0, own), 106)      # (nothing of the body: both pieces)
+        self.assertEqual(wardrobe.worn_extra({wardrobe.FULL_SLOT, 13}, 128, own), 128)      # (a dress: neither)
 
-    def test_the_extra_bones_limit_sits_between_what_was_seen_to_load_and_to_crash(self):
-        """The body's extra bones count with its parts': fights loaded with 209 in all (Akuma's Niou outfit, 78 in
-        the body and 131 in its two pieces) and 216 (Clive, 163 + 40 + a garment's 13), and crashed with 255
-        (Miary Zo: 149 + 106)."""
-        self.assertLessEqual(78 + 78 + 53, wardrobe.WORN_EXTRA)
-        self.assertLessEqual(163 + 40 + 13, wardrobe.WORN_EXTRA)
-        self.assertGreater(149 + 1 + 105, wardrobe.WORN_EXTRA)
-        self.assertGreater(98 + 61 + 98, wardrobe.WORN_EXTRA)
+    def test_the_extra_bones_limit_leaves_room_for_what_is_worn_on_top(self):
+        """The body's extra bones count with its parts'. What the first wardrobes could not have is within the limit now
+        (Miary Zo with her hair's chains first: 149 + 1 + 105; Geese's Houou outfit: 98 + 61 + 98), and with the
+        heaviest hair, front hair, sideburns, hair ornament, hat and balloon on top (36 + 25 + 12 + 7 + 23 + 16) a
+        fighter stays under the 523 a fight was seen to load."""
+        self.assertLessEqual(149 + 1 + 105, wardrobe.WORN_EXTRA)
+        self.assertLessEqual(98 + 61 + 98, wardrobe.WORN_EXTRA)
+        self.assertLessEqual(wardrobe.WORN_EXTRA + 36 + 25 + 12 + 7 + 23 + 16, 523)
 
     @staticmethod
     def springs(entries, capsules, rest=b'REST'):
@@ -588,6 +682,80 @@ class Pieces(unittest.TestCase):
         self.assertFalse(wardrobe.Waist(bon, open_front, cut).found)
         self.assertFalse(wardrobe.Waist(bon, [], cut).found)
 
+    LEGS = [('HARA', -1, (0, 1000, 0)), ('KOSHI_jnt', 0, (0, 1100, 0)), ('MOMO_R_jnt', 1, (-90, 950, 0)),
+            ('HIZA_R_jnt', 2, (-90, 500, 0)), ('ASHI_R_jnt', 3, (-90, 100, 0)), ('MOMO_L_jnt', 1, (90, 950, 0)),
+            ('HIZA_L_jnt', 5, (90, 500, 0)), ('ASHI_L_jnt', 6, (90, 100, 0))]
+
+    @staticmethod
+    def round_the_hips(name, radius, top, bottom, flags=0x24600099, step=10, n=36):
+        """A sleeve round the upright: rings `step` mm apart."""
+        heights = np.arange(top, bottom - 1, -step)
+        tris = [t for r in range(len(heights) - 1) for i in range(n) for j in [(i + 1) % n]
+                for t in ((r * n + i, r * n + j, (r + 1) * n + i), (r * n + j, (r + 1) * n + j, (r + 1) * n + i))]
+        return mesh(name, np.concatenate([ring(radius, y, n) for y in heights]), tris, 1, flags=flags)
+
+    @staticmethod
+    def radii(garment, low, high):
+        pos = np.concatenate([p['verts']['pos'] for p in garment['polys']])
+        pos = pos[(pos[:, 1] >= low) & (pos[:, 1] <= high)]
+        return np.hypot(pos[:, 0], pos[:, 2])
+
+    def worn_under(self, upper, own, garment):
+        model = dict(meshes=[garment], sphere=(0, 0, 0, 1))
+        wardrobe.Beneath(skeleton(self.LEGS), upper, own).fit(model)
+        return garment
+
+    def test_the_sources_trousers_go_in_under_the_fighters_own_coat(self):
+        coat = self.round_the_hips('coat', 150, 1200, 950)
+        slim = self.round_the_hips('slim', 120, 1150, 850)
+        wide = self.worn_under([coat], [slim], self.round_the_hips('wide', 165, 1150, 850))
+        under = self.radii(wide, 970, 1150)
+        self.assertLess(under.max(), 150 - wardrobe.BENEATH_GAP + 2)               # (a coat of 36 flat sides)
+        self.assertGreater(under.min(), 120)                                    # not tighter than its own
+        np.testing.assert_allclose(self.radii(wide, 850, 870), 165, atol=0.01)  # as wide as ever under the hem
+        # trousers that fit under it stay as they are, to the last bit
+        slender = self.round_the_hips('slender', 130, 1150, 850)
+        before = slender['polys'][0]['verts']['pos'].copy()
+        self.worn_under([coat], [slim], slender)
+        np.testing.assert_array_equal(slender['polys'][0]['verts']['pos'], before)
+
+    def test_a_tucked_in_top_changes_no_trousers_and_bare_skin_is_covered(self):
+        trousers = self.round_the_hips('own', 140, 1100, 850)
+        tucked = self.round_the_hips('top', 130, 1200, 1000)
+        wide = self.worn_under([tucked], [trousers], self.round_the_hips('wide', 150, 1090, 850))
+        np.testing.assert_allclose(self.radii(wide, 850, 1090), 150, atol=0.01)
+        # a belly 6 mm outside the garment's waistband
+        belly = self.round_the_hips('belly', 146, 1200, 1050, flags=wardrobe.SKIN_FLAGS)
+        low = self.round_the_hips('low', 120, 1040, 850)
+        skirt = self.worn_under([belly], [low], self.round_the_hips('skirt', 140, 1100, 850))
+        self.assertGreaterEqual(self.radii(skirt, 1062, 1100).min(), 146)
+        np.testing.assert_allclose(self.radii(skirt, 850, 960), 140, atol=0.01)
+
+    def test_a_belts_hanging_ends_do_not_draw_the_trousers_in(self):
+        coat = self.round_the_hips('coat', 150, 1200, 950)
+        slim = self.round_the_hips('slim', 120, 1150, 850)
+        judo = self.round_the_hips('judo', 135, 1150, 850)
+        end = mesh('end', [(-10, 1100, 230), (10, 1100, 230), (0, 1000, 230)], [(0, 1, 2)], 1)
+        judo['polys'] += end['polys']
+        self.worn_under([coat], [slim], judo)
+        np.testing.assert_allclose(self.radii(dict(polys=judo['polys'][:1]), 850, 1150), 135, atol=0.5)
+        np.testing.assert_allclose(judo['polys'][1]['verts']['pos'][:, 2], 230, atol=0.01)
+
+    def test_the_trousers_go_in_round_each_leg_under_a_long_coat(self):
+        def leg(name, radius, x, top, bottom):
+            m = self.round_the_hips(name, radius, top, bottom)
+            m['polys'][0]['verts']['pos'][:, 0] += x
+            return m
+        coat = [leg('coat', 90, x, 780, 300) for x in (-90, 90)]
+        slim = [leg('slim', 60, x, 780, 110) for x in (-90, 90)]
+        wide = leg('wide', 100, 90, 780, 110)
+        self.worn_under(coat, slim, wide)
+        pos = wide['polys'][0]['verts']['pos']
+        r = np.hypot(pos[:, 0] - 90, pos[:, 2])
+        outer = pos[:, 0] > 20                                                  # (its own side of the body)
+        self.assertLess(r[outer & (pos[:, 1] > 330)].max(), 90)
+        np.testing.assert_allclose(r[outer & (pos[:, 1] < 230)], 100, atol=0.01)
+
     def test_a_coat_keeps_its_tails_and_a_layer_goes_with_what_it_is_drawn_over(self):
         bon = skeleton(self.BODY)
         # a coat: chest (the trunk's) with a tail on a bone of its own under the trunk and a hem bound to the hips
@@ -630,13 +798,50 @@ class Pieces(unittest.TestCase):
         self.assertTrue(wardrobe.fits(el('Instance', [], [el('Model', [('section', 'A')])])))
         self.assertTrue(wardrobe.fits(inst([('mi', '1'), ('bi', '2')])))                  # bones of its own
         self.assertTrue(wardrobe.fits(inst([('mi', '1'), ('tci', '2'), ('bi', '3'), ('pi', '4')])))   # and springs
-        self.assertFalse(wardrobe.fits(inst([('mi', '1'), ('gi', '4')])))
+        self.assertTrue(wardrobe.fits(inst([('mi', '1'), ('ni', '4'), ('ci', '2')])))     # its colours by variant
+        self.assertTrue(wardrobe.fits(inst([('mi', '1'), ('ei', '4'), ('gi', '0')])))     # a held thing's
+        self.assertFalse(wardrobe.fits(inst([('mi', '1'), ('hi', '4')])))                 # (nothing in the game has it)
         swaying = inst([('mi', '1'), ('tci', '2'), ('bi', '3'), ('pi', '4')])
         still = wardrobe.static(swaying)            # worn without its springs: its bones held by their joints
         self.assertEqual(itemdb.groups(still)[0]['attrs'], [('mi', '1'), ('tci', '2'), ('bi', '3')])
         self.assertEqual(len(itemdb.groups(swaying)[0]['attrs']), 4)
         # the source's own costume: its Instances are the ones the fighter's own outfit is worn as
         self.assertFalse(wardrobe.fits(inst([('mi', '1'), ('ti', '2')], kind=itemdb.DEFAULT_COSTUME)))
+
+    def test_a_model_an_offset_places_is_not_fitted(self):
+        self.assertTrue(wardrobe.held(el('Group', [('mi', '1')], [el('Offset', [('Path', 'p'), ('Name', 'n')])])))
+        self.assertFalse(wardrobe.held(el('Group', [('mi', '1')], [el('Color')])))
+
+    def test_garments_whose_bones_have_the_bodys_numbers_get_free_ones(self):
+        base = {0, 1}
+        jacket, trousers, coat = [0, 300, 301, 302], [1, 302, 303], [0, 250]
+        first = wardrobe.FREE_BONES[0]
+        numbers = wardrobe.renumbering([jacket, trousers, coat], {301, 303, first}, base)
+        # every own bone of the two that clash, in their order, a shared one once; not the coat's, not the bare body's
+        self.assertEqual(numbers, {300: first + 1, 301: first + 2, 302: first + 3, 303: first + 4})
+        self.assertEqual(wardrobe.renumbering([coat], {301}, base), {})
+        many = list(range(300, 300 + len(wardrobe.FREE_BONES)))
+        self.assertIsNotNone(wardrobe.renumbering([many], {300}, base))
+        self.assertIsNone(wardrobe.renumbering([many, [0, 299]], {299, 300}, base))
+
+    def test_a_renumbered_garment_says_so_in_its_skeleton_and_its_springs(self):
+        from ttt2char.convert import cloth
+        bon = skeleton([('HARA', -1, (0, 1000, 0)), ('OPT1_hip', 0, (0, 900, 0)), ('OPT300_obi1st', 1, (0, 890, 9)),
+                        ('OPT301_obi2nd', 2, (0, 850, 9))], prefix='par:cha:')
+        bon['opt'] = [1, 300, 301]
+        made = wardrobe.renumbered_skeleton(bon, {300: 701, 301: 702, 30: 5})
+        self.assertEqual(made['names'], ['par:cha:HARA', 'par:cha:OPT1_hip', 'par:cha:OPT701_obi1st',
+                                         'par:cha:OPT702_obi2nd'])
+        self.assertEqual((made['opt'], bon['opt']), ([1, 701, 702], [1, 300, 301]))
+        self.assertEqual(wardrobe._extra_number('par:cha:OPT702_obi2nd'), 702)
+        mop = self.springs([(1, [], []), (300, [0], [301]), (301, [1, 0], [300])], [1, 5])
+        out = wardrobe.renumbered_springs(mop, {300: 701, 301: 702})
+        entries, capsules, pairs, links, rest = cloth.parse(out)
+        self.assertEqual([struct.unpack_from('>I', e)[0] for e in entries], [1, 701, 702])
+        self.assertEqual(capsules, cloth.parse(mop)[1])
+        self.assertEqual([struct.unpack_from('>II', pairs, 16 * k) for k in range(3)], [(701, 0), (702, 1), (702, 0)])
+        self.assertEqual([struct.unpack_from('>II', links, 52 * k) for k in range(2)], [(701, 702), (702, 701)])
+        self.assertEqual((rest, len(out)), (b'REST', len(mop)))
 
     def test_a_garments_skeleton_takes_the_fighters_joints_and_keeps_its_own_bones(self):
         part = skeleton([('HARA', -1, (0, 1000, 0)), ('KUBI_jnt', 0, (0, 1400, 0)), ('ATAMA_jnt', 1, (0, 1500, 0)),
@@ -655,6 +860,7 @@ class Shop(unittest.TestCase):
                 el('Item', [('label', 'abc_shirt_set'), ('instances', '8_42_-1|9_36_-1|10_29_-1'),
                             ('colorgara', '5_0_0_91_-1|6_1_0_34_-1')]),
                 el('Item', [('label', 'abc_plain'), ('instances', '12_2_-1'), ('colorgara', '')]),
+                el('Item', [('label', 'abc_dress'), ('instances', '7_99_1|13_67_-1'), ('colorgara', '')]),
                 el('Item', [('label', 'abc_glasses'), ('instances', '5_253_-1'), ('colorgara', '')])])]),
             el('Fighter', [('id', '8')], [el('Equipment', [('Position', '2')], [
                 el('Item', [('label', 'xyz_pants_set'), ('instances', '12_77_-1|13_66_-1'),
@@ -668,7 +874,7 @@ class Shop(unittest.TestCase):
                                                      colours=[(51, 91), (57, 34)]))
 
     def test_a_fighters_outfit_rows_are_its_rows_for_the_upper_or_lower_body(self):
-        self.assertEqual(wardrobe.outfit_rows(self.archives, 'abc'), ['abc_shirt_set', 'abc_plain'])
+        self.assertEqual(wardrobe.outfit_rows(self.archives, 'abc'), ['abc_shirt_set', 'abc_plain', 'abc_dress'])
         self.assertEqual(wardrobe.outfit_rows(self.archives, 'xyz'), ['xyz_pants_set'])
         self.assertEqual(wardrobe.outfit_rows(self.archives, 'ab'), [])
         self.assertEqual(wardrobe.outfit_rows(Archives({}), 'abc'), [])
@@ -677,6 +883,8 @@ class Shop(unittest.TestCase):
         rows = wardrobe.shop_rows(self.archives, ['abc_shirt_set', 'xyz_pants_set'])
         text = wardrobe.record_text([rows['abc_shirt_set'], rows['xyz_pants_set']], [(0, 5), (8, 1), (12, 2)])
         self.assertEqual(text, '0=5,8=42,9=36,10=29,12=77,13=66,c51=91,c57=34,c66=96')
+        dress = wardrobe.shop_rows(self.archives, ['abc_dress'])['abc_dress']       # (its colour: the item's variant)
+        self.assertEqual(wardrobe.record_text([dress], [(0, 5)]), '0=5,7=99/1,13=67')
 
 
 class ShopList(unittest.TestCase):
@@ -720,6 +928,121 @@ class ShopList(unittest.TestCase):
         self.assertIsNone(wardrobe.shop_list(self.archives, 'abc', self.database([7, 8])))
         self.assertIsNone(wardrobe.shop_list(self.archives, 'nobody', self.database([1, 42])))
         self.assertIsNone(wardrobe.shop_list(Archives({}), 'abc', self.database([1, 42])))
+
+
+class WithoutGarments(unittest.TestCase):
+    """A fighter the donor's clothes are not fitted to (a giant, one with no pieces): what CUSTOMIZE mode offers it."""
+
+    @staticmethod
+    def item(label, index, place, groups, kind='x'):
+        return el('Instance', [('label', label), ('index', str(index))], [
+            el('Data', [('EquipPos', place), ('EquipType', kind)]), el('Model', [('section', 'A')], groups)])
+
+    def setUp(self):
+        offset = el('Offset', [('Path', 'hand'), ('Name', 'held')])
+        upper = wardrobe.THING_PLACES[1]
+        umbrella = self.item('abc_umbrella', 19, upper, [
+            el('Group', [('mi', '3'), ('ti', '4'), ('Filename', 'abc/open.nud')],
+                                                            [offset])])
+        ring = self.item('abc_ring', 20, upper, [el('Group', [('mi', '5'), ('ti', '6'), ('Filename', 'abc/ring.nud')])])
+        bag = self.item('cmn_bag', 21, upper, [el('Group', [('mci', '7')], [offset])])
+        shirt = self.item('abc_shirt', 22, wardrobe.UPPER, [el('Group', [('mi', '8'), ('Filename', 'abc/shirt.nud')])])
+        own = [umbrella, ring, bag, shirt]
+        place = el('Offset', [('Path', 'hand'), ('Name', 'held')], [el('OffsetA', [('Joint', 'TE_R_jnt')])])
+        models, textures = 0x1234ABCD, 0x4321DCBA
+        names = {3: 'open', 5: 'ring', 8: 'shirt'}
+        entries = {archive.member_key(models, n): nud.write(dict(sphere=(0, 0, 0, 1), meshes=[
+            mesh(name, [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], 0, texture=n)])) for n, name in names.items()}
+        entries.update({archive.member_key(textures, n + 1): nut.write([dict(
+            fmt=0, w=4, h=4, mips=[bytes(8)], gidx=n)]) for n in names})
+        rows = [('abc_umbrella', '15_19_-1'), ('abc_ring', '15_20_-1'), ('abc_bag', '15_21_-1'),
+                ('abc_shirt', '8_22_-1')]
+        entries[wardrobe.SALE_KEY] = bxml.write([el('Fighter', [('id', '7')], [el('Equipment', [('Position', '9')], [
+            el('Item', [('label', label), ('instances', what)]) for label, what in rows])])])
+        self.umbrella = entries[archive.member_key(models, 3)]
+        self.archives = Archives({**entries, archive.key_of('abc.bon'): bonefile.write(SOURCE),
+                                  archive.key_of('abc.xml'): bxml.write([el('InstanceInfo', [], own),
+                                                                          el('OffsetInfo', [], [place])])})
+        self.archives.read_name = lambda name: self.archives.read(archive.key_of(name))
+        # (what the import leaves in its database: the items of the common packs)
+        self.contents = {'.xml': bxml.write([el('InstanceInfo', [], [bag]), el('OffsetInfo', [], [place])])}
+
+    def test_it_is_offered_the_items_that_are_no_clothes_with_the_donors_own_held_things(self):
+        import types
+        d = types.SimpleNamespace(CODE='xyz', DONOR='abc', NAME='X', WARDROBE=False)
+        made = wardrobe.for_pack(self.archives, d, self.contents, log=lambda s: None)
+        self.assertEqual(sorted(made), ['.xml', 'parts/model/3.nud', 'parts/texture/4.nut', wardrobe.SHOP_FILE])
+        self.assertEqual(made['parts/model/3.nud'], self.umbrella)
+        info, offsets = bxml.parse(made['.xml'])[:2]
+        self.assertEqual([dict(i['attrs'])['label'] for i in info['children']], ['cmn_bag', 'abc_umbrella'])
+        self.assertEqual(len(offsets['children']), 1)
+        shop = bxml.parse(made[wardrobe.SHOP_FILE])[0]
+        self.assertEqual([dict(i['attrs'])['label'] for i in shop['children'][0]['children']],
+                         ['abc_umbrella', 'abc_bag'])
+
+    def test_every_body_of_its_outfits_has_them_and_a_stand_in_none(self):
+        import types
+        d = types.SimpleNamespace(CODE='xyz', DONOR='abc', NAME='X', WARDROBE=False)
+        made = wardrobe.for_pack(self.archives, d, {**self.contents, 'ora.xml': self.contents['.xml']}, ['ora'],
+                                 log=lambda s: None)
+        self.assertEqual(made['ora.xml'], made['.xml'])
+        d.WITHOUT_OWN_MOVESET = True
+        self.assertEqual(wardrobe.for_pack(self.archives, d, self.contents, log=lambda s: None), {})
+
+
+def ball(name, radius, centre, bone, n=24):
+    """A ball's skin round `centre`, bound to one bone: n rings of n points."""
+    points, tris = [], []
+    for i in range(n + 1):
+        up, out = np.cos(np.pi * i / n), np.sin(np.pi * i / n)
+        for j in range(n):
+            a = 2 * np.pi * j / n
+            points.append((centre[0] + radius * out * np.cos(a), centre[1] + radius * up,
+                           centre[2] + radius * out * np.sin(a)))
+    for i in range(n):
+        for j in range(n):
+            a, b = i * n + j, i * n + (j + 1) % n
+            tris += [(a, b, a + n), (b, b + n, a + n)]
+    return mesh(name, points, tris, bone)
+
+
+class Wigs(unittest.TestCase):
+    HEADED = skeleton([('HARA', -1, (0, 1000, 0)), ('KUBI_jnt', 0, (0, 1400, 0)),
+                       ('ATAMA_jnt_assist', 1, (0, 1500, 0)), ('hair', 2, (0, 1500, 0))])
+
+    def test_a_wig_lies_as_far_over_the_fighters_skull_as_over_the_sources(self):
+        wig = wardrobe.Wig(ball('source', 90, (0, 1500, 0), 2), ball('target', 100, (0, 1520, 10), 2))
+        np.testing.assert_allclose(wig.source.centre, (0, 1500, 0), atol=1)
+        np.testing.assert_allclose(wig.target.centre, (0, 1520, 10), atol=1)
+        hair = ball('hair', 95, (0, 1500, 0), 3)['polys'][0]['verts']
+        below = wardrobe._below(self.HEADED, wardrobe.HEAD_ROOT)
+        old = hair['pos'].astype(float)
+        moved = old + [0, 20, 0]
+        new = moved + wig.pull(hair, moved, below)
+        top = (old[:, 1] - 1500) / 95 > wardrobe.WIG_LOW
+        over = np.linalg.norm(new[top] - (0, 1520, 10), axis=1) - 100
+        np.testing.assert_allclose(over, 5, atol=0.8)
+        low = (old[:, 1] - 1500) / 95 < wardrobe.WIG_END
+        np.testing.assert_allclose(new[low], moved[low])            # (what hangs under the head goes by the joints)
+        collar = ball('collar', 95, (0, 1500, 0), 0)['polys'][0]['verts']
+        np.testing.assert_allclose(wig.pull(collar, moved, below), 0)           # (and what the body carries)
+
+    def test_a_costume_with_a_wig_hides_the_fighters_own_hair_and_headgear(self):
+        tri = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        head = dict(meshes=[mesh('wig', tri, [(0, 1, 2)], 2)])
+        self.assertTrue(wardrobe.is_wig(head, self.HEADED))
+        dressed = dict(meshes=head['meshes'] + [mesh('dress', tri, [(0, 1, 2)], 0)])
+        self.assertFalse(wardrobe.is_wig(dressed, self.HEADED))
+        self.assertFalse(wardrobe.is_wig(dict(meshes=[]), self.HEADED))
+        body = dict(meshes=[dict(name=n) for n in ('xyz_fac', 'xyz_har_1p', 'xyz_fah_1p')])
+        costume = el('Instance', [('index', '5')], [el('Data'), el('Hides', [], [
+            el('Hide', [('ObjectName', 'belt')])])])
+        made = wardrobe.without_hair(costume, body, 'xyz')
+        self.assertEqual([c['tag'] for c in made['children']], ['Data', 'Hides'])
+        self.assertEqual([dict(h['attrs'])['ObjectName'] for h in made['children'][1]['children']], ['belt', 'xyz_har'])
+        self.assertEqual(len(costume['children'][1]['children']), 1)         # (the source's is left as it was)
+        bald = dict(meshes=[dict(name='xyz_fac')])
+        self.assertIs(wardrobe.without_hair(costume, bald, 'xyz'), costume)
 
 
 class Database(unittest.TestCase):

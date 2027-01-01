@@ -98,8 +98,8 @@ def apply(c):
         for alias in (1, 2):  # standing and fully crouched
             move = c.T['moves'][c.aliases[alias]]
             rows = [dict(row) for row in TS.cancels(c.T, move['cancel'])]
-            # Keep native tag/throw checks first; precede attack dispatch groups.
-            at = next(i for i, row in enumerate(rows) if row['direction'] == 0x800B)
+            # Keep native tag/throw checks first; precede attack dispatch groups (not the item moves' own, in front).
+            at = next(i for i, row in enumerate(rows) if row['direction'] == 0x800B and not c.of_items(row))
             rows.insert(at, dict(direction=direction, button=button, req=empty,
                                  extradata=extra, win_start=1, win_end=32767,
                                  start_frame=1, move_id=target, option=0))

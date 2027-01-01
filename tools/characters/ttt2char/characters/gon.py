@@ -81,6 +81,10 @@ BODY = 'tekken3'
 # his height in mm as he stands (his top about 1.12 m up) for the port's cameras (character.ini `camera`,
 # title/fight_camera.cpp): the Arcade intro's and win poses' shots, made for a man's height, are fitted to him
 CAMERA = 1100
+# where his left eye is drawn (mm: to the side, up, forward; the right one opposite) for the glasses of Customize
+# (convert/places.py): his eye joints are the donor's, inside his snout, and move nothing of his face [read off his 3DS
+# model's pupils in the bind pose]
+EYES = (125, 938, 135)
 
 # his materials (tekken3/body3.py): Alex's body material, and for the texels his textures leave out (cut-out) Alex's
 # lizard head's alpha-tested one: (file name or (pack key, member), mesh, polygon)
@@ -94,7 +98,7 @@ TEMPLATE_TEXTURES = ['alx.nut']
 # look, then the 2P look), codes no other fighter has
 OUTFITS = ('ora', 'orb')
 
-# no Customize wardrobe (TTT2's garments are not made for his body), no Tekken 7 preset outfits
+# no garments in CUSTOMIZE (TTT2's are not made for his body), no Tekken 7 preset outfits
 WARDROBE = False
 PRESETS = ()
 

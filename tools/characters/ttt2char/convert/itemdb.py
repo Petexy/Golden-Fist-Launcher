@@ -7,29 +7,43 @@ and indices: upper and lower body, head, the default effects and the rage aura) 
 database naming parts the fighter's packs do not have makes the loading screen hang.
 
 Worn items: an Instance whose part models all come from the game's COMMON packs (Group attributes `mci tci bci pci
-gci hci eci nci`, and `ci`, which reads the shared "texchange" packs) needs nothing from the fighter's own packs,
-so the added fighter can keep it as it is in the donor's database: same label and index (a customization record
-names an item by its index, and the donor's shop rows stay valid), with the Offsets its Groups name (Name + Path)
-copied into OffsetInfo. An Offset places the item on a joint found by name in the body's skeleton (the first bone
-whose name contains the Joint text), and the added skeletons keep the donor's bone names, so the Joint text is
-copied unchanged. `ITEMS` lists the labels kept; `common_only` is the test for widening the list.
+gci hci eci nci`, and `ci`, which reads the shared "texchange" packs), or which has no part model at all (hit effects,
+rage and aura: effect files only), needs nothing from the fighter's own packs, so the added fighter keeps it as it is
+in the donor's database: same label and index (a customization record names an item by its index, and the donor's shop
+rows stay valid), with the Offsets its Groups name (Name + Path) copied into OffsetInfo. Which of them: every one worn
+in the places of `WORN` (glasses, upper and lower accessories, hit effect, rage, aura; the dummies the title puts on
+the opponent of an item's move are among them), read from the donor's database by that rule, no list of items. An
+Offset places the item on a joint found by name in the body's skeleton (the first bone whose name contains the Joint
+text), and the added skeletons keep the donor's bone names, so the Joint text is copied unchanged; the place itself was
+made for the donor's body and is moved to the fighter's by places.py.
 
 The fighter's effects: its moves spawn effects by id (move property 0x801f = body part << 8 | id), and the ids mean
 the effect files that the worn items' EffectParameters name; the default set's character effect Instance
 (`cmn_eff_default`) gets the fighter's ids, naming its effect files by bare name (the title loads
-`<code>/alo/<name>.alo` with the fighter's code: copies of the game's own, effects.py).
+`<code>/alo/<name>.alo` with the fighter's code: copies of the game's own, effects.py). The hit effects a player can
+wear are Instances of the same slot, so one takes the default's place whole, with every id: each names all the
+character effects again and differs in the hit effect alone (id 0: `_a`, `_b`, `_s`, `_ss` by bare name, the comic ones
+by a path in the common folder). The kept ones therefore get the fighter's ids too, all but their own hit effect
+(`with_own_effects`): as the donor's they would take its fireballs and trails away.
 """
 import copy
+import re
 
 from ..ttt2 import bxml
 
 DEFAULT_COSTUME = 'デフォルトコスチューム'       # the EquipType of default-costume items ("default costume")
 EFFECT_INSTANCE = 'cmn_eff_default'     # the default set's character effects
 ANY_BONE = '指定無し'                  # an effect parameter's bone: "unspecified" (the move's body part)
-
+HIT_EFFECT = 0                         # the effect id of the hit effect, what a worn hit effect changes
 
 OWN_PACK = ('mi', 'ti', 'bi', 'pi', 'gi', 'hi', 'ei', 'ni')    # a Group's members of the fighter's own packs
-ITEMS = ('cmn_meg_wellington',)         # the donor's worn items the added fighter keeps (labels; common-pack only)
+EFFECTS = 'エフェクト'                 # the EquipPos of the character effects (the hit effect worn)
+GLASSES, AURA = 'メガネ', 'オーラ'
+AURA_FILE = re.compile(r'eff_aura(\d)\d(\w)\.alo$')     # an aura's effect file: its kind, its size, its colour
+# The places (EquipPos) whose items the added fighter keeps when they need no pack of its own: glasses, upper and lower
+# accessories, hit effect, rage, aura. Hair accessories (ヘアカスその他) are common too, but are made for the donor's hair
+WORN = (GLASSES, 'その他上半身', 'その他下半身', EFFECTS, 'レイジ', AURA)
+SOLD = ('共有アイテム', 'エフェクト')     # ... of these kinds (EquipType "shared item", "effect"): not an artist costume's
 
 
 def groups(inst):
@@ -43,20 +57,31 @@ def common_only(inst):
     return bool(found) and not any(name in OWN_PACK for g in found for name, _ in g['attrs'])
 
 
+def data_of(inst):
+    """The attributes of an Instance's Data (its place, its kind)."""
+    return next((dict(c['attrs']) for c in inst['children'] if c['tag'] == 'Data'), {})
+
+
+def kept(inst, places=WORN):
+    """Whether the added fighter keeps the donor's Instance: worn in one of `places`, and needing no pack of the
+    donor's own (its part models are common ones, or it has none)."""
+    data = data_of(inst)
+    return data.get('EquipPos') in places and data.get('EquipType') in SOLD and (common_only(inst) or not groups(inst))
+
+
 def offsets_named(inst):
     """The (Name, Path) of the Offsets an Instance's Groups are placed by."""
     return {(dict(o['attrs']).get('Name'), dict(o['attrs']).get('Path'))
             for g in groups(inst) for o in g['children'] if o['tag'] == 'Offset'}
 
 
-def body_only(donor_db, effects=None, items=ITEMS):
+def body_only(donor_db, effects=None, places=WORN):
     """effects: {effect id: [(effect name, bone or None)]} added to the character effect Instance.
-    items: labels of the donor's worn items kept whole (with_items)."""
+    places: the donor's worn items kept whole (with_items)."""
     info, offsets = bxml.parse(donor_db)[:2]
     instances = []
     for inst in info['children']:
-        data = [c for c in inst['children'] if c['tag'] == 'Data']
-        if not data or dict(data[0]['attrs']).get('EquipType') != DEFAULT_COSTUME:
+        if data_of(inst).get('EquipType') != DEFAULT_COSTUME:
             continue
         inst = copy.deepcopy(inst)
         kids = []
@@ -70,23 +95,28 @@ def body_only(donor_db, effects=None, items=ITEMS):
             add_effects(inst, effects)
         instances.append(inst)
     return with_items(bxml.write([dict(tag=info['tag'], attrs=info['attrs'], children=instances),
-                                  dict(tag=offsets['tag'], attrs=offsets['attrs'], children=[])]), donor_db, items)
+                                  dict(tag=offsets['tag'], attrs=offsets['attrs'], children=[])]), donor_db, places)
 
 
-def with_items(db, donor_db, items=ITEMS):
-    """The database with the donor's worn items `items` (labels) added after its own Instances, as they are in the
-    donor's database, and the Offsets they are placed by. Left out: a label the donor does not have, an item that
-    needs the donor's own packs, and an index or Offset the database already holds."""
+def with_items(db, donor_db, places=WORN):
+    """The database with the donor's worn items of `places` (kept) added after its own Instances, as they are in the
+    donor's database, and the Offsets they are placed by; the hit effects with the fighter's own effects
+    (with_own_effects). Left out: an index or Offset the database already holds."""
     info, offsets = bxml.parse(db)[:2]
     donor_info, donor_offsets = bxml.parse(donor_db)[:2]
+    own = next((i for i in info['children'] if dict(i['attrs']).get('label') == EFFECT_INSTANCE), None)
     indices = {dict(i['attrs']).get('index') for i in info['children']}
     placed = set()
     for inst in donor_info['children']:
-        attrs = dict(inst['attrs'])
-        if attrs.get('label') in items and attrs.get('index') not in indices and common_only(inst):
-            info['children'].append(copy.deepcopy(inst))
-            indices.add(attrs.get('index'))
-            placed |= offsets_named(inst)
+        index = dict(inst['attrs']).get('index')
+        if index in indices or not kept(inst, places):
+            continue
+        inst = copy.deepcopy(inst)
+        if own is not None and data_of(inst)['EquipPos'] == EFFECTS:
+            with_own_effects(inst, own)
+        info['children'].append(inst)
+        indices.add(index)
+        placed |= offsets_named(inst)
 
     def name(offset):
         return dict(offset['attrs']).get('Name'), dict(offset['attrs']).get('Path')
@@ -127,14 +157,78 @@ def with_wardrobe(db, source, instances, own_groups):
     return bxml.write([info, offsets])
 
 
-def effect_names(donor_db):
-    """The bare effect names of the donor's character effect Instance."""
-    info = bxml.parse(donor_db)[0]
+def _is_effects(inst):
+    """Whether an Instance is a set of character effects: the default one or a hit effect to wear."""
+    return dict(inst['attrs']).get('label') == EFFECT_INSTANCE or data_of(inst).get('EquipPos') == EFFECTS
+
+
+def _parameters(inst):
+    return [p for c in inst['children'] if c['tag'] == 'EffectParameters' for p in c['children']]
+
+
+def effect_names(donor_db, generic=True):
+    """The bare names of the donor's effect files the fighter's database can name: the default character effects' and
+    the hit effects' that can be worn instead; generic=False: only the latter's (id HIT_EFFECT)."""
+    out = []
+    for inst in bxml.parse(donor_db)[0]['children']:
+        default = dict(inst['attrs']).get('label') == EFFECT_INSTANCE
+        if default and generic:
+            names = [dict(g['attrs']).get('Filename', '/') for m in inst['children'] if m['tag'] == 'Model'
+                     for g in m['children'] if g['tag'] == 'EffectGroup']
+        elif not default and _is_effects(inst) and kept(inst):
+            names = [dict(p['attrs']).get('effect', '/') for p in _parameters(inst)
+                     if int(dict(p['attrs']).get('id', -1)) == HIT_EFFECT]
+        else:
+            continue
+        out += [n for n in names if '/' not in n and n not in out]
+    return out
+
+
+def with_own_effects(inst, own):
+    """Gives a worn hit effect (an Instance, changed) the character effects of the fighter's default set `own`: every
+    id but the hit effect's, with the files they name."""
+    def is_hit(p):
+        return int(dict(p['attrs']).get('id', -1)) == HIT_EFFECT
+
+    def groups_of(source, params):
+        names = {dict(p['attrs']).get('effect') for p in params}
+        return [copy.deepcopy(g) for m in source['children'] if m['tag'] == 'Model' for g in m['children']
+                if g['tag'] == 'EffectGroup' and dict(g['attrs']).get('Filename') in names]
+    hit = [p for p in _parameters(inst) if is_hit(p)]
+    others = [copy.deepcopy(p) for p in _parameters(own) if not is_hit(p)]
+    files = groups_of(inst, hit)
+    named = {dict(g['attrs']).get('Filename') for g in files}
+    files += [g for g in groups_of(own, others) if dict(g['attrs']).get('Filename') not in named]
+    for c in inst['children']:
+        if c['tag'] == 'Model':
+            c['children'] = files if dict(c['attrs']).get('section') == 'A' else []
+        elif c['tag'] == 'EffectParameters':
+            c['children'] = hit + others
+
+
+def _aura_files(info):
+    """[(Instance, {effect file: (kind, colour, bone)})] of the auras in an item database."""
+    out = []
     for inst in info['children']:
-        if dict(inst['attrs']).get('label') == EFFECT_INSTANCE:
-            return [dict(g['attrs']).get('Filename') for m in inst['children'] if m['tag'] == 'Model'
-                    for g in m['children'] if g['tag'] == 'EffectGroup' and '/' not in dict(g['attrs']).get('Filename', '/')]
-    return []
+        if data_of(inst).get('EquipPos') == AURA:
+            found = [(AURA_FILE.search(a.get('effect', '')), a) for a in (dict(p['attrs']) for p in _parameters(inst))]
+            out.append((inst, {a['effect']: (*m.groups(), a.get('bone')) for m, a in found if m}))
+    return out
+
+
+def auras(info):
+    """{(kind, colour, bone): the effect file} of a fighter's auras, for with_auras."""
+    return {key: path for _, files in _aura_files(info) for path, key in files.items()}
+
+
+def with_auras(info, files):
+    """Has the auras in an item database (changed) come out of another fighter's effect files (`auras`), each its own
+    kind's and colour's: the title has every aura in several sizes."""
+    for inst, named in _aura_files(info):
+        swap = {path: files.get(key, path) for path, key in named.items()}
+        for c in inst['children']:
+            for e in c['children']:
+                e['attrs'] = [(k, swap.get(v, v)) for k, v in e['attrs']]
 
 
 def add_effects(inst, effects):
@@ -160,13 +254,10 @@ def add_effects(inst, effects):
 
 
 def effect_files_named(db):
-    """The bare effect names a database's character effect Instance maps ids to (its effect files still in use)."""
-    info = bxml.parse(db)[0]
-    for inst in info['children']:
-        if dict(inst['attrs']).get('label') == EFFECT_INSTANCE:
-            return {dict(p['attrs']).get('effect') for c in inst['children'] if c['tag'] == 'EffectParameters'
-                    for p in c['children']}
-    return set()
+    """The bare effect names a database's character effects map ids to, the default ones' and the hit effects' that can
+    be worn (its effect files still in use)."""
+    return {name for inst in bxml.parse(db)[0]['children'] if _is_effects(inst)
+            for name in (dict(p['attrs']).get('effect', '/') for p in _parameters(inst)) if '/' not in name}
 
 
 def effect_ids(db):

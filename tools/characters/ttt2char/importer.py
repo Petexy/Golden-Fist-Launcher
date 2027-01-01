@@ -19,9 +19,9 @@ import types
 
 from . import InputError, improved, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
-from .convert import art, chains, cloth, effects as fx, face, farlines, gauge, idmaps, itemdb, model, move_overrides, movelist, \
-    movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, shots, snakes8, sounds, subtitles, \
-    summons8, tagsystem, talk, tiger, voice, wardrobe, weapons
+from .convert import art, chains, cloth, colour_places, effects as fx, face, farlines, gauge, idmaps, itemdb, model, \
+    move_overrides, movelist, movelist_rows, moveset, namecall, outfits, particles, places, prefabs8, select8, shots, \
+    snakes8, sounds, subtitles, summons8, tagsystem, talk, tiger, voice, wardrobe, weapons
 from .tekken7 import tkmvst
 from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
@@ -376,9 +376,10 @@ def _subtitles(source, d, streams, log):
 
 
 def _donor_effects(d, donor_xml):
-    """The donor's effect files the pack gets (its generic moves fire them): none when the definition says
-    DONOR_EFFECTS = False. The database goes on naming them, as the game's own name files that do not exist."""
-    return itemdb.effect_names(donor_xml) if getattr(d, 'DONOR_EFFECTS', True) else []
+    """The donor's effect files the pack gets: the hit effects that can be worn, and the default set's (its generic
+    moves fire them) unless the definition says DONOR_EFFECTS = False. The database goes on naming those, as the game's
+    own name files that do not exist."""
+    return itemdb.effect_names(donor_xml, generic=getattr(d, 'DONOR_EFFECTS', True))
 
 
 def phases_of(d, make_outfits, progress):
@@ -391,7 +392,7 @@ def phases_of(d, make_outfits, progress):
                   ([('gauge', 'moves', 3)] if gauge.of(d) else []) +
                   ([('outfits', 'outfits', 17 * presets)] if presets else []) +
                   ([('wardrobe', 'outfits', 12)] if wardrobe.source_of(d) is not None else []) +
-                  [('writing', 'writing', 3)])
+                  [('places', 'outfits', 6 + 3 * presets), ('customize', 'pictures', 10), ('writing', 'writing', 3)])
 
 
 def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, make_outfits, progress=None):
@@ -618,7 +619,19 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
     if wardrobe.source_of(d) is not None:
         phases('wardrobe')
         step('wardrobe: the Customize outfits of Tekken Tag Tournament 2 fitted to %s' % d.NAME)
-        contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
+    contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
+    contents.update(colour_places.by_piece(contents, d.CODE, outfit_codes, log=lambda s: log('         ' + s)))
+    phases('places')
+    step('worn items: glasses and accessories put where %s\'s body and clothes are' % d.NAME)
+    contents.update(places.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
+    if wardrobe.SHOP_FILE in contents:                      # (CUSTOMIZE mode can be entered with it; what is worn is
+        phases('customize')                                 # drawn as it is by now: after all that changes it)
+        step('CUSTOMIZE mode: %s\'s panels and the pictures of what it wears' % d.NAME)
+        held = weapons.of_skeleton(bone.read(bon), getattr(d, 'WEAPONS', ()) if weapons8 is None else weapons8)
+        contents.update(art.customize_files(
+            source, archives, rpx, d, wardrobe.listed_under(contents[wardrobe.SHOP_FILE]), contents,
+            {weapons.OPT_FIRST + k for k, _, _, summon in held if summon is not None},
+            log=lambda s: log('         ' + s)))
     contents = improved.finished(contents, d.CODE, outfit_codes)
     gauge_sound = effects.number(gauge.full_sound(d)) if effects and gauge.full_sound(d) else None
     # (a Tekken 8 fighter's own command list keeps Tekken 8's Polish in TTT2's Chinese place: the pack says so)
@@ -747,6 +760,9 @@ def _options(c, archives, d, wins, vlist, voice_extra, tag_states, bon):
     c.tag_states = tag_states
     if getattr(d, 'HANDS', None) is not None:              # the TTT2 row whose hands its moveset takes
         c.hands_reference = (motbin.read(archives.entry('data006', d.HANDS)), archives.entry('data005', d.HANDS))
+    if getattr(d, 'WEAPONS', None):                        # when the own weapon leaves the hand for a worn item
+        c.item_hand_references = [(motbin.read(archives.entry('data006', row)), prop)
+                                  for row, prop in moveset.ITEM_HANDS]
     c.hit_locations = _hit_locations(d, bon)
 
 

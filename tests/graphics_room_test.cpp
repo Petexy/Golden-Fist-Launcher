@@ -11,8 +11,8 @@ int main() {
     assert(heap(measured) == kTitleHeap + kMore);
     // The fullest match measured: four Improved fighters on the fullest stage while it loads need 471 MiB of the heap
     // and 281 MiB of the rest of MEM2.
-    assert(heap(measured) >= 471 * kMiB + 64 * kMiB);
-    assert(measured - heap(measured) >= 281 * kMiB + 64 * kMiB);
+    assert(heap(measured) >= 471 * kMiB + 28 * kMiB + 64 * kMiB); // (28: the larger buffers of today)
+    assert(measured - heap(measured) >= 281 * kMiB + 40 * kMiB);
 
     // Less room (packs with very many effects): the rest is kept, the heap gets what is left, whole MiB.
     assert(heap(kTitleHeap + kRest + kMore) == kTitleHeap + kMore);
@@ -26,9 +26,10 @@ int main() {
 
     // The buffers the fighters are skinned into: 28 MiB of the title's for four, 80 bytes a vertex, four fighters in one.
     constexpr uint32_t title = 28 * kMiB, buffers = 4, vertex = 80;
-    assert(skinning(false) == 3); // (Standard and Reduced: as before)
-    assert(uint64_t{skinning(false)} * title / buffers / vertex >= 249000);      // Standard's heaviest four
-    assert(uint64_t{skinning(true)} * title / buffers / vertex >= 4 * 80000);    // Improved ones
-    assert(uint64_t{skinning(false)} * title / buffers / vertex < 4 * 80000);    // .. which the smaller do not hold
+    const auto room = [&](bool improved) { return uint64_t{skinning(improved)} * title / buffers / vertex; };
+    constexpr uint64_t worn = 25000; // the most a player can put on one fighter
+    assert(room(false) >= 249000 + 4 * worn);    // Standard's heaviest four
+    assert(room(true) >= 4 * (80000 + worn));    // Improved ones
+    assert(room(false) < 4 * (80000 + worn));    // .. which the smaller do not hold
     return 0;
 }

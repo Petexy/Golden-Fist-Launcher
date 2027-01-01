@@ -365,6 +365,14 @@ ACTION_ROW = {'t7': None, 't8': (0x2c00, 0x2800)}
 # Tekken 8 has not stay
 OWN_INPUT = {'t7': False, 't8': True}
 ALL_DIRECTIONS = 0x3FE                                # d/b .. u/f (a cancel's direction 0: any)
+# TTT2's test of an item worn (sub_0404FF30's case, sub_03E60BB0: whether the player wears an item of that technique),
+# its parameter the technique's number (27 the hammer, 29 the katana). An item with a move of its own (the sword drawn
+# and swung with u+2+3, the pistol fired with u+1+4, the cake pushed into a face by the throw) has it in every TTT2
+# moveset: common moves, Co_I..., reached by rows with this test in front of the fighter's own rows of the same press.
+# Tekken 7 and 8 have the test too (the id maps find it) but number their own items (Tekken 7's 29 is the revolver, 6
+# the katana): their rows gave a worn item another's move or none. So a row of the source with the test is false, no
+# item of that game being there, and the donor's rows with it go into the same lists (item_groups)
+ITEM_WORN = 459
 # A property inside a requirement list is an action TTT2's evaluator takes as true (sub_0404FF30 at 0x0404FFA0: an id
 # with 0x8000 set returns 1), never a condition: one that has no TTT2 counterpart is left out of the list, not the
 # list made false (effects, sounds, camera zooms, stop motion; 1145 cancels of the 15 fighters) - except these, which
@@ -882,11 +890,21 @@ TT_DISMISS_ALL = 16
 # left out (PROP_DROP).
 HAND_PROPS = {'t7': {0x842e: 0x82db, 0x842f: 0x82dc}, 't8': {}}
 HAND_OWN = 0x4000
+# A fighter's own weapon in a hand that takes a worn item (Clive drew a ray gun with his broadsword in the same hand):
+# TTT2's fighters with a weapon in the right fist put it away in those moves, from the frame the hand takes the item
+# (0x81ec) to the one it is put back (0x81ed), by a property of their own, value 0 and 1: Kunimitsu in 77 of the 111,
+# not those of the things worn in the left hand all the time (a flower, the bow); Yoshimitsu also with the tonfas. So
+# do the summons an added fighter's round starts with that hang on a hand, at those frames (item_hands). Motion row,
+# property:
+ITEM_HANDS = ((44, 0x81bb), (4, 0x81a3))
+ITEM_HAND_BONES = {'TE_R_jnt', 'TE_L_jnt'}
 # ... and a Tekken 8 fighter (Converter.hands8, tekken8/anim.py) has
 # its own: 0x8610 left and 0x8611 right name a hand clip, until a move gives that hand another, also on the generic
 # moves it shares with the donor (hands8_generic); the hand shapes a hand goes back to take its stance's first frame,
 # so the donor's open hand never shows and a move's return to the stance meets the stance's clip (TTT2's own moves,
-# which Tekken 8 does not have, keep theirs).
+# which Tekken 8 does not have, keep theirs; so do the moves only a worn item starts, worn_item_moves: Tekken 8 has
+# left-overs named as the hammer's, the naginata's and the shotgun's, two of them without any hand property, and the
+# donor's animation then held its weapon with the stance's hands).
 HANDS8 = {0x8610: 0x82db, 0x8611: 0x82dc}
 HAND_ROWS = frozenset((0x82d6, 0x82d7, 0x82d9, 0x82db, 0x82dc))     # (TTT2's, all of them)
 HAND_SHAPE_LEFT, HAND_SHAPE_RIGHT = 1, 2                            # the frames of the hand shapes a hand goes back to
@@ -1379,9 +1397,11 @@ class Converter:
     whiff_list = False                  # the cancel list being converted is one of them
     _fit = None                         # FIT's ranges: {'req' / 'prop': {TTT2 id: (lowest, highest)}}, when needed
     hands_reference = None              # the definition's HANDS row: (its motbin, its motion pack), by the importer
+    item_hand_references = ()           # ITEM_HANDS' movesets, each with its property, by the importer
     hands8 = None                       # tekken8.anim.HandClips of a Tekken 8 fighter, by the importer
     select_moves = ()                   # a Tekken 8 fighter's moves of the select screen (select8.moves), likewise
     _hands = None                       # hand_map's map
+    _worn_item_moves = None             # worn_item_moves' set
     _throw_victims = None               # throw_victims' set
     _standing8 = None                   # standing8's set
     ttt2_floats8 = ()                   # names of TTT2's moves that leave the ground (other_float8), by the importer
@@ -2266,7 +2286,7 @@ class Converter:
             key += ('hit', self.hit_latch, whiff)
         if key in self.cache:
             return self.cache[key]
-        rows, res = [], None
+        rows, res, item = [], None, False
         for c, p, row in self.req_rows(i):
             if arc_way is not None and c in arcs.WAY[g]:          # (either way: the pair's other list is this one)
                 continue
@@ -2365,6 +2385,10 @@ class Converter:
                 self.stats['Tekken 8 facing sets -> the opponent\'s facing tests'] += 1
                 continue
             c2 = overrides[c] if overrides and c in overrides else self.map_req(c)
+            if c2 == ITEM_WORN:                   # an item of the game it comes from (ITEM_WORN)
+                self.stats['tests of the source\'s own items -> false'] += 1
+                item = True
+                continue
             if held and c in HIT_HELD[g] and c2 in HELD:      # "the move hit" / "it was blocked": the latch (HIT_HELD)
                 rows.append({'condition': LATCH_REQ['ttt2'] + self.hit_latch, 'param': HELD[c2]})
                 self.stats['Tekken 8 "the move hit" tests -> the latch set on the hit\'s frame' if c2 == HIT_NOW else
@@ -2411,6 +2435,9 @@ class Converter:
                 res = (None, False)
                 break
             rows.append({'condition': c2, 'param': p})
+        if res is None and item:
+            self.cache['item', i] = True          # (false by the item alone: conv_cancel_list)
+            res = (None, False)
         if res is None:
             rows.append({'condition': TT_END, 'param': 0})
             start = len(self.T['requirements'])
@@ -2466,6 +2493,11 @@ class Converter:
             reqs = [r for r, ok in (self.conv_reqs(c['req'], o, way) for o in self.or_variants(c['req'])) if ok]
             if not reqs:
                 self.stats['cancel dropped: requirement'] += 1
+                if self.cache.get(('item', c['req'])) and c['direction'] != M.GROUP:
+                    # its move is converted all the same: a Tekken 8 move without a name comes into the pack by the
+                    # first row that leads to it, and rows of other lists into the same moves go with it (Azazel's
+                    # recovery in the air into Got_#350, which only an item's move had brought in)
+                    self.target(c['move_id'], input_target=True)
                 continue
             if c['direction'] == M.GROUP:
                 d['move_id'] = self.conv_group(c['move_id'])
@@ -3380,11 +3412,53 @@ class Converter:
                     votes[n][not rows[0][1]] += 1
         return sorted(n for n, c in votes.items() if c[True] > c[False])
 
-    def summon_reset(self):
+    def summon_reset(self, changes=()):
         """The rows that start a move with the summons as a round starts: all put away, then those out by default
-        (default_summons) taken out again."""
+        (default_summons) taken out again; with `changes` ((frame, summon, out)) after it, those of its first frame in
+        place of the default: one away is put away by name too, as the dismissal of all leaves the definition's
+        REST_SUMMONS out (roster.cpp: put_away_summons; Clive fired the handgun with his sword in the same hand)."""
+        first = {n: out for f, n, out in changes if f == 0x8001}
         return [dict(frame=0x8001, id=TT_DISMISS, value=TT_DISMISS_ALL)] + \
-            [dict(frame=0x8001, id=TT_SUMMON, value=n) for n in self.shown]
+            [dict(frame=0x8001, id=TT_SUMMON, value=n)
+             for n in sorted(set(self.shown) | set(first)) if first.get(n, n in self.shown)] + \
+            [dict(frame=0x8001, id=TT_DISMISS, value=n) for n, out in sorted(first.items()) if not out] + \
+            [dict(frame=f, id=TT_SUMMON if out else TT_DISMISS, value=n) for f, n, out in changes if f != 0x8001]
+
+    def item_hands(self):
+        """{donor move: ((frame, summon, out), ..)}: the changes of the summons in the moves only a worn item starts
+        (worn_item_moves): those out by default that hang on a hand, away while the item is in it (ITEM_HANDS). A
+        part that goes on without rows of its own keeps what the one before it left (the tonfas' later parts). A
+        definition's STOWED {summon: summon} is out while its key is not (Clive's sword on his back, as in his own
+        moves without it in the hand)."""
+        held = sorted({w['summon'] for w in getattr(self.defn, 'WEAPONS', None) or ()
+                       if w.get('summon') in self.shown and w.get('parent') in ITEM_HAND_BONES})
+        if not held or not self.item_hand_references:
+            return {}
+        rows = {}
+        for m, prop in self.item_hand_references:
+            for i, mv in enumerate(m.tables['moves']):
+                times = tuple((f, bool(v)) for f, idv, v in M.xps(m, mv['extraprops']) if idv == prop)
+                if times:
+                    rows.setdefault(m.move_name(i), times)
+        worn, d = self.worn_item_moves(), self.d
+        times = {i: rows[d.move_name(i)] for i in worn if d.move_name(i) in rows}
+        todo = sorted(times)
+        for i in todo:                                    # (grows: the parts that go on)
+            for x in M.cancels(d, d.tables['moves'][i]['cancel']):
+                t, at = x['move_id'], x['win_start']
+                if t not in worn or t in times or x['direction'] in (M.GROUP, M.LIST_END) or x['button']:
+                    continue
+                out = ([True] + [o for f, o in sorted((0 if f == 0x8001 else f, o) for f, o in times[i])
+                                 if f <= at])[-1]
+                times[t] = ((0x8001, out),) + tuple((f, o) for f, o in times[i]
+                                                    if at < f < 0x8001 and x['start_frame'] == at)
+                todo.append(t)
+        stowed = getattr(self.defn, 'STOWED', {})
+        changes = {}
+        for i, move in times.items():
+            out = [(f, n, o) for f, o in move for n in held]
+            changes[i] = tuple(out + [(f, stowed[n], not o) for f, n, o in out if n in stowed])
+        return changes
 
     def hand_map(self):
         """{(Tekken 7 hand property, value): TTT2 value} of the hand animations the definition's HANDS row has
@@ -3464,11 +3538,11 @@ class Converter:
 
     def hands8_generic(self):
         """The donor's moves the fighter has by name, and its intros and win poses (pose_sequence), play Tekken 8's
-        hand properties in place of the donor's; those Tekken 8 does not have keep theirs. The hand shapes a hand goes
-        back to (write) are its stance's first frames."""
+        hand properties in place of the donor's; those Tekken 8 does not have, and those of a worn item
+        (worn_item_moves), keep theirs. The hand shapes a hand goes back to (write) are its stance's first frames."""
         if self.hands8 is None:
             return
-        made = {}
+        made, worn = {}, self.worn_item_moves()
         for i in range(len(self.d.tables['moves'])):
             row = self.T['moves'][i]
             if i in self.posed_hands:
@@ -3476,7 +3550,7 @@ class Converter:
                 rows = self.hands8_hold_rows(t8) if holding else self.hands8_rows(t8)
             else:
                 t8 = self.kn.get(self.d.move_name(i))
-                if t8 is None:
+                if t8 is None or i in worn:
                     continue
                 rows = self.hands8_rows(t8)
             key = (row['extraprops'], tuple(sorted(tuple(sorted(r.items())) for r in rows)))
@@ -3499,19 +3573,20 @@ class Converter:
         donor's stance (La_KAM), so each of the donor's moves starts with the summons as a round starts (summon_reset:
         all put away, those out by default out again; the fighter's own moves never go through them with a weapon
         out: Noctis's only into a KO), but the intro and win poses that play the fighter's animations (they summon
-        their own)."""
+        their own). A worn item's move has the weapon of the hand that takes the item away (item_hands)."""
         if not self.summons:
             return
-        made = {}
+        made, hands = {}, self.item_hands()
         for i in range(len(self.d.tables['moves'])):
             if i in self.posed:
                 continue
             row = self.T['moves'][i]
-            start = row['extraprops']
-            if start not in made:
-                made[start] = self.with_props(start, self.summon_reset())
-            row['extraprops'] = made[start]
+            start, away = row['extraprops'], hands.get(i, ())
+            if (start, away) not in made:
+                made[start, away] = self.with_props(start, self.summon_reset(away))
+            row['extraprops'] = made[start, away]
             self.stats['weapon summons: dismissed by the donor\'s moves'] += 1
+            self.stats['weapon summons: put away for a worn item'] += bool(away)
 
     def appear_when_hit(self):
         """A fighter whose moves warp (WARP_PROP) shows again when hit: each of the donor's moves but the intro and win
@@ -4740,10 +4815,10 @@ class Converter:
             if not k_hub and not d_spec:
                 continue
             # a TTT2-only hub (the partner's tag-in dispatcher: Tekken 7 has no tag, its list is one row TTT2 never
-            # takes) keeps the donor's list, without its rows into donor-specific moves
+            # takes) keeps the donor's list, without its rows into donor-specific moves (but an item's)
             cl = None if k_hub else tagsystem.kept_hub(
                 dc, lambda m: m < nd and d.move_name(m) in self.ttt2_only_generic,
-                lambda m: m < nd and d.move_name(m) in donor_specific)
+                lambda m: m < nd and d.move_name(m) in donor_specific, self.needs_item)
             if cl is not None:
                 self.stats['hub moves keeping the donor\'s list (tag system)'] += 1
             else:
@@ -4811,8 +4886,8 @@ class Converter:
         one the fighter's converted list cl (its groups too) already answers: the same buttons, and every direction of
         the donor's row among the fighter's rows of those buttons (0: all of them), whatever their conditions (an
         earlier row of a button takes the press first: the donor's u/f+2 [214] in front of her u/f+1+2 played the
-        donor's jump punch for it; the donor's item moves, which the fighter answers with her own item rows, need an
-        item an added fighter cannot wear). A fighter with jumps of its own (Clive's Okm_sJUMP_00F, which his u/f+1 and the
+        donor's jump punch for it; the donor's item moves, which only a worn item gives, are never asked:
+        item_groups). A fighter with jumps of its own (Clive's Okm_sJUMP_00F, which his u/f+1 and the
         others follow) answers the donor's plain jump rows, in front of them, the same way. Otherwise (or for another game)
         always False."""
         if not OWN_INPUT.get(self.game, False):
@@ -4852,10 +4927,82 @@ class Converter:
             return want & ~dirs.get(y['button'], 0) == 0
         return answered
 
+    def needs_item(self, x):
+        """Whether the donor's cancel row x needs an item worn (ITEM_WORN)."""
+        return x['direction'] not in (M.LIST_END, M.GROUP, M.GROUP_END) and \
+            any(c == ITEM_WORN for c, _ in M.reqs(self.d, x['req']))
+
+    def worn_item_moves(self):
+        """The donor's moves that only a worn item starts: those rows needing one lead to (needs_item) and those that
+        go on from them alone (a gun's shots), none that another move leads to."""
+        if self._worn_item_moves is not None:
+            return self._worn_item_moves
+        d, sources = self.d, collections.defaultdict(set)
+        goes, states = collections.defaultdict(set), set(d.aliases)     # (an alias slot's, as the stance: any move's)
+        for i, mv in enumerate(d.tables['moves']):
+            if mv['transition'] < 0x8000:                 # (drawing the handgun goes on to its first shot)
+                sources[mv['transition']].add(i)
+                goes[i].add(mv['transition'])
+            for x in M.cancels(d, mv['cancel']):
+                for y in (M.cancels(d, x['move_id'], 'group_cancels', M.GROUP_END) if x['direction'] == M.GROUP
+                          else [x]):
+                    if y['direction'] in (M.LIST_END, M.GROUP_END):
+                        continue
+                    t = y['move_id']
+                    t = d.resolve_alias(t) if t >= 0x8000 else t
+                    sources[t].add(None if self.needs_item(y) else i)
+                    goes[i].add(t)
+        worn, todo = set(), [t for t, s in sources.items() if None in s]
+        while todo:
+            t = todo.pop()
+            if t not in worn and t not in states:
+                worn.add(t)
+                todo += goes[t]
+        while True:
+            free = {t for t in worn if not sources[t] <= worn | {None}}
+            if not free:
+                break
+            worn -= free
+        self._worn_item_moves = worn
+        return worn
+
+    def item_group(self, x):
+        """The donor's group row x with a group of its item rows alone (needs_item), or None when it has none."""
+        g = M.cancels(self.d, x['move_id'], 'group_cancels', M.GROUP_END)
+        rows = [y for y in g if self.needs_item(y)]
+        if not rows:
+            return None
+        key = ('item group', x['move_id'])
+        if key not in self.cache:
+            self.cache[key] = len(self.T['group_cancels'])
+            self.T['group_cancels'] += [dict(y) for y in rows + [g[-1]]]
+        self.stats['groups of the donor\'s item moves put into the fighter\'s lists'] += 1
+        return dict(x, move_id=self.cache[key], start_frame=len(rows))
+
+    def of_items(self, x):
+        """Whether a row of a converted list is the group of the donor's item moves (item_group)."""
+        return x['direction'] == M.GROUP and any(c == ITEM_WORN for c, _ in tagsystem.reqs(
+            self.T, self.T['group_cancels'][x['move_id']]['req']))
+
+    def takes_press(self, x):
+        """Whether a row of a converted list is taken by a press (a button, or a special command), itself or one of its
+        group's rows."""
+        if x['direction'] != M.GROUP:
+            return x['direction'] != M.GROUP_END and (bool(x['button']) or x['direction'] >= 0x8000)
+        j, t = x['move_id'], self.T['group_cancels']
+        while t[j]['direction'] != M.GROUP_END:
+            if self.takes_press(t[j]):
+                return True
+            j += 1
+        return False
+
     def merge_donor_extras(self, cl, dc):
         """Insert the donor's cancels into TTT2-only generic moves (the tag system, ...) at their aligned place:
         after the converted cancel that matches the nearest preceding donor cancel (same target name and input). A
-        Tekken 8 fighter's: only those whose input its own list does not answer (OWN_INPUT)."""
+        Tekken 8 fighter's: only those whose input its own list does not answer (OWN_INPUT). The donor's item moves
+        (needs_item) stand before the first of the fighter's own rows a press takes, whatever it answers: with the
+        item worn its move takes the press, as for every TTT2 fighter; without it those rows are never true and the
+        list does what it did."""
         d = self.d
 
         def sig_new(x):
@@ -4867,6 +5014,7 @@ class Converter:
             pos.setdefault(sig_new(x), p)
         inserts = collections.defaultdict(list)      # converted position -> donor rows after it (-1: in front)
         anchor = -1
+        first_press = next((p for p, x in enumerate(cl[:-1]) if self.takes_press(x)), len(cl) - 1)
 
         def tto(m):
             return m < len(d.tables['moves']) and d.move_name(m) in self.ttt2_only_generic
@@ -4875,11 +5023,17 @@ class Converter:
             if x['direction'] == M.LIST_END:
                 break
             m = x['move_id']
+            if self.needs_item(x):
+                inserts[min(anchor, first_press - 1)].append(dict(x))
+                continue
             if x['direction'] == M.GROUP:
                 g = [y for y in M.cancels(d, m, 'group_cancels', M.GROUP_END) if y['direction'] != M.GROUP_END]
                 gt = [y for y in g if tto(y['move_id'])]
+                items = self.item_group(x)
+                if items is not None:
+                    inserts[min(anchor, first_press - 1)].append(items)
                 if g and len(gt) * 2 >= len(g):          # a TTT2-only group (tag out from standing, ...): kept
-                    kept = [n for n, y in enumerate(g) if not answered(y)]
+                    kept = [n for n, y in enumerate(g) if not self.needs_item(y) and not answered(y)]
                     if len(kept) == len(g):
                         inserts[anchor].append(dict(x))
                     elif kept:                           # (OWN_INPUT: without the rows the fighter answers)
@@ -4891,10 +5045,13 @@ class Converter:
                         y = dict(x)
                         y['move_id'] = self.cache[key]
                         inserts[anchor].append(y)
-                    if len(kept) < len(g):
-                        self.stats['donor rows the fighter answers itself, left out (OWN_INPUT)'] += len(g) - len(kept)
+                    left = len(g) - len(kept) - (items['start_frame'] if items is not None else 0)
+                    if left:
+                        self.stats['donor rows the fighter answers itself, left out (OWN_INPUT)'] += left
                     continue
                 for y in gt:                             # TTT2-only members of a shared group: as plain cancels
+                    if self.needs_item(y):
+                        continue
                     if answered(y):
                         self.stats['donor rows the fighter answers itself, left out (OWN_INPUT)'] += 1
                         continue

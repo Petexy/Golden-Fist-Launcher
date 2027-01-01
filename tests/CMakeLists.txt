@@ -617,6 +617,13 @@ target_compile_features(graphics_room_test PRIVATE cxx_std_20)
 target_compile_options(graphics_room_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME graphics_room_test COMMAND graphics_room_test)
 
+# A fighter's springs with any number of swinging bones (title/spring_bones.h); made-up spring files.
+add_executable(spring_bones_test spring_bones_test.cpp)
+target_include_directories(spring_bones_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(spring_bones_test PRIVATE cxx_std_20)
+target_compile_options(spring_bones_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME spring_bones_test COMMAND spring_bones_test)
+
 # The developer's customization record (title/test_record.h); made-up items and colours.
 add_executable(test_record_test test_record_test.cpp)
 target_include_directories(test_record_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
@@ -650,6 +657,20 @@ target_include_directories(customize_grid_test PRIVATE ${CMAKE_SOURCE_DIR}/runti
 target_compile_features(customize_grid_test PRIVATE cxx_std_20)
 target_compile_options(customize_grid_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME customize_grid_test COMMAND customize_grid_test)
+
+# CUSTOMIZE mode's pictures of an added fighter's own things (title/customize_pictures.h); made-up containers.
+add_executable(customize_pictures_test customize_pictures_test.cpp)
+target_include_directories(customize_pictures_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(customize_pictures_test PRIVATE cxx_std_20)
+target_compile_options(customize_pictures_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME customize_pictures_test COMMAND customize_pictures_test)
+
+# CUSTOMIZE mode's colours of an added fighter's own outfit (title/customize_colours.h); a made-up grid and table.
+add_executable(customize_colours_test customize_colours_test.cpp)
+target_include_directories(customize_colours_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(customize_colours_test PRIVATE cxx_std_20)
+target_compile_options(customize_colours_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME customize_colours_test COMMAND customize_colours_test)
 
 add_executable(win_pose_test win_pose_test.cpp)
 target_include_directories(win_pose_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

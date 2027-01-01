@@ -22,6 +22,9 @@ $XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters, as the port
                                jp en fr it de es ru ko zh)
     <code>.xml                 item database (BXML)
     <code>.nud .nut .bon       body model, textures, skeleton
+    parts/<kind>/<n>           the parts the item database names with its own packs' numbers (convert/wardrobe.py):
+                               model .nud, texture .nut, bone .bon, mop .mop (springs), anim .gyb2 (a held thing's
+                               animation); shop.bxml, the rows CUSTOMIZE offers, and wardrobe.txt, them as text
     <code>.mop                 spring entries of its extra bones (Kazumi's tiger)
     <code>.moveset .motion     moveset (motbin) and motion pack
     <code>.mvl                 the practice command list (MVLT)
@@ -30,7 +33,9 @@ $XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters, as the port
     rm_Dst_<code>.nus3bank     pose streams (rm_Dwi_)
     rm_Dwi_<code>.nus3bank
     art/                       its pictures for the loading and VS screens and the costume chooser (the port shows
-                               its art when the pack has this folder)
+                               its art when the pack has this folder), and for CUSTOMIZE mode: the character panels a
+                               player can choose from (panel_1.nut up to panel_8.nut, in the order they are listed)
+                               and the item pictures of its own outfit's pieces and of what it wears (items.nut)
     colours.json               its player 2 colours (palette number: 1P and 2P colour), for shared/
     source/                    what shared/ takes from its game, saved by its import (shared.source_files): the
                                pictures (PNG, named after their objects: source_name), its name call
@@ -89,7 +94,7 @@ MADE_FOR = 'made_for.json'      # in shared/: the packs it was made for (made_fo
 SHOP = 'shop.bxml'              # a pack's shop list (convert/wardrobe.SHOP_FILE, which needs numpy): shared/ greys out
                                 # the faces of fighters without one
 PACK_FORMAT = 1                 # character.ini `format` of the packs made now (the port's kPackFormat, roster.cpp)
-REVISION = 15                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
+REVISION = 16                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
                                 # 2: tag combos; Reina's throws, bounds and icon; 3: face animations and eyelids;
                                 # 5: main sync; 6: the definitions' bounds alone, Tekken 7's after the Bound Mod:
                                 # screws, tornados and slams no longer bound; 7: hit reactions that keep what they
@@ -99,7 +104,7 @@ REVISION = 15                   # what packs made before lack, for every fighter
                                 # cane, the opponent's move by its own id; the Tag Assault's incoming partner
                                 # attacks with its own d/f+1, a string's continued bound move can Tag Assault;
                                 # 8: a group cancel row counts its own group's rows, not the source's;
-                                # 9: the item database keeps worn items of the common packs: itemdb.ITEMS;
+                                # 9: the item database keeps worn items of the common packs: itemdb.kept;
                                 # the game's wardrobe fitted to the human-sized fighters, their shop list for
                                 # CUSTOMIZE mode: convert/wardrobe.py; Tekken 7's skin as dark as its materials say;
                                 # 10: the donor's intro and win poses show the fighter's own subtitles, not the
@@ -117,7 +122,12 @@ REVISION = 15                   # what packs made before lack, for every fighter
                                 # 15: its speaking mouth opens as the title's own do, round and not as a wide dark
                                 # square: convert/lips.py, and the inside of a mouth is no brighter than theirs:
                                 # convert/mouths.py; pendants, cords and belt ends hang: convert/pendants.py; its
-                                # coat, jacket or skirt is moved by the port as one cloth: convert/coat.py)
+                                # coat, jacket or skirt is moved by the port as one cloth: convert/coat.py;
+                                # 16: everything CUSTOMIZE mode sells is there for it, on its own body: glasses,
+                                # accessories, hit effects, rage and auras (convert/itemdb.py, places.py), hats, masks
+                                # and hairstyles (headwear.py), costumes for the whole body, a shop list for every
+                                # fighter (wardrobe.py), the worn items' moves (moveset.py), panels, pictures and
+                                # colours of its own (art.py, item_views.py, colour_places.py))
 # Added fighter k's place as the port gives it (roster.cpp): select id 64 + k, a motion row (what the moveset's
 # fighter fields hold: the rows no fighter has first, then 69 on) and a select grid cell (roster.cpp kCells): the free
 # ends of the top row, then columns beyond the grid's ends (-1 and 23, then -2 and 24), then (ROW_CELLS) a new top row

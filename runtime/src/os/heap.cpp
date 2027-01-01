@@ -11,6 +11,9 @@
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 
+#include <atomic>
+#include <bit>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -189,10 +192,18 @@ uint32_t MEMAllocFromFrmHeapEx(uint32_t handle, uint32_t size, int32_t alignment
 
 uint32_t MEMGetBaseHeapHandle(uint32_t arena) { return arena < 9 ? g_base_heaps[arena] : 0; }
 
-uint32_t default_alloc(uint32_t size) { return MEMAllocFromExpHeapEx(g_base_heaps[1], size, 0x40); }
+// (Where the title goes on without the memory it was refused, something it loads is missing: the log says it.)
 uint32_t default_alloc_ex(uint32_t size, int32_t alignment) {
-    return MEMAllocFromExpHeapEx(g_base_heaps[1], size, alignment);
+    static std::atomic<uint32_t> refused{0};
+    const uint32_t payload = MEMAllocFromExpHeapEx(g_base_heaps[1], size, alignment);
+    if (payload == 0 && size != 0) {
+        if (const uint32_t n = ++refused; std::has_single_bit(n))
+            std::fprintf(stderr, "ttt2: warning: MEM2 is full (%u KiB refused, %u KiB the largest piece, %u times so "
+                                 "far)\n", size >> 10, MEMGetAllocatableSizeForExpHeapEx(g_base_heaps[1], alignment) >> 10, n);
+    }
+    return payload;
 }
+uint32_t default_alloc(uint32_t size) { return default_alloc_ex(size, 0x40); }
 void default_free(uint32_t payload) { MEMFreeToExpHeap(g_base_heaps[1], payload); }
 
 void thunk_default_alloc(PPCContext& ctx, uint8_t*) { abi::invoke<default_alloc>(ctx); }

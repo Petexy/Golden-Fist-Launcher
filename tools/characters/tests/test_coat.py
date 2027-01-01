@@ -202,6 +202,23 @@ class Coat(unittest.TestCase):
         self.assertEqual(out, plain[:-4] + b + b'REST')
         self.assertEqual(coat.of(out), b)
 
+    def test_a_coat_lies_on_the_trousers_it_can_be_worn_with(self):
+        b, names = self.block(), self.skel['names']
+        self.assertEqual(coat.over(b, names, []), b)
+        reach = lambda data: [np.frombuffer(data, '>f4', coat.SLICES * coat.ANGLES, 32 + k * coat.PIECE + 16
+                                            + 8 * coat.SLICES).reshape(coat.SLICES, coat.ANGLES) for k in (0, 1)]
+        wide = leg(-100, radius=105.0)
+        bones = np.array([['MOMO_R_jnt', 'KOSHI_jnt']] * len(wide))
+        out = coat.over(b, names, [(wide, bones, np.tile([0.9, 0.1], (len(wide), 1)))])
+        self.assertEqual(len(out), len(b))
+        (right, left), (right_now, left_now) = reach(b), reach(out)
+        np.testing.assert_array_equal(left_now, left)
+        self.assertTrue((right_now >= right - 1e-4).all())
+        behind = right_now[3]                                       # (the cloth is in front of it: none holds it back)
+        self.assertAlmostEqual(float(behind.max()), 105.0, delta=1.0)
+        narrow = leg(-100, radius=60.0)
+        self.assertEqual(coat.over(b, names, [(narrow, bones, np.tile([0.9, 0.1], (len(narrow), 1)))]), b)
+
     def test_a_piece_of_an_outfit_numbers_its_bones_anew(self):
         b, names = self.block(), self.skel['names']
         self.assertEqual(coat.renumbered(b, names, names), b)

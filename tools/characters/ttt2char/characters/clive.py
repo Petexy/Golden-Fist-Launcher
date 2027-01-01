@@ -301,6 +301,8 @@ REST_SUMMONS = (0, 62)                   # out when no move says otherwise: the 
                                          # moves show it and hide all the rest; no reaction shows the one on his back)
                                          # and the ground origin his creatures play at (62)
 WEAPON_DISMISS = r'^Okm_sKAM00_$'        # his stance starts with them so (moveset.dismiss_at_start)
+STOWED = {0: 1}                          # without the sword in his hand it is on his back (six of his moves show it
+                                         # there as they put the other away): so in a worn item's move (item_hands)
 # meshes TTT2's motion blur leaves out (character.ini `unblurred`: the port's title/unblurred.h): his creatures, Bahamut's
 # wings on his back (pse) and the summoned blades and staff (wpn1, wpn2: WEAPONS' meshes in order), drawn sharp in Tekken
 # 8, smeared into blocks by the blur as they swept past (the wings' teal fingers into soft blobs over the stage as he

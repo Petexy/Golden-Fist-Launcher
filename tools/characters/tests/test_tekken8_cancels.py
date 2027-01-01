@@ -1,7 +1,7 @@
 """Unit tests of the cancel and requirement rules of a Tekken 8 fighter's conversion (convert/moveset.py): the latches
 (LATCHES: Tekken 8's per-move variables 1..4 = TTT2's 313..316 / 0x8096..), the contact test 43, the throw-break
-state (460 / 461), the donor rows the fighter's own list answers (OWN_INPUT) and a group row's count (count_groups),
-on made-up tables.
+state (460 / 461), the donor rows the fighter's own list answers (OWN_INPUT), the moves a worn item gives (ITEM_WORN)
+and a group row's count (count_groups), on made-up tables.
 
     python3 -m pytest -q tools/characters/tests/test_tekken8_cancels.py
 """
@@ -13,6 +13,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from test_counted_holds import Map, Source7, converter as converter7  # noqa: E402
 from test_tekken8_convert import Source8, converter, converted  # noqa: E402
 from ttt2char.convert import idmaps as M  # noqa: E402
 from ttt2char.convert import moveset  # noqa: E402
@@ -200,6 +201,114 @@ class OwnInput(unittest.TestCase):
         self.c.game = 't7'
         out = self.merged([row(0x200, 0x40000001, 4)], [row(0x200, 0x40000001, 1)])
         self.assertEqual([r['move_id'] for r in out], [1, 4])
+
+
+class ItemMoves(unittest.TestCase):
+    """ITEM_WORN: the moves an item gives its wearer. The donor's rows that test it go in front of the fighter's own
+    rows of a press, whatever those answer; the source's own (its games' item numbers) are false."""
+    UPPER, LOWER = (0x100, 0x40000009), (0x100, 0x40000006)
+
+    def setUp(self):
+        self.d = Donor(['stance', 'Co_IHummer', 'Co_IJSword', 'Ju_cap10', 'Co_DA_Ground', 'her_8LPRK', 'her_auto'])
+        self.d.tables['requirements'] = [dict(condition=c, param=p) for c, p in (
+            (214, 0), (moveset.ITEM_WORN, 27), (690, 0), (moveset.ITEM_WORN, 29), (690, 0), (690, 0))]
+        dg = self.d.tables['group_cancels']
+        # as in every TTT2 stance: the tag dash, the item moves, the donor's own move, in one group
+        dg += [row(0, TAG, 4, 5), row(*self.UPPER, 1, 0), row(*self.LOWER, 2, 3), row(0x20, 0x40000009, 3, 5),
+               row(M.GROUP_END, 0, 0, 5)]
+        self.k = Source8(refs=[(0, 'own')])
+        self.c = converter(self.k)
+        self.c.d = self.d
+        self.c.T = {'group_cancels': [dict(r) for r in dg], 'cancels': [], 'moves': self.d.tables['moves'],
+                    'requirements': [dict(r) for r in self.d.tables['requirements']]}
+        self.c.move_name = self.d.move_name
+
+    def merged(self, own, donor, common=('Co_DA_Ground',)):
+        """The merged list, a group's rows in its place: [(move, in a group)], and the group rows' counts."""
+        self.c.ttt2_only_generic = set(common)
+        out, counts = [], []
+        for r in self.c.merge_donor_extras(own + [row(M.LIST_END, 0)], donor + [row(M.LIST_END, 0)])[:-1]:
+            if r['direction'] != M.GROUP:
+                out.append((r['move_id'], False))
+                continue
+            counts.append(r['start_frame'])
+            g = self.c.T['group_cancels'][r['move_id']:]
+            out += [(x['move_id'], True) for x in g[:next(n for n, x in enumerate(g) if x['direction'] == M.GROUP_END)]]
+        return out, counts
+
+    def test_in_front_of_the_own_row_of_the_same_press(self):
+        """Tekken 8 fighter: u+1+4 is her own move, answered (OWN_INPUT), and yet the item's comes first."""
+        for game in ('t7', 't8'):
+            self.c.game = game
+            out, counts = self.merged([row(0, 0, 6), row(*self.UPPER, 5)], [row(M.GROUP, 0, 0)])
+            self.assertEqual(out, [(1, True), (2, True), (4, False), (6, False), (5, False)])
+            self.assertEqual(counts, [2])
+
+    def test_at_the_donors_place(self):
+        """After the row that matches the donor's before it, never behind a row a press takes."""
+        donor = [row(0, 0, 0), row(M.GROUP, 0, 0)]
+        out, _ = self.merged([row(0, 0, 6), row(0, 0, 0), row(0x20, 0x40000001, 5)], donor)
+        self.assertEqual([m for m, _ in out], [6, 0, 1, 2, 4, 5])
+        donor = [row(0x20, 0x40000001, 0), row(M.GROUP, 0, 0)]
+        out, _ = self.merged([row(0, 0, 6), row(0x20, 0x40000001, 0), row(*self.LOWER, 5)], donor)
+        self.assertEqual([m for m, _ in out if m in (1, 2)], [1, 2])
+        self.assertLess([m for m, _ in out].index(2), [m for m, _ in out].index(0))
+
+    def test_a_press_in_a_group_counts(self):
+        """The fighter's own group with a press in it: the item moves stand in front of the whole group."""
+        g = len(self.c.T['group_cancels'])
+        self.c.T['group_cancels'] += [row(0, 0, 6), row(*self.UPPER, 5), row(M.GROUP_END, 0)]
+        out, _ = self.merged([row(M.GROUP, 0, g)], [row(M.GROUP, 0, 0)])
+        self.assertEqual(out[:2], [(1, True), (2, True)])
+        self.assertFalse(self.c.takes_press(row(0, 0, 6)))
+        self.assertFalse(self.c.takes_press(row(0x10, 0, 6)))
+        self.assertTrue(self.c.takes_press(row(0x80aa, 0, 6)))
+
+    def test_a_kept_group_has_no_item_row_twice(self):
+        """A group mostly of TTT2-only moves is kept (the tag system's): its item rows go in their own group."""
+        self.c.game = 't8'
+        out, counts = self.merged([row(0x8, 0x40000004, 5)], [row(M.GROUP, 0, 0)],
+                                  common=('Co_IHummer', 'Co_IJSword', 'Co_DA_Ground'))
+        self.assertEqual(out, [(1, True), (2, True), (4, True), (3, True), (5, False)])
+        self.assertEqual(self.c.stats['donor rows the fighter answers itself, left out (OWN_INPUT)'], 0)
+
+    def test_the_item_group_is_told_from_the_fighters(self):
+        """A definition's input goes in front of the attacks' first group, which is not the item moves' (Eliza's 4 as
+        she crouches: neutral_inputs)."""
+        self.c.ttt2_only_generic = {'Co_DA_Ground'}
+        rows = self.c.merge_donor_extras([row(M.GROUP, 0, 0), row(M.LIST_END, 0)], [row(M.GROUP, 0, 0),
+                                                                                    row(M.LIST_END, 0)])
+        self.assertEqual([self.c.of_items(r) for r in rows], [True, False, False])
+
+    def test_plain_rows_and_one_group_for_all_lists(self):
+        out, counts = self.merged([row(*self.UPPER, 5)], [row(*self.UPPER, 1, 0), row(*self.LOWER, 2, 3)])
+        self.assertEqual((out, counts), ([(1, False), (2, False), (5, False)], []))
+        self.merged([row(*self.UPPER, 5)], [row(M.GROUP, 0, 0)])
+        n = len(self.c.T['group_cancels'])
+        self.merged([row(0, 0, 6)], [row(M.GROUP, 0, 0)])
+        self.assertEqual(len(self.c.T['group_cancels']), n)
+
+    def test_the_sources_own_items(self):
+        """Tekken 7's 29 is the revolver, TTT2's the katana: a source row with the test is never true."""
+        c = converter(self.k, req={0: 0, 50: 46, 700: moveset.ITEM_WORN})
+        self.assertEqual(c.conv_reqs(self.k.req((50, 0), (700, 29))), (None, False))
+        self.assertTrue(c.conv_reqs(self.k.req((50, 0)))[1])
+        self.assertEqual(c.stats['tests of the source\'s own items -> false'], 1)
+
+    def test_the_sources_item_move_is_converted_without_its_row(self):
+        """What the row alone brought into the pack (Tekken 8's unnamed moves) stays, for other lists lead there too; a
+        row false for another reason as well brings nothing, as before."""
+        k = Source7()
+        k.tables['moves'] = [dict(cancel=0), dict(cancel=None), dict(cancel=None)]
+        k.cancels((0, k.req((700, 29)), 0, 11), (0, k.req((700, 29), (701, 0)), 0, 12))
+        c = converter7(k)
+        c.req_map = Map({0: 0, 700: moveset.ITEM_WORN})
+        c.usage['req'].add(moveset.ITEM_WORN)
+        asked = []
+        c.target = lambda mid, input_target=False: asked.append(mid) or mid
+        self.assertEqual([r['direction'] for r in c.conv_cancel_list(0)], [M.LIST_END])
+        self.assertIn(11, asked)
+        self.assertNotIn(12, asked)
 
 
 class GroupCounts(unittest.TestCase):

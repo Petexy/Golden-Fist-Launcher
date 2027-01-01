@@ -107,8 +107,9 @@ its graphics on Vulkan, at up to 240 frames per second and 5K ([how it works](do
   screen, which grows a new row when it fills up. No fighter is replaced.
 - **Made for tag**: tag-outs, tag throws, Tag Assaults and Tag Crashes, and bound moves (Tekken 7's fighters bound as
   in the Tekken 7 Bound Mod).
-- **Outfits**: Tekken 7's preset outfits, and CUSTOMIZE for 20 of them: Tekken Tag Tournament 2's shop outfits, fitted
-  to their bodies, with colours and PAINT.
+- **Outfits**: Tekken 7's preset outfits, and CUSTOMIZE for all of them: Tekken Tag Tournament 2's own clothes, hats,
+  hairstyles, glasses, accessories and effects, fitted to their bodies, with colours, PAINT and item moves. Noctis and
+  the fighters with the most unusual bodies go without the clothes, some also without hats.
 
 ### Training like in Tekken 8
 
