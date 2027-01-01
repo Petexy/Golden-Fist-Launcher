@@ -921,6 +921,7 @@ def under_ears(head, hair, things):
 # ------------------------------------------------------------------------------------------------ what sits on the hair
 BARE_UNDER = 0.02                   # the share of what a thing covers that may be bare skin for it to give way
 HAIR_BLEND = 0.10                   # radians a head of hair's surface is taken over (single strands stick out of it)
+HIDDEN_SIZE = 0.01                  # the title hides a model by an Offset of scale 0.001
 SEAT = 10                           # the percentile of an item's points by their height over the hair that is its seat
 TAIL_OUT = 60.0                     # mm over the skull from which hair at the side is a tail (heads of hair: to 41)
 ON_TOP = 30.0                       # mm over the crown from which an own thing stands on top of the head (own ears, a
@@ -1504,26 +1505,29 @@ def in_mask(face, room, head):
 
 
 def placed_on_hair(offset, model, first_bon, second_bon, first, first_surface, second, second_surface):
-    """The Offset of an item that sits on the hair, for the fighter's hair (seated)."""
+    """The Offset of an item that sits on the hair, for the fighter's hair (seated). The title multiplies an Offset's
+    way from the joint by its scale too: read so its own fighters' items touch their hair (one kind 2 mm over it in the
+    middle of 25 fighters, 18 mm without). A side that hangs from another joint than the head's (the cake in the hand
+    while it is thrown) and one that hides the model stay as they are."""
     offset = copy.deepcopy(offset)
     for side in offset['children']:
         a = _attrs(side)
         joint = a.get('Joint')
         i = next((k for k, n in enumerate(first_bon['names']) if joint and joint in n), None)
         j = next((k for k, n in enumerate(second_bon['names']) if joint and joint in n), None)
-        if i is None or j is None:
+        size = np.array([float(a.get(k, 1)) for k in ('sx', 'sy', 'sz')])
+        if i is None or j is None or joint not in HEAD_BONES + (HEAD_JOINT,) or size.min() < HIDDEN_SIZE:
             continue
         one, two = bonefile.world_matrices(first_bon)[i], bonefile.world_matrices(second_bon)[j]
         x, y, z, w = (float(a[k]) for k in ('rx', 'ry', 'rz', 'rw'))
         turn = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
-        size = np.array([float(a[k]) for k in ('sx', 'sy', 'sz')])
-        at = np.array([float(a[k]) for k in ('tx', 'ty', 'tz')])
+        at = np.array([float(a[k]) for k in ('tx', 'ty', 'tz')]) * size
         points = np.concatenate([p['verts']['pos'].astype(np.float64) for m in model['meshes'] for p in m['polys']])
         world = ((points * size) @ turn.T + at) @ one[:3, :3].T + one[:3, 3]
         go = seated(world, first, first_surface, second, second_surface)
-        now = two[:3, :3].T @ (one[:3, :3] @ at + one[:3, 3] + go - two[:3, 3])
+        now = two[:3, :3].T @ (one[:3, :3] @ at + one[:3, 3] + go - two[:3, 3]) / size
         side['attrs'] = [(k, '%.7g' % now['xyz'.index(k[1])] if k in ('tx', 'ty', 'tz') else v)
                          for k, v in side['attrs']]
     return offset

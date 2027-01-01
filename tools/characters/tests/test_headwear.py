@@ -230,7 +230,6 @@ class On_the_hair(unittest.TestCase):
         self.assertLess(got[beside[0]], 110)
         self.assertAlmostEqual(got[beside[1]], 95, delta=2)
 
-
     def test_own_ears_give_way_and_a_mask_the_hair_was_cut_for_stays(self):
         head = A_head(80)
         head.crown, head.joint = 80, np.zeros(3)
@@ -244,6 +243,23 @@ class On_the_hair(unittest.TestCase):
             keeps = H.under_ears(head, [hair], [ears])
             self.assertEqual(keeps(points * (1, 1.4, 1)), not goes)
             self.assertTrue(keeps(glasses))
+
+    def test_a_scaled_item_touches_the_hair_as_the_title_places_it(self):
+        bones = skeleton([('HARA_ROT1', -1, (0, 0, 0)), (H.HEAD_BONES[1], 0, (0, 0, 0)), ('TE_R_jnt', 0, (90, 0, 0))])
+        points, tris = ball(10, rings=6, around=8)
+        item = dict(meshes=[shape('lamp', points, tris)])
+
+        def side(joint, y, scale):
+            turn = dict(rx=0, ry=0, rz=0, rw=1)
+            return el('OffsetA', dict(Joint=joint, tx=0, ty=y, tz=0, **turn, sx=scale, sy=scale, sz=scale).items())
+        offset = el('Offset', dict(Name='lamp', Path='head').items(), [
+            side(H.HEAD_BONES[1], 210, 0.5), side('TE_R_jnt', 210, 0.5), side(H.HEAD_BONES[1], 210, 0.001)])
+        small, big = A_head(100), A_head(120)
+        got = H.placed_on_hair(offset, item, bones, bones, small, small.skull, big, big.skull)
+        way = [float(dict(c['attrs'])['ty']) for c in got['children']]
+        # 210 x 0.5 = 105: its lowest point on a head of 100; on one of 120 its middle is at 125
+        self.assertAlmostEqual(way[0] * 0.5, 125, delta=0.5)
+        self.assertEqual(way[1:], [210, 210])
 
 
 class A_headdress(unittest.TestCase):
