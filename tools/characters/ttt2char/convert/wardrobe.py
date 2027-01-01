@@ -1836,7 +1836,7 @@ def piece_bones(bon, meshes, links=None):
     return sorted(keep)
 
 
-def piece_springs(mop, bon, piece_bon):
+def piece_springs(mop, bon, piece_bon, under=()):
     """The spring file of one of the fighter's own outfit pieces (a part's `pi`), made from the body's (`mop`, its
     skeleton `bon`, parsed): the body's entries for the extra bones the piece's skeleton `piece_bon` lists, the
     capsules they touch (their bone numbers made the piece skeleton's, found by name) and their links to bones the
@@ -1845,11 +1845,14 @@ def piece_springs(mop, bon, piece_bon):
     A part's extra bones are its own: the body's springs move the body's bones of the same numbers, not the part's
     (a part listing a bone without an entry in its own spring file holds it still where its joint carries it: the
     coat tails of Noctis's jacket hung stiff and stretched once the jacket was a part). So a piece carries the
-    entries the body's file had for its bones, and moves as it did in the body."""
+    entries the body's file had for its bones, and moves as it did in the body. under: the garments that can be worn
+    under it (coat.over)."""
     from . import cloth, coat
     entries, capsules, pairs, links, rest = cloth.parse(mop)
     block = coat.of(mop)            # (what the port moves its coats by)
-    rest = coat.renumbered(block, bon['names'], piece_bon['names']) + rest[len(block):]
+    length = len(block)
+    block = coat.over(block, bon['names'], under)
+    rest = coat.renumbered(block, bon['names'], piece_bon['names']) + rest[length:]
     keep = set(piece_bon['opt'])
     where = {n.split(':')[-1]: i for i, n in enumerate(piece_bon['names'])}
     found = {}                      # capsule number in the body's file -> in the piece's
@@ -2550,7 +2553,7 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
         _attrs(c).get('EquipPos') == LOWER for c in inst['children'] if c['tag'] == 'Data')
         for g in itemdb.groups(inst) if 'mi' in _attrs(g) and not held(g)}
     beneath = Beneath(target_bon, own[UPPER], own[LOWER])
-    wig = None
+    wig, under = None, []           # (under: the lower garments as coat.over takes them)
     for index, model in sorted(garments.items()):
         part = garment_bones.get(index)
         s = shifts if part is None else joint_shifts(source_bon, target_bon, part)
@@ -2568,7 +2571,16 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
             waist.fit(model, source_bon if part is None else part)
         if index in lowers:
             beneath.fit(model)
+            names = np.array([n.split(':')[-1] for n in (source_bon if part is None else part)['names']])
+            for v in (p['verts'] for m in model['meshes'] for p in m['polys'] if 'bones' in p['verts'].dtype.names):
+                bones = np.where(v['w'] > 0, v['bones'], 0).astype(np.int64)
+                under.append((v['pos'].astype(np.float64), names[np.minimum(bones, len(names) - 1)],
+                              v['w'].astype(np.float64)))
         out['parts/model/%d.nud' % index] = nudfile.write(renumber(shine(model, set(ids) | colour_ids, gain), ids))
+    upper = 'parts/mop/%d.mop' % (own_first + [pos for _, pos in OWN_PIECES].index(UPPER))
+    if upper in out:                # (its own coat lies on the shop's trousers too)
+        skeleton = skeletons[[pos for _, pos in OWN_PIECES].index(UPPER)]
+        out[upper] = piece_springs(files['.mop'], target_bon, skeleton, under)
     common_springs = None
     if numbers and any('pci' in _attrs(g) for i in wanted for g in itemdb.groups(i)):
         common_springs = common_spring_pack(archives, source_db[0], bone_pack)

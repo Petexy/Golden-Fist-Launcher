@@ -3898,8 +3898,8 @@ waist of a Tekken 8 body is followed, not its chest; headgear that is a part of
 the head or face goes through hats and tiaras (Eliza's horns; Kunimitsu's mask
 stays under ears and tiaras); under a hat the start of a high side tail shows
 its inner side below the rim (Lucky Chloe); in a high kick trousers of the shop
-can show through a long coat of the fighter's own (Leroy, Claudio), and a belt's
-hanging ends through its front; large flat things stand off or sink into bodies
+can show through a long coat of the fighter's own (Leroy, Claudio: `coat.over`
+has it lie on the widest of them), and a belt's hanging ends through its front; large flat things stand off or sink into bodies
 with horns and spikes (Azazel) and Gon's round one; only cloth whose colour
 differs between player 1 and 2 in the source game can be recoloured.
 

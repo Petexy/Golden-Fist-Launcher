@@ -34,6 +34,7 @@ SHARE = 0.5                     # a vertex belongs to the piece that holds this 
 APART = 34.0                    # mm: between the points of the drawn cloth that are kept out of the body
 HELD = 0.3                      # one with less of its skin on the chains than this is as good as sewn on
 LEAST = 20                      # vertices: a piece of fewer is none
+WIDER = 45.0                    # mm: at most this much further out for what else may be worn under the cloth (over)
 # the body's pieces: a bone, the bones whose skin is theirs, how far along the bone they may reach (mm; the end counted
 # from the next joint where one is named), for a foot the bone it points to instead of its own X axis. (The belly's
 # begins above the waist: there the skin turns with the hips and the belly by halves, and a belly twisted against the
@@ -266,6 +267,59 @@ def of(mop):
     """The block in a spring file, b'' without one."""
     rest = cloth.parse(mop)[4]
     return rest[:struct.unpack_from('>I', rest, 8)[0]] if rest[:4] == MAGIC else b''
+
+
+def over(data, names, garments):
+    """The block (data) with the body as thick as the widest of the garments that may be worn under its cloth: a coat
+    that is one piece of an outfit is worn with the shop's trousers too, and lay on the legs of the fighter's own.
+    names: the bones of the block's skeleton; garments: (pos (n, 3) as modelled on the fighter, the names of each
+    vertex's bones (n, k), weights (n, k)). Never further out than the cloth was modelled (held_back)."""
+    if not data or not garments:
+        return data
+    short = [n.split(':')[-1] for n in names]
+    theirs = {name: skin_ for name, skin_, *_ in PIECES}
+    count, = struct.unpack_from('>I', data, 28)
+    end = 32 + count * PIECE                    # the chains, the pairs, then the points of the cloth
+    at = end + 4
+    for _ in range(struct.unpack_from('>I', data, end)[0]):
+        at += 4 + FRAME + 4 + struct.unpack_from('>I', data, at + 4 + FRAME)[0] * (8 + FRAME)
+    at += 4 + 8 * struct.unpack_from('>I', data, at)[0]
+    points_ = struct.unpack_from('>I', data, at)[0]
+    drawn = np.array([struct.unpack_from('>3f', data, at + 4 + 44 * i) for i in range(points_)], np.float64)
+    out = bytearray(data)
+    for k in range(count):
+        at = 32 + k * PIECE
+        own = struct.unpack_from('>2I', data, at)
+        if own[0] != own[1] or short[own[0]] not in theirs:
+            continue
+        lo, hi = struct.unpack_from('>2f', data, at + 8)
+        floats = np.frombuffer(data, '>f4', 2 * SLICES + SLICES * ANGLES + 12, at + 16).astype(np.float64)
+        middle, reach = floats[:2 * SLICES].reshape(SLICES, 2), floats[2 * SLICES:-12].reshape(SLICES, ANGLES)
+        bind = np.eye(4)
+        bind[:3, :4] = floats[-12:].reshape(4, 3).T
+        most = reach.copy()
+        for pos, bones, weights in garments:
+            on = np.vectorize(lambda n: bool(re.match(theirs[short[own[0]]], n)), otypes=[bool])(bones)
+            mine = (weights * on).sum(1) >= SHARE * np.maximum(weights.sum(1), 1e-9)
+            local = (pos[mine] - bind[:3, 3]) @ bind[:3, :3]
+            local = local[(local[:, 0] >= lo) & (local[:, 0] <= hi)]
+            if not len(local):
+                continue
+            where = (local[:, 0] - lo) / (hi - lo) * (SLICES - 1)
+            off = local[:, 1:] - np.stack([np.interp(where, np.arange(SLICES), middle[:, x]) for x in (0, 1)], 1)
+            far = np.hypot(off[:, 0], off[:, 1])
+            turn = np.arctan2(off[:, 1], off[:, 0]) / (2 * np.pi) * ANGLES
+            for i in range(SLICES):
+                here = np.abs(where - i) <= 0.75
+                for j in range(ANGLES):
+                    near = here & (np.abs((turn - j + ANGLES / 2) % ANGLES - ANGLES / 2) <= 0.75)
+                    if near.any():
+                        most[i, j] = max(most[i, j], min(far[near].max(), reach[i, j] + WIDER))
+        piece = {'from': lo, 'to': hi, 'middle': middle, 'reach': most, 'bind': bind}
+        held_back(piece, drawn)
+        out[at + 16 + 8 * SLICES:at + 16 + 8 * SLICES + 4 * SLICES * ANGLES] = \
+            np.maximum(piece['reach'], reach).astype('>f4').tobytes()
+    return bytes(out)
 
 
 def renumbered(data, names, piece_names):
