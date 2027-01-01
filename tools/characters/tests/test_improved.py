@@ -391,15 +391,19 @@ class Halves(unittest.TestCase):
         """wardrobe.for_pack: each body's improved model is parted with it, its files named as the plain ones."""
         contents = {'.nud': b'n', '.nut': b't', '.bon': b'b', 'kza.nud': b'an', 'kza.nut': b'at', 'kza.bon': b'ab',
                     'improved/abc.nud': b'N', 'improved/abc.nut': b'T', 'improved/kza.nud': b'AN',
-                    'improved/kza.nut': b'AT'}
+                    'improved/kza.nut': b'AT', '.xml': b'', 'kza.xml': b''}
         asked = []
 
-        def build(archives, code, source_code, files, own_first=900, improved=None, **_):
+        def build(archives, code, source_code, files, own_first=900, improved=None, numbered=(), **_):
             asked.append((own_first, improved))
+            self.assertEqual(numbered, {300, 400})      # (the garments' own bones: free in every body)
             plain = {'.nud': b'x', '.nut': b'x', 'parts/model/%d.nud' % own_first: b'x'}
             return dict(plain, **{'improved/' + n: b'X' for n in plain})
-        d = types.SimpleNamespace(CODE='abc', SEX='female')
+        d = types.SimpleNamespace(CODE='abc', SEX='female', DONOR='jun')
         with mock.patch.object(wardrobe, 'source_of', return_value='jun'), \
+                mock.patch.object(wardrobe.bonefile, 'read',
+                                  side_effect=lambda b: {'opt': [300 if b == b'b' else 400]}), \
+                mock.patch.object(wardrobe, 'own_things', return_value=([], {})), \
                 mock.patch.object(wardrobe, 'splits', return_value=False), \
                 mock.patch.object(wardrobe, 'pack_girth', return_value={}), \
                 mock.patch.object(wardrobe, 'build', side_effect=build), \

@@ -618,7 +618,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
     if wardrobe.source_of(d) is not None:
         phases('wardrobe')
         step('wardrobe: the Customize outfits of Tekken Tag Tournament 2 fitted to %s' % d.NAME)
-        contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
+    contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
     contents = improved.finished(contents, d.CODE, outfit_codes)
     gauge_sound = effects.number(gauge.full_sound(d)) if effects and gauge.full_sound(d) else None
     # (a Tekken 8 fighter's own command list keeps Tekken 8's Polish in TTT2's Chinese place: the pack says so)

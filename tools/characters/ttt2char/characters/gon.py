@@ -94,7 +94,7 @@ TEMPLATE_TEXTURES = ['alx.nut']
 # look, then the 2P look), codes no other fighter has
 OUTFITS = ('ora', 'orb')
 
-# no Customize wardrobe (TTT2's garments are not made for his body), no Tekken 7 preset outfits
+# no garments in CUSTOMIZE (TTT2's are not made for his body), no Tekken 7 preset outfits
 WARDROBE = False
 PRESETS = ()
 

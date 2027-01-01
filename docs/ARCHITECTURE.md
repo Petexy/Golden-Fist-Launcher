@@ -3108,7 +3108,9 @@ whatever the pack leaves out is copied from the donor, a TTT2 fighter the
 pack names. A pack: `character.ini` (format, code, donor, sex, slot, chr_tones),
 `<code>.xml/.nud/.nut/.bon` (item database, model, textures, skeleton),
 `<code>.moveset/.motion`, optionally `<code>.mop/.havok.xml/.mvl`, its sound
-banks, costume parts in `parts/<kind>/<index>` and its own pictures in
+banks, costume parts in `parts/<kind>/<index>` (the kinds are the title's own
+file types: model, texture, bone, mop for springs, anim for the animation of a
+held thing), its shop list `shop.bxml` and its own pictures in
 `art/`. The title's entries that several added fighters change (layouts, the
 big portraits' container, the HUD's pictures, the colour palettes and grid,
 the select screen's name calls, the subtitle file) are made by the importer
@@ -3574,8 +3576,8 @@ saving before a menu calls it.
 Customize outfits at import (`convert/wardrobe.py`, whose opening text says
 how the title dresses a fighter and what is done to follow it): the outfits
 of its donor (women Jun's, men Lars's: every shop row of the donor that
-dresses the upper or the lower body, read from the player's game; there is
-no list of garments or of fighters), re-posed to the fighter's joints, with
+dresses the upper body, the lower body or the whole of it, read from the
+player's game; there is no list of garments or of fighters), re-posed to the fighter's joints, with
 the donor's bare body cut the ways garments leave it showing, its skin
 textures in the tone of the fighter's own face, the neck drawn into the
 fighter's own head and its top ring bound to the bones as that head's rim is
@@ -3583,7 +3585,9 @@ fighter's own head and its top ring bound to the bones as that head's rim is
 where its own outfits bare enough skin to measure that (Akuma's arms are
 half again as thick as Lars's, Noctis's a sixth thinner; a limb within an
 eighth of the donor's is left as it is). The fighter's own outfit becomes
-the default items' parts, so a garment in a slot replaces that half of it.
+the default items' parts, so a garment in a slot replaces that half of it,
+and a costume for the whole body (equip slot 7: Santa's, the swimsuits, Link's)
+both halves.
 With nothing equipped the fighter must look and move as it did before the
 wardrobe: a part's spring bones are its own (the body's springs never move
 them), so each piece carries the body's spring entries for the chains it
@@ -3603,7 +3607,9 @@ a match of four with 523, 520, 497 and 490 of them. The importer still keeps
 the fighter's own body and a shop row's garments under 400
 (`wardrobe.WORN_EXTRA`), which leaves about 120 for the hair, hat and
 ornaments worn on top: a body that would go over keeps its outfit whole as
-before the wardrobe, and a shop row that would is left out. The hair stays with the body, so a definition
+before the wardrobe, and a shop row that would is left out (a costume for the
+whole body counts neither own piece; the largest, Princess Zelda's, has 128 of
+its own and every fighter has room for it). The hair stays with the body, so a definition
 can list its hair's chains last (`CLOTH_ORDER = 'hair_last'`: Miary Zo's
 lower piece keeps 47 spring bones instead of 105, her stock outfit 197).
 A coat's side hung from the upper arm's
@@ -3620,13 +3626,38 @@ Jun), whose registers an added fighter's own colours also use, so while
 a record is applied to an added fighter a colour equal to that fighter's
 default for a register the added fighter has a colour of its own for is
 taken as the default (its own palette row; roster.cpp, `sub_065D2B0C`).
-A definition's one option is `WARDROBE = False`: no wardrobe, and so no
-shop list, for that fighter (no definition sets it now). The rules leave out the rest by themselves: a fighter not
+A Tekken 8 face goes 45 to 60 mm further down the front of the neck than the
+donor's neck reaches up, so there the bare neck is not drawn to the face's rim:
+it stays and runs on 4 mm under the fighter's own neck, bound as that is
+(`Under`; drawn down to the rim it folded, a strip of skin at the collarbones).
+Round a shoulder the trunk's girth gives way to the arm's (`Girth.shoulders`):
+the trunk is made broader away from its own axis, which at the arm is along the
+arm, up to 80 mm on Akuma, and that stood up as a ridge round the upper arm of
+every garment and of the bare chest (Akuma, Claudio, Shaheen, Geese, Miary Zo).
+A garment whose own bones are numbered like bones of the fighter's body
+(three of Lars's tops and Leroy's hair; Princess Zelda's costume and every
+woman's hair) gets free numbers for them, 700 to 799, in its skeleton and its
+springs (`renumbering`). A few parts name members of the title's common
+packs that have to be changed so; the changed copy is in the pack's own,
+numbered 3000 and up.
+Two of the costumes, Zelda's and Link's, bring hair, a tiara or a hat of
+their own. The title draws no head item under them; an added fighter's hair
+is in its body model, so the costume hides those meshes (`without_hair`: the
+item's `Hides`, which leave out every mesh whose name holds the text), and
+what it wears on the head is laid on the fighter's skull as far over the skin
+as on the donor's (`Wig`).
+The donor's held things that need its own packs (Jun's umbrella, Lars's
+sword and his scouter: `own_things`) are copied into the pack as they are,
+with their bones, textures and, for the umbrella, the animation that folds it
+(`parts/anim/<n>.gyb2`, the game's file type 10); so is their shop row.
+A definition's one option is `WARDROBE = False`: no garments for that fighter
+(Angel Jin: a top would take his head). The rules leave out the rest by themselves: a fighter not
 of the donor's size (a joint more than 200 mm from the donor's: Gigas,
 Fahkumram), one whose body is not an upper piece, a lower piece and a face
-(a Tekken 7 preset outfit in one piece keeps its body whole and shows as it is),
-a fighter imported on its stand-in, a garment whose own bones are numbered
-like bones of the fighter's body. A Tekken 8 costume is one mesh, so the
+(a Tekken 7 preset outfit in one piece keeps its body whole and shows as it is).
+Those have no garments, but a shop list as the others do, of the worn things,
+the effects, the rage and the aura: their CUSTOMIZE opens. Only a fighter
+imported on its stand-in has none. A Tekken 8 costume is one mesh, so the
 wardrobe step makes it two (`split_piece`): each polygon's islands (a
 jacket, a boot, a buckle, an arm's skin) go whole to the half of the body
 that holds most of their weights, a coat with its tails to the chest, a belt
@@ -3639,9 +3670,17 @@ the title's, so where the fighter's own outfit bares the waist all the way
 round, the source's bare body and garments are moved onto that waist
 (`Waist`: the difference measured direction by direction, running out to
 nothing at the neck's root and under the hips); otherwise a garment worn with
-the fighter's own other half is cut through by the bare belly. The head, hair, worn
+the fighter's own other half is cut through by the bare belly. The source's
+trousers and skirts are also held against the fighter's own upper piece
+(`Beneath`), ring by ring and direction by direction round the hips and each
+leg: under a coat they are drawn in to 8 mm inside its first layer (Lars's
+jeans stood through the seat of Leroy's, Claudio's and Shaheen's coats, 850 to
+2100 cm2 of them; now 0 to 25), never tighter than the fighter's own trousers,
+and over a bare belly they are made wider to cover it (Josie, Geese). That is
+their shape with every top. With preset outfits it is the first one's coat,
+as a saved slot is worn on that body. The head, hair, worn
 head items, weapons and summoned things stay in the body model, so they
-show with any garment. Azazel is left out by the size rule (a joint two
+show with any garment. Azazel has no garments by the size rule (a joint two
 metres from Lars's). Two things had to give way for this: Miary Zo's snake
 parent bone is numbered 597, not 599 (598 and 599 are the swaying bust bones
 of the women's tops), and a texture file's textures now end on 16 bytes when
@@ -3671,9 +3710,8 @@ fighters' cells first (a fighter whose pack has a shop list can be entered;
 the others' cells are passed by the cursor), and the frame's handlers are
 replaced by source text that steps through the grid's own columns and rows.
 A pack's shop list (`shop.bxml`, the title's format, written by
-`convert/wardrobe.py`) holds the rows of the fighter its wardrobe was fitted
-from whose items the pack's item database has, under that fighter's item
-ids. Inside the mode (`sub_02A86B80`, `sub_02A8F5DC`) the added fighter is
+`convert/wardrobe.py`) holds the rows of its donor whose items the pack's
+item database has, under the donor's item ids. Inside the mode (`sub_02A86B80`, `sub_02A8F5DC`) the added fighter is
 that fighter's select id with its own body code (its first preset outfit's
 when it has presets, the body a saved slot is worn on): every table by id is
 read in bounds, names, prices, owned and unlocked items are that fighter's
@@ -3721,9 +3759,10 @@ fighter's own pieces carry the title's generic names; a slot is worn on the
 fighter's first body whichever outfit it was made on; with the new top row
 the grid's outermost columns touch the screen's edges; a man without bare
 skin to measure keeps Lars's build under a garment (Victor, Clive); only the
-waist of a Tekken 8 body is followed, not its chest; garments with bones
-numbered like the fighter's own are missing from its list (three of Leroy's
-tops); a fighter's summoned things were not looked at beside every garment.
+waist of a Tekken 8 body is followed, not its chest; hair painted on a
+fighter's scalp shows at the temples and the forehead under Zelda's hair
+(Kazumi, Eliza, Reina, Miary Zo, Katarina), and headgear that is a part of
+the head (Kunimitsu's mask, Eliza's horns) shows through it; a fighter's summoned things were not looked at beside every garment.
 
 **Its colours and the colour grid.** The title's costume colours are cells
 of one grid (entry `05ADD6D5`, 32 x 64 cells), and CUSTOMIZE's colour picker

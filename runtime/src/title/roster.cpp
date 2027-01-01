@@ -182,10 +182,10 @@ uint32_t row_of(size_t k) {
 constexpr const char* kBodySuffixes[] = {".xml", ".nud", ".nut", ".bon", ".mop", ".havok.xml"};
 constexpr const char* kMotionName = ".motion", *kMovesetName = ".moveset", *kMovelistName = ".mvl";
 // The packs its item database takes costume parts from (attributes mi, ti,
-// bi, pi): a part is the pack's key extended by its index; an added fighter's
+// bi, pi, gi): a part is the pack's key extended by its index; an added fighter's
 // packs are `<code>/parts/<kind>`. In a pack: `parts/<kind>/<index>.<extension>`.
 constexpr const char* kShopFile = "shop.bxml"; // a pack's shop list (convert/wardrobe.py SHOP_FILE)
-constexpr const char* kPartKinds[] = {"model", "texture", "bone", "mop"};
+constexpr const char* kPartKinds[] = {"model", "texture", "bone", "mop", "anim"};
 
 // A fighter's sound banks (NUS3BANKs, stored raw in the sound archives):
 // shouts and damage voices `se_Chr_<code>`, win quotes `se_Dwi_<code>` and
@@ -2160,11 +2160,11 @@ void register_added(PPCContext& ctx, uint8_t* base) {
                 store(key, key_of(added.code + files[t]));
                 guest_call(ctx, base, sub_0663B054, {registry, code, t, key});
             }
-            // 6 the item database, 7-9 and 11 the part packs (model, texture, bone, mop), 12 the bone pack again,
-            // 15 the texture pack again, 10 and 13 keys nothing has
+            // 6 the item database, 7-11 the part packs (model, texture, bone, anim: an item's own motion, mop), 12 the
+            // bone pack again (attribute ei), 15 the texture pack again (ni), 13 a key nothing has
             const std::pair<uint32_t, uint32_t> keys[] = {
                 {6, key_of(added.code + ".xml")}, {7, part_pack(original.code, 0)}, {8, part_pack(original.code, 1)},
-                {9, part_pack(original.code, 2)}, {10, key_of(added.code + "/10")}, {11, part_pack(original.code, 3)},
+                {9, part_pack(original.code, 2)}, {10, part_pack(original.code, 4)}, {11, part_pack(original.code, 3)},
                 {13, key_of(added.code + "/13")}, {15, part_pack(original.code, 1)}, {12, part_pack(original.code, 2)}};
             for (const auto& [t, k] : keys) {
                 store(key, k);
