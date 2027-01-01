@@ -159,12 +159,27 @@ class Hair_under_a_hat(unittest.TestCase):
         hair = shape('x_har', tail, tris, bone=3)
         hat = H.Hat(hat_over(100, 0.1), self.head)
         meshes, moved = H.under_hat([hair], hat, self.head, 2, bon)
-        self.assertLess(moved[3][1], 0)                                 # its chain goes down with it
+        self.assertLess(moved[3](np.array([(85.0, 40, 0)]))[0, 1], 40)  # its chain goes down with it
         now = meshes[0]['polys'][0]['verts']['pos'].astype(float)
         self.assertAlmostEqual(np.ptp(now[:, 1]), 20, delta=1)          # as thick as it was, not a stick
         way, r = H.polar(now, self.head.centre)
         inner = hat.inner[H.nearest(way)]
         self.assertLessEqual((np.isfinite(inner) & (r > inner)).mean(), 0.02)
+
+    def test_a_tail_that_finds_no_room_by_moving_down_is_turned_down(self):
+        turn = H.turned_down(np.radians(90), np.array((1.0, 0, 0)))
+        self.assertTrue(np.allclose(turn @ (1, 0, 0), (0, -1, 0)))
+        self.assertTrue(np.allclose(turn @ (0, 0, 1), (0, 0, 1)))
+        joints = [('HARA', -1, (0, -100, 0)), (H.HEAD_BONES[0], 0, (0, 0, 0)), (H.HEAD_BONES[1], 1, (0, 0, 0)),
+                  ('OPT100', 2, (85, 40, 0))]
+        x = np.linspace(90, 500, 30)                # level, under a brim that reaches as far as it does
+        tail = np.concatenate([np.stack([x, np.full(30, y), np.full(30, z)], 1) for y, z in ((30, 0), (50, 0))])
+        tris = [(i, i + 1, i + 30) for i in range(29)]
+        brim = np.array([(-600.0, -60, -600), (600, -60, -600), (600, -60, 600), (-600, -60, 600)])
+        hat = H.Hat(np.concatenate([hat_over(100, 0.0), brim[[[0, 1, 2], [0, 2, 3]]]]), self.head)
+        hat.inner = np.where(H.SPHERE[:, 1] > -0.6, np.fmin(hat.inner, 110), np.nan)
+        moved = H.tails([shape('x_har', tail, tris, bone=3)], hat, self.head, skeleton(joints))
+        self.assertFalse(np.allclose(moved[3].turn, np.eye(3)))
 
     def test_glasses_stay_under_a_brim_and_a_horn_goes(self):
         hat = H.Hat(hat_over(100, 0.2), self.head)

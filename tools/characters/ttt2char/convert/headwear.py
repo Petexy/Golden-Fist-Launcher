@@ -398,6 +398,9 @@ HELD = 12.0                         # mm of pressing from which on hair hangs on
 PULL = 60.0                         # mm hair just below a hat's rim is drawn in at most, ever less towards OPENS
 SNUG = 45.0                         # mm over the skull within which a hat hides what is under it (a brim does not)
 TAIL = 150.0                        # mm a lock would have to be pressed from which on it is moved below the rim, whole
+TURNS = (0, 20, 40, 60)             # degrees it is turned down at its root, the first that clears the hat
+STRAY = 12.0                        # mm out of the hat from which those of its points are pressed all the same (what
+                                    # only crosses the hat's shell is the tail coming out of it)
 CLEARS = 0.01                       # the share of such a lock that may still cross the hat then
 
 
@@ -471,10 +474,34 @@ def chains(bon):
     return out
 
 
+class Turn:
+    """Where a tail goes as a whole: turned by `turn` (3x3) about its root `start`, which goes to `goal`."""
+
+    def __init__(self, turn, start, goal):
+        self.turn, self.start, self.goal = turn, start, goal
+
+    def __call__(self, points):
+        return (points - self.start) @ self.turn.T + self.goal
+
+
+def turned_down(angle, out):
+    """The rotation (3x3) by `angle` that takes the horizontal direction `out` down."""
+    axis = np.cross(out, (0.0, -1.0, 0.0))
+    k = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + np.sin(angle) * k + (1 - np.cos(angle)) * k @ k
+
+
+def crossing(points, hat, head, by=-INSIDE):
+    """Which points lie farther out than `by` (mm) over the hat's inner side."""
+    way, r = polar(points, head.centre)
+    inner = hat.inner[nearest(way)]
+    return np.isfinite(inner) & (r > inner + by)
+
+
 def tails(meshes, hat, head, bon):
-    """The locks that stand far out of the head where the hat is (a tail tied high at the side): {root bone: (x, y, z)},
-    how far each goes, down along the head until it hangs free below the rim, or None where it never does. Pressed into
-    the hat they were flat sticks out of its rim."""
+    """The locks that stand far out of the head where the hat is (a tail tied high at the side): {root bone: its Turn,
+    down along the head and, where that is not enough, turned down as well, until it hangs free below the rim; None
+    where it never does}. Pressed into the hat they were flat sticks out of its rim."""
     root, world = chains(bon), bonefile.world_matrices(bon)
     points, of = [], []
     for v in (p['verts'] for m in meshes for p in m['polys']):
@@ -489,30 +516,28 @@ def tails(meshes, hat, head, bon):
         return {}
     points, of = np.concatenate(points), np.concatenate(of)
 
-    def crossing(p):
-        way, r = polar(p, head.centre)
-        inner = hat.inner[nearest(way)]
-        return np.isfinite(inner) & (r > inner - INSIDE)
-    out = {}
-    for k in np.unique(of[of >= 0]):
-        p = points[of == k]
-        cross = crossing(p)
-        if not cross.any() or under(p[cross], hat, head)[1].max() < TAIL:
-            continue
-        start = world[k][:3, 3]
+    def places(start):
         way, r = polar(start[None], head.centre)
         over = r[0] - sample(head.skull, way)[0]
-        out[int(k)] = None
         for down in np.arange(10.0, 170.0, 10.0):
             goal = start - (0, down, 0)
             way, r = polar(goal[None], head.centre)
             skull = sample(head.skull, way)[0]
             if not np.isfinite(skull):
-                break
-            goal = head.centre + way[0] * (skull + (over if np.isfinite(over) else 5.0))
-            if crossing(p + goal - start).mean() <= CLEARS:
-                out[int(k)] = goal - start
-                break
+                return
+            yield head.centre + way[0] * (skull + (over if np.isfinite(over) else 5.0))
+    out = {}
+    for k in np.unique(of[of >= 0]):
+        p = points[of == k]
+        cross = crossing(p, hat, head)
+        if not cross.any() or under(p[cross], hat, head)[1].max() < TAIL:
+            continue
+        start = world[k][:3, 3]
+        level = (start - head.centre) * (1, 0, 1)
+        level = level / max(np.linalg.norm(level), 1e-6)
+        out[int(k)] = next((turn for angle in TURNS for turn in
+                            (Turn(turned_down(np.radians(angle), level), start, goal) for goal in places(start))
+                            if crossing(turn(p), hat, head).mean() <= CLEARS), None)
     return out
 
 
@@ -520,7 +545,7 @@ def under_hat(meshes, hat, head, bone, bon):
     """The fighter's own hair `meshes` (changed in place) under a hat: tails that stand out where the hat is go below
     its rim whole; every other point goes inside the hat or stays (under). What is moved into the hat hangs on the head
     bone (index `bone`) and no longer on its spring bones: they would swing it through the hat. Triangles HIDDEN inside
-    the rim are left out, and a tail with no room below it. -> (meshes, {root bone: how far its chain goes})."""
+    the rim are left out, and a tail with no room below it. -> (meshes, {root bone: its chain's Turn})."""
     moved = tails(meshes, hat, head, bon)
     root = chains(bon)
     kept = []
@@ -533,15 +558,21 @@ def under_hat(meshes, hat, head, bone, bon):
             if 'bones' in v.dtype.names and moved:
                 w = v['w'].astype(np.float64)
                 k = root[np.minimum(v['bones'].astype(np.int64), len(root) - 1)]
-                for bone_, way in moved.items():
+                was = p
+                for bone_, turn in moved.items():
                     share = (w * (k == bone_)).sum(1)
                     tail = np.maximum(tail, share)
-                    if way is None:
+                    if turn is None:
                         gone |= share > 0.5
-                    else:
-                        p = p + share[:, None] * way
+                        continue
+                    p = p + share[:, None] * (turn(was) - was)
+                    for name in ('nrm', 'tan', 'bitan'):
+                        if name in v.dtype.names:
+                            n = v[name][:, :3].astype(np.float64)
+                            v[name][:, :3] = n + share[:, None] * (n @ turn.turn.T - n)
             to, far = under(p, hat, head)
-            whole = np.clip(tail * 2 - 0.5, 0, 1)                   # (a tail's own points are not pressed as well)
+            # (a tail's own points are not pressed as well, but for the single hairs that stick out of the hat)
+            whole = np.where(crossing(p, hat, head, STRAY), 0.0, np.clip(tail * 2 - 0.5, 0, 1))
             v['pos'] = p * whole[:, None] + to * (1 - whole)[:, None]
             at = nearest(polar(p, head.centre)[0])
             f = np.maximum(np.clip(far / HELD, 0, 1), np.where(hat.covered[at], 1.0, 0.0)) * (1 - whole)
@@ -552,7 +583,7 @@ def under_hat(meshes, hat, head, bone, bon):
                 polys.append(_cut(poly, t))
         if polys:
             kept.append(dict(mesh, polys=polys))
-    return kept, {k: way for k, way in moved.items() if way is not None}
+    return kept, {k: turn for k, turn in moved.items() if turn is not None}
 
 
 def _least(values, way, count=4):
@@ -1214,9 +1245,12 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
         attrs, skeleton = shared[key]
         if moved:                       # (a tail below a hat: its chain hangs from there)
             skeleton = copy.deepcopy(skeleton)
-            for k, way in moved.items():
-                parent = bonefile.world_matrices(skeleton)[skeleton['parent'][k]]
-                skeleton['t'][k] = skeleton['t'][k] + np.linalg.solve(parent[:3, :3], way)
+            for k, turn in moved.items():
+                assert _short(skeleton['names'][k]) == _short(bon['names'][k]), 'the part\'s skeleton numbers its own'
+                world = bonefile.world_matrices(skeleton)
+                parent = world[skeleton['parent'][k]]
+                skeleton['t'][k] = np.linalg.solve(parent[:3, :3], turn(world[k][None, :3, 3])[0] - parent[:3, 3])
+                skeleton['r'][k] = bonefile.euler_xyz_from_matrix(parent[:3, :3].T @ turn.turn @ world[k][:3, :3])
             attrs = [parts.add('bi', bonefile.write(skeleton)) if kv[0] == 'bi' else kv for kv in attrs]
         count = len(skeleton['names'])
         for mesh in meshes:
