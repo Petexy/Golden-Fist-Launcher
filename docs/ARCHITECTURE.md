@@ -3600,12 +3600,7 @@ short chains on the forearms modelled along them, draped to hang straight
 down in the T-pose stood out sideways as torn flaps from the lowered arms
 and left the forearms bare in a fight; a definition can keep the chains
 of the arm joints it names as modelled (`CLOTH_SLEEVES`: Katarina's
-forearms). CUSTOMIZE fills a new
-record with the colours of the fighter it lends its lists from (Lars,
-Jun), whose registers an added fighter's own colours also use, so while
-a record is applied to an added fighter a colour equal to that fighter's
-default for a register the added fighter has a colour of its own for is
-taken as the default (its own palette row; roster.cpp, `sub_065D2B0C`).
+forearms).
 A definition's one option is `WARDROBE = False`: no wardrobe, and so no
 shop list, for that fighter (no definition sets it now). The rules leave out the rest by themselves: a fighter not
 of the donor's size (a joint more than 200 mm from the donor's: Gigas,
@@ -3750,6 +3745,25 @@ title's own fighters too: a garment went white or black as its hue was
 turned): it keeps the copy, marks the colour numbers of the added fighters'
 palette rows as they are read (`sub_06839C28`) and answers a marked number
 from the copy where the title turns a number into a colour (`sub_06321C7C`).
+
+**Its colours in CUSTOMIZE.** A colour register's number says what it
+colours: 31-35 the head, 51-65 the upper body, 66-80 the lower. A garment of
+the shop is coloured through its slot's registers and a slot's record sets
+them, so once the outfit is in its pieces the importer numbers the fighter's
+own colours by piece, the one on the most surface first
+(`convert/colour_places.py`); what stays in the body (head, wings, weapons)
+gets numbers no row of the title's shop list sets. Numbered from 51 in the
+order the materials came, as they were, a top of the shop coloured the
+fighter's own trousers, and "Default Bottom" had no colour to change. Which
+swatches the "Default" items show is a table in the program by select id
+(`0x10862FB0`, read by an item's constructor, `sub_02627B84`): the port lends
+it the fighter's own colours while the mode makes the fighter's lists, each as
+the nearest the picker has, at most the seven an item has room for
+(`title/customize_colours.h`). The mode writes an item's colours into the
+record, so while a record is applied to an added fighter one of those at its
+register is taken as the default, the fighter's own colour and not the one
+near it (`sub_065D2B0C`); so is the default of the fighter the lists are of
+(Lars, Jun), which slots saved by older versions hold.
 
 **Its clothes.** The title has no second texture for player 2: a colourable
 material mixes two colours of the select screen's grid into the cloth,

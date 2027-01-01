@@ -9,6 +9,7 @@
 #include "title/noctis_assault.h"
 #include "title/noctis_hitbox.h"
 #include "title/summon_fade.h"
+#include "title/customize_colours.h"
 #include "title/customize_grid.h"
 #include "title/customize_pictures.h"
 #include "title/customize_store.h"
@@ -322,6 +323,8 @@ struct Added {
     uint32_t item_pictures = 0;     // that fighter's item pictures with its own pieces' in them (their entry's
                                     // key; 0: the pack has none)
     uint32_t panels = 0;            // its character panels (title/customize_pictures.h)
+    std::map<uint32_t, uint32_t> own_colours; // what stands for its own colours in CUSTOMIZE mode, by register
+                                    // (title/customize_colours.h; made when first asked for: own_colours_of)
 };
 std::vector<Added> g_added;
 std::map<uint32_t, int> g_outfit_ids;
@@ -1185,6 +1188,7 @@ constexpr uint32_t kColourGrid = 0x05ADD6D5;
 constexpr size_t kColourGridSize = 32 * 64 * 3 * 3 * 4;
 constexpr uint32_t kAddedColour = 0x7E000000; // the mark (the title's numbers end at 0x4FFF)
 std::vector<uint8_t> g_added_colours;         // the importer's copy of the grid
+std::vector<uint8_t> g_title_colours;         // the title's own (CUSTOMIZE mode's colours: customize_colours.h)
 
 bool added_colour(uint32_t number) { return (number & 0xFF000000) == kAddedColour && !g_added_colours.empty(); }
 
@@ -1247,6 +1251,10 @@ std::set<std::string> add_shared(const fs::path& directory) {
         if (*key == kColourGrid) { // (see kColourGrid: kept here, the title keeps its own)
             const auto contents = read_file(item.path());
             if (contents && contents->size() == kColourGridSize) g_added_colours = *contents;
+            if (const auto it = located.find(*key); it != located.end()) {
+                if (auto own = read_title_contents(it->second.archive, *key); own && own->size() == kColourGridSize)
+                    g_title_colours = std::move(*own);
+            }
             continue;
         }
         if (!add_title_copy(located, name, *key, item.path(), entries, raw)) {
@@ -4630,15 +4638,32 @@ uint32_t g_shop_copy = 0, g_shop_room = 0; // the subject's shop list in guest m
 // of group g, entry e (at record + (g == 0 ? 636 : 576 + 60 * (g == 1 ? 0 : g)) + 12 e + 4); a colour of 0 or
 // 255 is "the default": the palette row of the model's select id for that register (sub_0683A59C(the palette
 // manager, id, register); an added fighter's rows hold its own colours, kColourGrid). CUSTOMIZE fills a fresh
-// record with explicit colours, those of the fighter it has the lists of (shop_fighter, the wardrobe's source:
-// Lars, Jun), and a slot saved there keeps them. The importer numbers an added fighter's own registers from 51,
-// as the title numbers its garments', so the source's default for such a register painted the fighter's own
-// outfit (Noctis red, Reina's purple jacket black). While a record is applied to an added fighter's model, a
-// colour equal to the source's default for a register the fighter has a colour of its own for counts as the
-// default: the fighter's own row. Colours the player chose (any other number) stay. (The title copies the record
-// as applied for slots 0..3, 0x107D00C8: that copy keeps the defaults as 0.)
+// record with explicit colours, those its lists have for the pieces of the usual outfit, and a slot saved there keeps
+// them. The title has such colours for its own fighters, by the id the lists are under (shop_fighter, the wardrobe's
+// source: Lars, Jun): an added fighter's pieces showed that fighter's swatches, and its record's colours painted the
+// fighter's own outfit (Noctis red, Reina's purple jacket black). So the lists get the fighter's own colours
+// (sub_02627B84 below; each the nearest the mode knows: title/customize_colours.h), and while a record is applied to
+// an added fighter's model, one of those at its register counts as the default: the fighter's own row. So does the
+// source's default, which the slots saved before have. Colours the player chose (any other number) stay. (The title
+// copies the record as applied for slots 0..3, 0x107D00C8: that copy keeps the defaults as 0.)
 constexpr uint32_t kPaletteManager = 0x10872798, kLoaderSlotBytes = 3264, kLoaderSlotId = 56;
 PPC_FUNC(sub_0683A59C); // palette row (manager r3, select id r4, register r5) -> colour number, 0: none
+
+// What stands for added fighter k's own colours in the mode, by register. (Player 1's: the mode shows those.)
+const std::map<uint32_t, uint32_t>& own_colours_of(PPCContext& ctx, uint8_t* base, int k) {
+    Added& added = g_added[k];
+    if (!added.own_colours.empty() || g_title_colours.empty()) return added.own_colours;
+    const PPCContext saved = ctx;
+    for (uint32_t reg = 26; reg < 26 + 5 * 14; ++reg) {
+        const uint32_t number = guest_call(ctx, base, sub_0683A59C, {kPaletteManager, added.id, reg});
+        if (!added_colour(number)) continue;
+        added.own_colours[reg] = customize_colours::nearest_number(
+            g_title_colours.data(), customize_colours::cell_colour(g_added_colours.data(), number & 0x7FF));
+    }
+    ctx = saved;
+    return added.own_colours;
+}
+
 PPC_FUNC(sub_065D2B0C_orig);
 PPC_FUNC(sub_065D2B0C) {
     const uint32_t slot = ctx.r[4], record = ctx.r[5];
@@ -4648,6 +4673,7 @@ PPC_FUNC(sub_065D2B0C) {
         return;
     }
     std::vector<std::pair<uint32_t, uint32_t>> put_back; // (address, colour) of the record's colours taken out
+    const auto& standing = own_colours_of(ctx, base, k);
     for (uint32_t g = 0; g < 14; ++g) { // (the title's 14 groups)
         const uint32_t group = record + (g == 0 ? 636 : 576 + 60 * (g == 1 ? 0 : g));
         for (uint32_t e = 0; e < 5; ++e) {
@@ -4657,12 +4683,14 @@ PPC_FUNC(sub_065D2B0C) {
             const uint32_t source = guest_call(ctx, base, sub_0683A59C, {kPaletteManager, g_added[k].shop_fighter, reg});
             const uint32_t own = guest_call(ctx, base, sub_0683A59C, {kPaletteManager, g_added[k].id, reg});
             ctx = saved;
-            if (own != 0 && colour == source) put_back.emplace_back(at, colour);
+            const auto it = standing.find(reg);
+            if (own != 0 && (colour == source || (it != standing.end() && colour == it->second)))
+                put_back.emplace_back(at, colour);
         }
     }
     for (const auto& [at, colour] : put_back) store(at, 0);
     if (traces().roster && !put_back.empty())
-        std::fprintf(stderr, "ttt2: colours: %s wears its own colours for %zu registers its record left at %u's\n",
+        std::fprintf(stderr, "ttt2: colours: %s wears its own colours for %zu registers its record left at its own or %u's\n",
                      g_added[k].code.c_str(), put_back.size(), g_added[k].shop_fighter);
     sub_065D2B0C_orig(ctx, base);
     for (const auto& [at, colour] : put_back) store(at, colour);
@@ -4690,6 +4718,15 @@ PPC_FUNC(sub_02A86B80) {
     sub_02A86B80_orig(ctx, base);
 }
 
+// The mode is left (the manager's "running" byte, +12, is cleared on the way out and in the main menu). The title makes
+// items by the same constructor (sub_02627B84 below) for a fight's record of the fighter the lists were lent from: that
+// one is the title's own fighter again.
+PPC_FUNC(sub_0242FF84_orig);
+PPC_FUNC(sub_0242FF84) {
+    g_custom_subject = -1;
+    sub_0242FF84_orig(ctx, base);
+}
+
 PPC_FUNC(sub_02A8F5DC_orig);
 PPC_FUNC(sub_02A8F5DC) {
     if (const int k = slot_of_id(ctx.r[4]); k >= 0) {
@@ -4714,6 +4751,26 @@ PPC_FUNC(sub_026466F0) {
                          g_added[g_custom_subject].code.c_str(), shop.size());
     }
     sub_026466F0_orig(ctx, base);
+}
+
+// An item of the lists (r4: the fighter they are of) with its colours: those of the usual outfit's pieces are in a
+// table of the program by that fighter (title/customize_colours.h), which has the added fighter's in their place
+// while the item is made.
+constexpr uint32_t kDefaultColours = 0x10862FB0;
+PPC_FUNC(sub_02627B84_orig);
+PPC_FUNC(sub_02627B84) {
+    const Added* subject = g_custom_subject >= 0 ? &g_added[g_custom_subject] : nullptr;
+    if (!subject || ctx.r[4] != subject->shop_fighter || own_colours_of(ctx, base, g_custom_subject).empty()) {
+        sub_02627B84_orig(ctx, base);
+        return;
+    }
+    uint8_t* table = guest_pointer(kDefaultColours);
+    const std::vector<uint8_t> theirs(table, table + customize_colours::kTableRows * customize_colours::kRowBytes);
+    const auto lent = customize_colours::with_defaults(theirs, static_cast<uint8_t>(subject->shop_fighter),
+                                                       subject->own_colours);
+    std::memcpy(table, lent.data(), lent.size());
+    sub_02627B84_orig(ctx, base);
+    std::memcpy(table, theirs.data(), theirs.size());
 }
 
 // The item pictures of the list object r3 (+0: the id sub_02A86B80 gave it, the shop list's fighter's): the

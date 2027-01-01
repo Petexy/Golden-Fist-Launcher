@@ -19,9 +19,9 @@ import types
 
 from . import InputError, improved, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
-from .convert import art, chains, cloth, effects as fx, face, farlines, gauge, idmaps, itemdb, model, move_overrides, movelist, \
-    movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, shots, snakes8, sounds, subtitles, \
-    summons8, tagsystem, talk, tiger, voice, wardrobe, weapons
+from .convert import art, chains, cloth, colour_places, effects as fx, face, farlines, gauge, idmaps, itemdb, model, \
+    move_overrides, movelist, movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, shots, snakes8, \
+    sounds, subtitles, summons8, tagsystem, talk, tiger, voice, wardrobe, weapons
 from .tekken7 import tkmvst
 from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
@@ -620,6 +620,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         phases('wardrobe')
         step('wardrobe: the Customize outfits of Tekken Tag Tournament 2 fitted to %s' % d.NAME)
         contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
+    contents.update(colour_places.by_piece(contents, d.CODE, outfit_codes, log=lambda s: log('         ' + s)))
     if wardrobe.SHOP_FILE in contents:                      # (CUSTOMIZE mode can be entered with it; what is worn is
         phases('customize')                                 # drawn as it is by now: after all that changes it)
         step('CUSTOMIZE mode: %s\'s panels and the pictures of what it wears' % d.NAME)

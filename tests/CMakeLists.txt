@@ -652,6 +652,13 @@ target_compile_features(customize_pictures_test PRIVATE cxx_std_20)
 target_compile_options(customize_pictures_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME customize_pictures_test COMMAND customize_pictures_test)
 
+# CUSTOMIZE mode's colours of an added fighter's own outfit (title/customize_colours.h); a made-up grid and table.
+add_executable(customize_colours_test customize_colours_test.cpp)
+target_include_directories(customize_colours_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(customize_colours_test PRIVATE cxx_std_20)
+target_compile_options(customize_colours_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME customize_colours_test COMMAND customize_colours_test)
+
 add_executable(win_pose_test win_pose_test.cpp)
 target_include_directories(win_pose_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
 target_compile_features(win_pose_test PRIVATE cxx_std_20)
