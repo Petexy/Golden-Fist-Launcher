@@ -3137,16 +3137,18 @@ normal, tangents and a per-vertex state its skinning shader carries from
 frame to frame), and in a match's first frame those of all four fighters,
 which is the only time a tag partner's state is set up; a partner that does
 not fit there draws black from its tag-in on. The buffers are sized for the
-title's fighters (20,000-34,000 vertices, 7 MiB each), so the port triples
-them (`sub_08977AE8`'s configuration; four times as large with Improved
-fighters, below), and the importer keeps an added fighter
+title's fighters (20,000-34,000 vertices, 7 MiB each), so the port makes them
+four times as large (`sub_08977AE8`'s configuration; five times with Improved
+fighters, below), which also holds what a player puts on all four, up to
+25,000 vertices each; the log says when a frame has no room for more
+(`sub_089780D8`). The importer keeps an added fighter
 under 42,000 vertices (leaving out added 2P colour layers if it must;
 Noctis, whose model holds all his summoned weapons and his trousers, is
 decimated from 89,000 to about 49,000: every vertex is skinned and drawn
 every frame, shown or not, and at full size he took three times another
 added fighter's GPU time). The stage, the models, their textures and those
-buffers (84 MiB of it) share one heap of the title's,
-`nuGraphicsAllocator/Mem2`, 384 MiB (544 with added fighters, below), and what
+buffers (112 MiB of it) share one heap of the title's,
+`nuGraphicsAllocator/Mem2`, 384 MiB (584 with added fighters, below), and what
 does not fit there is silently not drawn. The importer sizes a cloth's textures by its surface (0.8 texels
 a mm like the title's own, `convert/sizes.py`; one that shows half or less of
 a picture it shares with others gets that part alone) and halves those with the
@@ -3154,7 +3156,7 @@ most bytes for their surface until a fight loads 9 MiB a fighter at most, a
 texture both halves of a costume draw counted twice (`convert/model.py`
 `TEXTURE_BUDGET`): in 384 MiB the fullest stage (Dusk after the Rain) had
 10 MiB left with four such fighters at the end of its loading, and Germany
-lost its houses with 20 MiB a fighter; in 544 at least 144 MiB stay free. The
+lost its houses with 20 MiB a fighter; in 544 at least 144 MiB stayed free. The
 effect files and effect models a match copies in (the common ones, the
 stage's and each fighter's) share the resource manager's 20 MiB pool
 (`sub_08A7ED8C`'s size) with textures that are loading and much else, and
@@ -3181,12 +3183,12 @@ donor's reaction moves at the donor's numbers).
 vertex buffer of the title, and the buffers its fighters are skinned into,
 lie in one heap of 384 MiB ("nuGraphicsAllocator/Mem2"), which the graphics
 library's start (`sub_087F1D74`) asks of the default heap. What finds no
-room there is left out without a word, and the log says nothing: only the
-picture and the heap's free bytes tell. A match loads four fighters, a solo
+room there is left out without a word from the title; the log says it
+(`sub_089ED224` giving 0 for this heap), and when MEM2 itself is full. A match loads four fighters, a solo
 match its two twice, so Clive alone against Clive alone (four bodies and
 four times his effects' textures) stood on Dusk after the Rain with only its
 lanterns, in Barcelona without a floor, and on the Riverside Promenade
-without player 2. With added fighters the heap is therefore made 544 MiB
+without player 2. With added fighters the heap is therefore made 584 MiB
 large: between the request and the heap's making (`sub_08982284`, r4: +8 the
 block, +12 its size) the block is given back and the larger one taken. The
 room comes out of MEM2 itself. The default heap has 1013 of its 1024 MiB;
@@ -3195,7 +3197,9 @@ with its effect room), after it 238 at its fullest, a match of the four
 heaviest while it loads, so 290 MiB were never asked for. Nothing else has
 to know: the GPU imports all of MEM2, addresses stay below 0x50000000, a
 phone's memory for it is one block already, and all of it is resident in
-either case. 320 MiB stay for the rest of the title; where the effects' room
+either case. Four fighters with more on than CUSTOMIZE allows (about 500 swinging
+bones each, 302,000 vertices in a match's first frame) leave 115 MiB of it
+and 72 of MEM2. 320 MiB stay for the rest of the title; where the effects' room
 has taken more of MEM2 the heap grows by less, and the log says so when that
 is too little. Without added fighters the title's request stays as it was.
 
@@ -3356,10 +3360,11 @@ beside 53 on average, 190 beside 186 for Kazumi with all her outfits.
 **What Improved fighters take of the graphics memory.** They have up to 24 MiB
 of textures and 80,000 vertices each, where Standard's have 9 MiB: with the
 title's own 384 MiB the Historic Town Square stood without its houses. The
-544 MiB every added fighter's run has (`title/graphics_room.*`, above) hold
-them: 68 MiB left at the least (Clive alone against Clive alone in
+heap every added fighter's run has (`title/graphics_room.*`, above) holds
+them: of 544 MiB 68 were left at the least (Clive alone against Clive alone in
 Barcelona), 74 with the four heaviest on every one of the 34 stages, ray
-traced or not, the same after twelve matches of one session. Of MEM2 the rest
+traced or not, the same after twelve matches of one session; of today's 584
+12 more, the larger skinning buffers taken off. Of MEM2 the rest
 of the title then needs 281 MiB (a texture file is there twice while it
 loads, as it is packed and unpacked). Only the buffers the fighters are
 skinned into are larger for them than for Standard's, from the same choice
