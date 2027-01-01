@@ -3685,8 +3685,9 @@ entered in CUSTOMIZE: the cursor passes its cell and the importer draws its
 face grey in that grid (in `shared/`, which every import makes again). The
 pack also gets `wardrobe.txt`, one line per shop row with the row's record
 text (its items by equip slot and its default colours), for the developer's
-tools below; the game does not read it. All of this is in `pack.REVISION` 9:
-every pack made before is offered for an update.
+tools below; the game does not read it. The garments came with
+`pack.REVISION` 9, everything else that is worn with 16: every pack made before
+is offered for an update.
 
 **Its worn items.** Every pack's item database, a giant's too, keeps the
 donor's items that need only the title's common packs, under the donor's
@@ -3888,15 +3889,19 @@ row, past the grey ones), an item bought, worn, coloured and saved, the slot
 in the fights' costume chooser with its picture, a fight in it, and the
 donor's own save file unchanged; for the importer a garment upper alone and
 a garment lower alone on the fighter's own other half, not only whole sets.
-Known flaws: item pictures, names and prices are the donor's, and the
-fighter's own pieces carry the title's generic names; a slot is worn on the
+Known flaws: names and prices are the donor's, and the fighter's own pieces
+carry the title's generic names; a slot is worn on the
 fighter's first body whichever outfit it was made on; with the new top row
 the grid's outermost columns touch the screen's edges; a man without bare
 skin to measure keeps Lars's build under a garment (Victor, Clive); only the
-waist of a Tekken 8 body is followed, not its chest; hair painted on a
-fighter's scalp shows at the temples and the forehead under Zelda's hair
-(Kazumi, Eliza, Reina, Miary Zo, Katarina), and headgear that is a part of
-the head (Kunimitsu's mask, Eliza's horns) shows through it; a fighter's summoned things were not looked at beside every garment.
+waist of a Tekken 8 body is followed, not its chest; headgear that is a part of
+the head or face goes through hats and tiaras (Eliza's horns; Kunimitsu's mask
+stays under ears and tiaras); under a hat the start of a high side tail shows
+its inner side below the rim (Lucky Chloe); in a high kick trousers of the shop
+can show through a long coat of the fighter's own (Leroy, Claudio), and a belt's
+hanging ends through its front; large flat things stand off or sink into bodies
+with horns and spikes (Azazel) and Gon's round one; only cloth whose colour
+differs between player 1 and 2 in the source game can be recoloured.
 
 **Its colours and the colour grid.** The title's costume colours are cells
 of one grid (entry `05ADD6D5`, 32 x 64 cells), and CUSTOMIZE's colour picker
