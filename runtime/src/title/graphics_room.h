@@ -18,8 +18,8 @@
 // is read, as it is packed and unpacked.
 //
 // What a player puts on a fighter in CUSTOMIZE comes on top: up to 25,000 vertices and 20 MiB of textures with a thing in
-// every slot. Four Standard fighters with more on than CUSTOMIZE lets them (Reina twice, Miary Zo, Clive) leave 115 MiB
-// of the heap and 72 of MEM2 free.
+// every slot. Four Standard fighters with more on than CUSTOMIZE lets them (two suits at once, two heads of hair) leave
+// 115 MiB of the heap and 72 of MEM2 free, four Improved ones 25 and 59.
 #include <algorithm>
 #include <cstdint>
 
@@ -44,7 +44,7 @@ constexpr uint32_t heap(uint32_t room) {
 // Times the title's 28 MiB for the four buffers the fighters are skinned into (title/roster.cpp, "skinning room"). One
 // buffer holds all four fighters of a match in its first frame, 80 bytes a vertex: 28 MiB are 367,000 vertices
 // (Standard's heaviest four: 249,000 as they come, 302,000 seen with very much on), 35 MiB 459,000 (four Improved ones
-// of 80,000 with 25,000 on each: 420,000).
+// of 80,000 with 25,000 on each: 420,000; 349,000 seen).
 constexpr uint32_t skinning(bool improved) { return improved ? 5 : 4; }
 
 // Whether this run draws Improved fighters (title/fighter_detail.h: the player's choice at the start, for as long as the

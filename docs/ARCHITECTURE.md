@@ -3200,7 +3200,7 @@ to know: the GPU imports all of MEM2, addresses stay below 0x50000000, a
 phone's memory for it is one block already, and all of it is resident in
 either case. Four fighters with more on than CUSTOMIZE allows (about 500 swinging
 bones each, 302,000 vertices in a match's first frame) leave 115 MiB of it
-and 72 of MEM2. 320 MiB stay for the rest of the title; where the effects' room
+and 72 of MEM2, four Improved ones (349,000 vertices) 25 and 59. 320 MiB stay for the rest of the title; where the effects' room
 has taken more of MEM2 the heap grows by less, and the log says so when that
 is too little. Without added fighters the title's request stays as it was.
 
@@ -3599,7 +3599,7 @@ block of the resource pool, for (n + 4) & 0xFC bones; past 251 the block is
 given back and one for all of them made, a bone's room in it that of the bone
 with the most ties and capsules instead of what all its spring files hold
 together: 90 to 170 KB where the title's rule would take 1 to 3.4 MB). Seen:
-a match of four with 523, 467, 415 and 380 of them. The importer still keeps
+a match of four with 523, 520, 497 and 490 of them. The importer still keeps
 the fighter's own body and a shop row's garments under 400
 (`wardrobe.WORN_EXTRA`), which leaves about 120 for the hair, hat and
 ornaments worn on top: a body that would go over keeps its outfit whole as
