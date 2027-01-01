@@ -102,7 +102,7 @@ REVISION = 15                   # what packs made before lack, for every fighter
                                 # cane, the opponent's move by its own id; the Tag Assault's incoming partner
                                 # attacks with its own d/f+1, a string's continued bound move can Tag Assault;
                                 # 8: a group cancel row counts its own group's rows, not the source's;
-                                # 9: the item database keeps worn items of the common packs: itemdb.ITEMS;
+                                # 9: the item database keeps worn items of the common packs: itemdb.kept;
                                 # the game's wardrobe fitted to the human-sized fighters, their shop list for
                                 # CUSTOMIZE mode: convert/wardrobe.py; Tekken 7's skin as dark as its materials say;
                                 # 10: the donor's intro and win poses show the fighter's own subtitles, not the
