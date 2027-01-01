@@ -1,4 +1,6 @@
 """The game's hats and hairstyles on an added fighter's head (convert/headwear.py): made-up heads, hair and pictures."""
+import ast
+import inspect
 import unittest
 from unittest import mock
 
@@ -374,6 +376,15 @@ class Bodies_of_one_head(unittest.TestCase):
         self.assertNotEqual(one, H._same_head([shape('x_har', points * 1.01, tris, bone=2)], plain,
                                               {5: dict(mips=[b'hair'])}))
         self.assertNotEqual(one, H._same_head([shape('x_har', points, tris, bone=2)], plain, {5: dict(mips=[b'red'])}))
+
+    def test_a_head_is_kept_under_the_name_it_is_looked_up_by(self):
+        """(A loop in between gave the name another meaning: every outfit's hats were fitted anew, 18 s each.)"""
+        build = ast.parse(inspect.getsource(H.build)).body[0]
+        names = {n.slice.id for n in ast.walk(build) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name)
+                 and n.value.id == 'earlier' and isinstance(n.slice, ast.Name)}
+        self.assertEqual(len(names), 1)
+        given = [n for n in ast.walk(build) if isinstance(n, ast.Name) and n.id in names and isinstance(n.ctx, ast.Store)]
+        self.assertEqual(len(given), 1)
 
     def test_another_hair_does_not_overwrite_the_first_bodys_parts(self):
         taken = {}

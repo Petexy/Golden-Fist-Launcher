@@ -1205,9 +1205,9 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
     nut = nutfile.read(files['.nut'])
     textures = {t['gidx']: t for t in nut['textures']}
     tied = headdress(body, code, second, {_short(m['name']) for m in [face] + hair + things + carried})
-    key = _same_head([face] + hair + things + carried + tied, bon, textures)
-    if earlier is not None and key in earlier:
-        instances, offsets, bare, colour = earlier[key]
+    this_head = _same_head([face] + hair + things + carried + tied, bon, textures)
+    if earlier is not None and this_head in earlier:
+        instances, offsets, bare, colour = earlier[this_head]
         return dict({'.xml': _with_items(files['.xml'], instances, offsets, bare, [_short(m['name']) for m in hair])},
                     **colour)
     model_pack, texture_pack, bone_pack, own_bone_pack, spring_pack = \
@@ -1410,14 +1410,14 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
             section['children'] = fits + extra + kept
             hides(inst, hidden)
         else:
-            key = tuple(sorted(was_hair))
-            if key not in surfaces:
-                worn = [mesh for n in key
+            donors = tuple(sorted(was_hair))
+            if donors not in surfaces:
+                worn = [mesh for n in donors
                         for mesh in nudfile.read(archives.read(member_key(model_pack, abs(n))))['meshes']]
                 for mesh in worn:
                     mesh['polys'] = [p for p in mesh['polys'] if not is_item_of(p, hair_textures)]
-                surfaces[key] = surface(first, worn)
-            first_surface, fits = surfaces[key], []
+                surfaces[donors] = surface(first, worn)
+            first_surface, fits = surfaces[donors], []
             if mine:                    # (made for the donor's head and hair: goes out as far as this hair reaches)
                 landing = Landing(move(first.centre + SPHERE * first_surface[:, None]), second_surface, second.centre,
                                   0.2, 0.5, lambda way: way[:, 1] > -0.3)
@@ -1441,7 +1441,7 @@ def build(archives, code, source_code, files, own_first=PRESSED_FIRST, scalp_id=
     if len(colours) and own is not None:
         out['hair_colour'] = shop_colour(own, colours)
     if earlier is not None:
-        earlier[key] = instances, offsets, painted, {k: v for k, v in out.items() if k == 'hair_colour'}
+        earlier[this_head] = instances, offsets, painted, {k: v for k, v in out.items() if k == 'hair_colour'}
     log('headwear: %d items for the head (skull met within %.1f mm; %s; %d parts, %.1f MB)' % (
         len(instances), move.error(), 'its painted scalp made bare under the hairstyles' if scalp else 'a bare scalp',
         len(parts.files), sum(map(len, parts.files.values())) / 2 ** 20) +
