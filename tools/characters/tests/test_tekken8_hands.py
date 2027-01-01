@@ -1,6 +1,7 @@
 """A Tekken 8 fighter's own hands: TTT2's hand animation format (ttt2/motion.py), the clips' conversion
 (tekken8/anim.py HandFrames), the moves' rows (convert/moveset.py), the dark metal of a weapon (tekken8/bake.py).
 Made-up numbers only."""
+import collections
 import struct
 import types
 import unittest
@@ -239,7 +240,7 @@ class HandRowsTest(unittest.TestCase):
 
     def test_hand_shapes_from_the_stance(self):
         c = moveset.Converter.__new__(moveset.Converter)
-        c.d = types.SimpleNamespace(tables={'moves': []})
+        c.d = types.SimpleNamespace(tables={'moves': [], 'cancels': [], 'group_cancels': []})
         c.T = {'moves': []}
         c.posed_hands = {}
         c.hand8_shapes = {}
@@ -254,6 +255,28 @@ class HandRowsTest(unittest.TestCase):
         for frame in moveset.HAND_SHAPES_OPEN:                                  # (closed, not the donor's open hand)
             self.assertEqual(c.hand8_shapes[frame], [6] * 45)
         self.assertNotIn(0, c.hand8_shapes)
+
+    def test_worn_items_keep_their_hands(self):
+        """A donor move that only a worn item starts keeps its hand rows, whatever Tekken 8 has by its name."""
+        c = moveset.Converter.__new__(moveset.Converter)
+        c.needs_item = lambda x: x['worn']
+        c.d = types.SimpleNamespace(tables={
+            'moves': [{}, {}, {}], 'group_cancels': [dict(direction=0x100, move_id=0, worn=True)],
+            'cancels': [dict(direction=0x100, move_id=1, worn=False), dict(direction=0, move_id=2, worn=False),
+                        dict(direction=0, move_id=2, worn=True)]}, move_name=['hammer', 'jab', 'both'].__getitem__)
+        self.assertEqual(c.worn_item_moves(), {0})
+        c.T = {'moves': [dict(extraprops=0) for _ in range(3)],
+               'extra_move_properties': [dict(frame=1, id=0x82d7, value=5), dict(frame=0, id=0, value=0)]}
+        c.posed_hands, c.hand8_shapes, c.prefix, c.stats = {}, {}, 'Abc', collections.Counter()
+        c.kn = {'hammer': 0, 'jab': 0, 'both': 0}
+        c.k = types.SimpleNamespace(tables={'moves': [dict(extraprops=0)]})
+        c.xp_rows = lambda start: []
+        c.hands8 = types.SimpleNamespace()
+        c.hands8_generic()
+        self.assertEqual(c.T['moves'][0]['extraprops'], 0)                      # (the hammer: still gripped)
+        for i in (1, 2):
+            at = c.T['moves'][i]['extraprops']
+            self.assertEqual(c.T['extra_move_properties'][at:], [dict(frame=0, id=0, value=0)])
 
     def test_numbers_after_the_donors(self):
         c = moveset.Converter.__new__(moveset.Converter)

@@ -894,7 +894,9 @@ HAND_OWN = 0x4000
 # its own: 0x8610 left and 0x8611 right name a hand clip, until a move gives that hand another, also on the generic
 # moves it shares with the donor (hands8_generic); the hand shapes a hand goes back to take its stance's first frame,
 # so the donor's open hand never shows and a move's return to the stance meets the stance's clip (TTT2's own moves,
-# which Tekken 8 does not have, keep theirs).
+# which Tekken 8 does not have, keep theirs; so do the moves only a worn item starts, worn_item_moves: Tekken 8 has
+# left-overs named as the hammer's, the naginata's and the shotgun's, two of them without any hand property, and the
+# donor's animation then held its weapon with the stance's hands).
 HANDS8 = {0x8610: 0x82db, 0x8611: 0x82dc}
 HAND_ROWS = frozenset((0x82d6, 0x82d7, 0x82d9, 0x82db, 0x82dc))     # (TTT2's, all of them)
 HAND_SHAPE_LEFT, HAND_SHAPE_RIGHT = 1, 2                            # the frames of the hand shapes a hand goes back to
@@ -3484,11 +3486,11 @@ class Converter:
 
     def hands8_generic(self):
         """The donor's moves the fighter has by name, and its intros and win poses (pose_sequence), play Tekken 8's
-        hand properties in place of the donor's; those Tekken 8 does not have keep theirs. The hand shapes a hand goes
-        back to (write) are its stance's first frames."""
+        hand properties in place of the donor's; those Tekken 8 does not have, and those of a worn item
+        (worn_item_moves), keep theirs. The hand shapes a hand goes back to (write) are its stance's first frames."""
         if self.hands8 is None:
             return
-        made = {}
+        made, worn = {}, self.worn_item_moves()
         for i in range(len(self.d.tables['moves'])):
             row = self.T['moves'][i]
             if i in self.posed_hands:
@@ -3496,7 +3498,7 @@ class Converter:
                 rows = self.hands8_hold_rows(t8) if holding else self.hands8_rows(t8)
             else:
                 t8 = self.kn.get(self.d.move_name(i))
-                if t8 is None:
+                if t8 is None or i in worn:
                     continue
                 rows = self.hands8_rows(t8)
             key = (row['extraprops'], tuple(sorted(tuple(sorted(r.items())) for r in rows)))
@@ -4876,6 +4878,14 @@ class Converter:
         """Whether the donor's cancel row x needs an item worn (ITEM_WORN)."""
         return x['direction'] not in (M.LIST_END, M.GROUP, M.GROUP_END) and \
             any(c == ITEM_WORN for c, _ in M.reqs(self.d, x['req']))
+
+    def worn_item_moves(self):
+        """The donor's moves that only rows needing a worn item lead to (needs_item)."""
+        worn, free = set(), set()
+        for x in self.d.tables['cancels'] + self.d.tables['group_cancels']:
+            if x['direction'] not in (M.LIST_END, M.GROUP, M.GROUP_END):
+                (worn if self.needs_item(x) else free).add(x['move_id'])
+        return worn - free
 
     def item_group(self, x):
         """The donor's group row x with a group of its item rows alone (needs_item), or None when it has none."""
