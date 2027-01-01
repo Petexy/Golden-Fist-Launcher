@@ -868,6 +868,9 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=sub))
         step('worn items: glasses and accessories put where his body is')
         contents.update(places.for_pack(archives, d, contents, outfit_codes, log=sub))
+        if wardrobe.SHOP_FILE in contents:                  # (CUSTOMIZE mode can be entered with him)
+            contents.update(art.customize_files(source, archives, rpx, d, wardrobe.listed_under(
+                contents[wardrobe.SHOP_FILE]), contents, log=sub))
         phases('writing')
         target = pack.write(out, d, contents, slot, chr_tones=chr_tones, voice_extra=voice_extra,
                             sound_extra=sound_extra, weapons=weapons.of_skeleton(skel), outfits=outfit_codes,

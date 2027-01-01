@@ -410,6 +410,11 @@ def shop_list(archives, source_code, db):
     return None
 
 
+def listed_under(shop):
+    """The select id of the game's fighter a shop list (shop_list's bytes) is listed under."""
+    return int(_attrs(bxml.parse(shop)[0])['id'])
+
+
 def record_text(rows, defaults=()):
     """The developer switch's text (TTT2_TEST_CUSTOMIZE, after `<code>:`) for wearing the shop rows `rows` (what
     shop_rows returns for them) over `defaults` [(slot, index)] (the default items of the slots they leave)."""

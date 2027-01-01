@@ -3620,12 +3620,7 @@ short chains on the forearms modelled along them, draped to hang straight
 down in the T-pose stood out sideways as torn flaps from the lowered arms
 and left the forearms bare in a fight; a definition can keep the chains
 of the arm joints it names as modelled (`CLOTH_SLEEVES`: Katarina's
-forearms). CUSTOMIZE fills a new
-record with the colours of the fighter it lends its lists from (Lars,
-Jun), whose registers an added fighter's own colours also use, so while
-a record is applied to an added fighter a colour equal to that fighter's
-default for a register the added fighter has a colour of its own for is
-taken as the default (its own palette row; roster.cpp, `sub_065D2B0C`).
+forearms).
 A Tekken 8 face goes 45 to 60 mm further down the front of the neck than the
 donor's neck reaches up, so there the bare neck is not drawn to the face's rim:
 it stays and runs on 4 mm under the fighter's own neck, bound as that is
@@ -3795,6 +3790,34 @@ read in bounds, names, prices, owned and unlocked items are that fighter's
 panel lists the five slots of the added fighter's own file only (its
 costumes are whole bodies, not records), and the mode's save writes that
 file, with the slot's picture.
+**Its panels and its own pieces' pictures there.** The PANEL category lists
+the portraits a player can choose for the loading and VS screens, the usual
+one first: up to eight more per fighter ("variants" 1 to 8, their texture
+keys in five tables by UI position from `0x10529004` on, the chosen number
+in the record at +3264). The title keeps which of them a player has won as
+bits by select id (63 fighters), so an added fighter had no such category.
+Both source games have the same thing, portraits by several artists for
+their own VS screens, and the importer puts those (Tekken 7's
+`VS_CH_L_<code>_*`, Tekken 8's `Makuai_Character_L_<code>_*`) into the
+title's green frame (`convert/art.py` `panel_files`: `art/panel_1.nut` up to
+`panel_8.nut`; a fighter with one picture only has that one in green). The
+port answers the list's questions for them (`title/customize_pictures.h`;
+`sub_0267EC7C`, `sub_0267ECD0`, `sub_0267EDD0` and their neighbours): all of
+them are there from the start, as nothing in the title gives an added
+fighter's. A pack without the files has the usual one only.
+The item lists' pictures are one container of 128 x 128 textures per title's
+fighter (`0x10046124`, by select id), so "Default Head", "Default Top" and
+"Default Bottom" were drawn as the donor's. The pack's `art/items.nut` has
+the fighter's own three, from its own game's item pictures or cut from its
+costume picture, and those of every hat and garment whose picture in the
+title shows the donor, each with the number of the texture it takes the
+place of; the port lends the joined container's key while the list loads it
+(`sub_02420C94`). The hats and garments are drawn on the fighter at import
+from the finished pack (`convert/item_views.py`: a small software renderer in
+numpy; the body and default outfit, the item in the places it takes, with the
+shop row's first colours, what it hides left out; half a second each). The
+names are the title's own words for every fighter's own pieces.
+
 The title's save call has no failure of its own, so a save the disk refuses
 is said on the screen by the port (`framedata::notice`: a box in the title's
 fonts over the picture, the overlay Practice's panels use, in the language
@@ -3850,6 +3873,25 @@ title's own fighters too: a garment went white or black as its hue was
 turned): it keeps the copy, marks the colour numbers of the added fighters'
 palette rows as they are read (`sub_06839C28`) and answers a marked number
 from the copy where the title turns a number into a colour (`sub_06321C7C`).
+
+**Its colours in CUSTOMIZE.** A colour register's number says what it
+colours: 31-35 the head, 51-65 the upper body, 66-80 the lower. A garment of
+the shop is coloured through its slot's registers and a slot's record sets
+them, so once the outfit is in its pieces the importer numbers the fighter's
+own colours by piece, the one on the most surface first
+(`convert/colour_places.py`); what stays in the body (head, wings, weapons)
+gets numbers no row of the title's shop list sets. Numbered from 51 in the
+order the materials came, as they were, a top of the shop coloured the
+fighter's own trousers, and "Default Bottom" had no colour to change. Which
+swatches the "Default" items show is a table in the program by select id
+(`0x10862FB0`, read by an item's constructor, `sub_02627B84`): the port lends
+it the fighter's own colours while the mode makes the fighter's lists, each as
+the nearest the picker has, at most the seven an item has room for
+(`title/customize_colours.h`). The mode writes an item's colours into the
+record, so while a record is applied to an added fighter one of those at its
+register is taken as the default, the fighter's own colour and not the one
+near it (`sub_065D2B0C`); so is the default of the fighter the lists are of
+(Lars, Jun), which slots saved by older versions hold.
 
 **Its clothes.** The title has no second texture for player 2: a colourable
 material mixes two colours of the select screen's grid into the cloth,
